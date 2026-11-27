@@ -2,6 +2,9 @@
 
 Status: **design, not built yet.** Nothing here exists in the code.
 
+Flow charts, state charts, types and function signatures are in
+[`sync-api.md`](sync-api.md).
+
 ## Goal
 
 Every device (the Mac, the iPhone, a Linux machine) keeps its own full Kura
