@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 
 @testable import Kura
@@ -305,6 +306,10 @@ struct SelectionTests {
     }
 }
 
+/// The tests that load Vision's text model, which takes 30 to 50 seconds. Run them
+/// with `KURA_VISION_TESTS=1 just mac-test`.
+let realVision = ProcessInfo.processInfo.environment["KURA_VISION_TESTS"] != nil
+
 struct CaptionerTests {
     private func line(_ text: String, x: Double, y: Double) -> Captioner.Line {
         Captioner.Line(text: text, box: CGRect(x: x, y: y, width: 0.2, height: 0.1))
@@ -335,41 +340,37 @@ struct CaptionerTests {
         return NSBitmapImageRep(data: tiff)!.representation(using: .png, properties: [:])!
     }
 
-    @Test @MainActor func readsTextDrawnInAnImage() async throws {
+    /// A recognizer that answers each frame in turn from `answers`, so Kura's frame
+    /// and dedup logic runs without loading Vision's model.
+    private static func fake(_ answers: [[String]]) -> Captioner {
+        let next = Mutex(0)
+        return Captioner { _ in
+            let index = next.withLock { n in defer { n += 1 }; return n }
+            return index < answers.count ? answers[index] : []
+        }
+    }
+
+    @Test(.enabled(if: realVision)) @MainActor func readsTextDrawnInAnImage() async throws {
         let text = try await Captioner().read(Self.png(width: 900, height: 220, text: "HELLO MOON"))
         #expect(text.lowercased().contains("hello"))
         #expect(text.lowercased().contains("moon"))
-    }
-
-    @Test @MainActor func anImageWithoutTextIsAnEmptyAnswer() async throws {
         #expect(try await Captioner().read(Self.png(width: 400, height: 200, text: nil)) == "")
     }
 
-    @MainActor static func gif(_ frames: [String?]) -> Data {
-        let data = NSMutableData()
-        let destination = CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, frames.count, nil)!
-        for text in frames {
-            let png = png(width: 900, height: 220, text: text)
-            let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData, nil)!, 0, nil)!
-            CGImageDestinationAddImage(destination, image, nil)
-        }
-        CGImageDestinationFinalize(destination)
-        return data as Data
-    }
-
-    @Test @MainActor func animationsAreReadAtTheirMiddleAndLastFramesToo() async throws {
-        let text = try await Captioner().read(Self.gif([nil, "HELLO", "MOON"]))
-        #expect(text.lowercased().contains("hello"))
-        #expect(text.lowercased().contains("moon"))
+    @Test @MainActor func animationsAreReadAtTheirFirstMiddleAndLastFrames() async throws {
+        let five = try await Self.fake([["one"], ["two"], ["three"], ["four"]]).read(Self.gif([nil, nil, nil, nil, nil]))
+        #expect(five == "one\ntwo\nthree")
+        let still = try await Self.fake([["one"], ["two"]]).read(Self.png(width: 300, height: 100, text: nil))
+        #expect(still == "one")
     }
 
     @Test @MainActor func textThatStaysOnScreenIsReadOnce() async throws {
-        let text = try await Captioner().read(Self.gif(["MOON", "MOON", "MOON"]))
-        #expect(text.lowercased().components(separatedBy: "moon").count == 2)
+        let text = try await Self.fake([["MOON"], ["moon", "HELLO"], ["MOON"]]).read(Self.gif([nil, nil, nil]))
+        #expect(text == "MOON\nHELLO")
     }
 
     @Test func bytesThatAreNotAnImageFailWithoutAnAnswer() async {
-        await #expect(throws: Captioner.Failure.self) { try await Captioner().read(Data("nope".utf8)) }
+        await #expect(throws: Captioner.Failure.self) { try await Self.fake([]).read(Data("nope".utf8)) }
     }
 
     @Test @MainActor func bigImagesAreScaledDownButSmallOnesAreNot() {

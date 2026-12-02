@@ -133,7 +133,7 @@ struct ServerEditingTests {
         }
     }
 
-    @Test(.enabled(if: hasServer))
+    @Test(.enabled(if: hasServer && realVision))
     func theQueueReadsTheLibraryWithTheRealRecognizer() async throws {
         let f = try await Fixture()
         defer { f.stop() }
