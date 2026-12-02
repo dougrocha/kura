@@ -94,8 +94,9 @@ fmt:
 
 export DATABASE_URL := "sqlite://dev.db"
 
-# Apply migrations to dev.db, the database sqlx checks queries against
+# Create dev.db if missing and apply migrations: the database sqlx checks queries against
 migrate:
+    cargo sqlx database create
     cargo sqlx migrate run --source kura-core/migrations
 
 # Refresh .sqlx/ after changing a query (commit the result)
