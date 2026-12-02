@@ -3,19 +3,11 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Turns a video clip (MP4, MOV, ...) into an animated GIF, so it can live in
-/// the library like any other meme: thumbnails, previews, text reading and
-/// copy all work on GIFs. Kura doesn't store video itself.
-///
-/// GIFs are big (256 colors, no inter-frame compression), so the clip is
-/// sampled: at most `maxSeconds` from the start, `fps` frames a second, and
-/// no wider or taller than `maxSide`. That keeps a typical clip at a few MB.
 enum VideoGIF {
     static let maxSeconds = 15.0
     static let fps = 12.0
     static let maxSide: CGFloat = 480
 
-    /// Whether a file is a video to convert, judging by its extension.
     static func isVideo(_ file: URL) -> Bool {
         UTType(filenameExtension: file.pathExtension)?.conforms(to: .movie) ?? false
     }
@@ -31,10 +23,8 @@ enum VideoGIF {
         }
 
         let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true  // phone videos stay upright
-        generator.maximumSize = CGSize(width: maxSide, height: maxSide)  // keeps the aspect ratio
-        // Each frame may come from anywhere within its slot: much faster than
-        // decoding to exact times, and invisible at 12 fps.
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxSide, height: maxSide)
         let slot = CMTime(seconds: 0.5 / fps, preferredTimescale: 600)
         generator.requestedTimeToleranceBefore = slot
         generator.requestedTimeToleranceAfter = slot
@@ -43,7 +33,6 @@ enum VideoGIF {
         let times = (0..<count).map { CMTime(seconds: Double($0) / fps, preferredTimescale: 600) }
         var frames: [CGImage] = []
         for await result in generator.images(for: times) {
-            // A frame that can't be decoded (a damaged spot) is skipped, not fatal.
             if let image = try? result.image { frames.append(image) }
         }
         guard !frames.isEmpty else {
@@ -52,7 +41,6 @@ enum VideoGIF {
         return try gif(frames, delay: 1 / fps)
     }
 
-    /// An endlessly looping GIF of `frames`, each shown for `delay` seconds.
     static func gif(_ frames: [CGImage], delay: Double) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, frames.count, nil)

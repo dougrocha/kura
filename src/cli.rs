@@ -93,6 +93,39 @@ pub enum Commands {
         #[command(subcommand)]
         action: Option<ConfigAction>,
     },
+    /// Sync this library with your other devices
+    Sync {
+        #[command(subcommand)]
+        action: SyncAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SyncAction {
+    /// Show this library's sync ID and how much it holds from each device
+    Status,
+    /// Pull everything another device's Kura has that this one doesn't.
+    ///
+    /// Only this library changes; run it on the other device too for a two-way sync.
+    /// The other device has to serve its library where this one can reach it, for
+    /// example on its Tailscale address: `kura serve --bind "$(tailscale ip -4):7878"`.
+    /// Until sync checks who is asking, anyone who can reach that address can read
+    /// and edit the library, so don't bind to a public or shared network.
+    Pull {
+        /// The other device's Kura, such as `http://arsene:7878` or `100.64.0.2:7878`
+        url: String,
+    },
+    /// Give up this library's copy of a device's history for another device's, then pull.
+    ///
+    /// Use it when a pull says the two libraries hold a different edit from some
+    /// device: that device was restored from a backup or copied, and one of the two
+    /// took edits from the copy. Run it on the library that should give way. Edits
+    /// only its copy had, and that still show, are kept and sent on as this
+    /// library's own.
+    Repair {
+        /// The other device's Kura, such as `http://arsene:7878` or `100.64.0.2:7878`
+        url: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]

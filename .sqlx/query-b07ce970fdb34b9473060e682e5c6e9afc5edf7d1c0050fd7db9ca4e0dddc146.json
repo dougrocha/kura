@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE images SET name = char(1) || hash WHERE hash = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b07ce970fdb34b9473060e682e5c6e9afc5edf7d1c0050fd7db9ca4e0dddc146"
+}

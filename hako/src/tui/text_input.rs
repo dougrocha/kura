@@ -64,7 +64,6 @@ impl TextInput {
                 TextInputEvent::Changed
             }
             KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                // delete word before cursor
                 let end = self.cursor;
                 let start = self.value[..end]
                     .rfind(|c: char| !c.is_whitespace())

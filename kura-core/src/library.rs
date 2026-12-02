@@ -1,18 +1,3 @@
-//! `Library`: one handle, every operation, all invariants behind it.
-//!
-//! How the database and the files stay consistent:
-//!
-//! 1. **A file appears only together with its row.** `add` streams bytes into a
-//!    staging file with no lock held, then in one short write transaction
-//!    (`BEGIN IMMEDIATE`) inserts the rows, renames the staged file to
-//!    `<hash>.<ext>` and commits.
-//! 2. **A file is removed only while holding the write lock**, after checking
-//!    that no row references its hash (`collect`). Since (1) holds the same lock
-//!    while creating files, creation and removal serialize across every process.
-//!
-//! So every row has a file at every commit. A crash can leave an unreferenced
-//! file or a staging file behind, never a row without a file.
-
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -25,37 +10,32 @@ use jiff::Timestamp;
 
 use crate::{
     caption::{CaptionEdit, CaptionSource},
-    changes::{self, ChangeKind, ChangeSeq, WatchEvent},
-    error::{Error, Result, ResultExt},
+    changes::{self, ChangeSeq, WatchEvent},
+    error::{Error, Result, ResultExt, internal},
     health::{self, Findings, Health, KEEP_CHANGES, STALE_STAGING},
     model::{Added, Edited, Image, ImageFilter, ImageHash, ImageName, ImageRef, MediaType, NewName, Tag, TagCount},
     search::{SearchCache, SearchQuery, SearchResults},
     source::Source,
     store::{
-        Query, Store,
+        Query, Store, WriteTx,
         files::{Layout, LockGuard},
         upgrade,
     },
+    sync::{CaptionValue, Edit, Marks, Recorded, record_local},
     thumbs::{ThumbSize, Thumbnail, Thumbs},
 };
 
-/// Folder name for the library's data. Not `CARGO_PKG_NAME`: this crate is
-/// `kura-core`, and renaming the folders would orphan existing libraries.
 const APP_NAME: &str = "kura";
 
-/// Where a library lives. Plain input: nothing trusts these after `open`.
 #[derive(Debug, Clone)]
 pub struct LibraryPaths {
-    /// Image files, `<hash>.<ext>`, plus a `.kura-staging/` folder.
     pub pictures: PathBuf,
-    /// `kura.db` and `kura.lock`.
     pub data: PathBuf,
-    /// Thumbnails. Always safe to delete.
     pub cache: PathBuf,
+    pub marks: PathBuf,
 }
 
 impl LibraryPaths {
-    /// `~/Pictures/kura`, plus the platform's app-data and cache folders.
     pub fn for_current_user() -> Result<Self> {
         let user_dirs = UserDirs::new().ok_or_else(|| Error::Setup("can't find your home folder".into()))?;
         let pictures = user_dirs
@@ -64,23 +44,36 @@ impl LibraryPaths {
             .join(APP_NAME);
         let project = ProjectDirs::from("com", "", APP_NAME)
             .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
-        Ok(Self { pictures, data: project.data_local_dir().to_path_buf(), cache: project.cache_dir().to_path_buf() })
+        Ok(Self {
+            pictures,
+            data: project.data_local_dir().to_path_buf(),
+            cache: project.cache_dir().to_path_buf(),
+            marks: marks_dir(&project),
+        })
     }
 
-    /// Everything under one folder: `root/{pictures,data,cache}`.
+    /// A library in `root`, with its restore marks still in this user's own folder,
+    /// so restoring `root` as a whole can't bring an old mark back with it.
+    pub fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
+        let project = ProjectDirs::from("com", "", APP_NAME)
+            .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
+        Ok(Self { marks: marks_dir(&project), ..Self::under(root) })
+    }
+
     pub fn under(root: impl AsRef<Path>) -> Self {
         let root = root.as_ref();
-        Self { pictures: root.join("pictures"), data: root.join("data"), cache: root.join("cache") }
+        Self {
+            pictures: root.join("pictures"),
+            data: root.join("data"),
+            cache: root.join("cache"),
+            marks: root.join("sync-marks"),
+        }
     }
 
-    /// Which library a binary opens: its `--library` flag, else the config
-    /// file's `library`, else the user's default library.
     pub fn resolve(library: Option<&Path>, config: &crate::Config) -> Result<Self> {
-        library.or(config.library.as_deref()).map_or_else(Self::for_current_user, |root| Ok(Self::under(root)))
+        library.or(config.library.as_deref()).map_or_else(Self::for_current_user, Self::for_current_user_under)
     }
 
-    /// Delete the whole library (images, database, thumbnails) without opening it.
-    /// Fails with `LibraryInUse` while any process has it open.
     pub fn destroy(self) -> Result<()> {
         let _lock = if self.data.exists() { Some(LockGuard::exclusive(&self.data.join("kura.lock"))?) } else { None };
         for dir in [&self.pictures, &self.cache, &self.data] {
@@ -92,23 +85,26 @@ impl LibraryPaths {
     }
 }
 
-/// Tunables with one source of truth; the server derives its limits from these.
+// macOS has no state folder; its Preferences folder is apart from Application Support,
+// where the database lives.
+fn marks_dir(project: &ProjectDirs) -> PathBuf {
+    project.state_dir().unwrap_or_else(|| project.preference_dir()).join("sync-marks")
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// Largest image `add` accepts, from any source. Default 50 MiB.
     pub max_image_bytes: u64,
+    pub keep_ops: u64,
+    /// Edits this library asks a peer for in one page when it pulls.
+    pub pull_page: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_image_bytes: 50 * 1024 * 1024 }
+        Self { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 500 }
     }
 }
 
-/// An open library. Cloning is cheap; share it between tasks and handlers.
-///
-/// A `Library` exists only after `open` has created the folders, taken the
-/// shared process lock, configured SQLite and upgraded the library.
 #[derive(Clone)]
 pub struct Library {
     inner: Arc<Inner>,
@@ -120,10 +116,10 @@ struct Inner {
     thumbs: Thumbs,
     limits: Limits,
     search_cache: SearchCache,
+    marks: Marks,
     _lock: LockGuard,
 }
 
-/// An image file opened for reading, ready to stream.
 pub struct ImageFile {
     file: tokio::fs::File,
     len: u64,
@@ -144,7 +140,6 @@ impl ImageFile {
         self.media_type
     }
 
-    /// The content hash: a strong ETag, since the bytes at a hash never change.
     pub fn hash(&self) -> &ImageHash {
         &self.hash
     }
@@ -155,8 +150,6 @@ impl ImageFile {
 }
 
 impl Library {
-    // ---------------------------------------------------------------- lifecycle
-
     pub async fn open(paths: LibraryPaths) -> Result<Self> {
         Self::open_with(paths, Limits::default()).await
     }
@@ -173,11 +166,21 @@ impl Library {
         layout.create_dirs().await?;
         let store = Store::open(&paths.data.join("kura.db")).await?;
         upgrade::run(&store, &layout).await?;
+        let marks = Marks::new(paths.marks);
+        upgrade::check_restored(&store, &marks).await?;
         layout.clear_stale_staging(STALE_STAGING).await?;
         let thumbs = Thumbs::open(paths.cache).await?;
 
         Ok(Self {
-            inner: Arc::new(Inner { store, layout, thumbs, limits, search_cache: SearchCache::new(), _lock: lock }),
+            inner: Arc::new(Inner {
+                store,
+                layout,
+                thumbs,
+                limits,
+                search_cache: SearchCache::new(),
+                marks,
+                _lock: lock,
+            }),
         })
     }
 
@@ -185,49 +188,34 @@ impl Library {
         self.inner.limits
     }
 
-    /// Close the database. Other clones of this handle stop working.
     pub async fn close(self) {
         self.inner.store.close().await;
     }
 
-    // ---------------------------------------------------------------- reads
-
-    /// Images, newest first.
     pub async fn list(&self, filter: &ImageFilter) -> Result<Vec<Image>> {
         let tag = filter.tag.as_ref().map(Tag::as_str);
         self.inner.store.images(Query { tag, ..Query::default() }).await
     }
 
-    /// Search names, tags and captions; see [`SearchQuery`] for the rules. Always
-    /// reflects every committed write, including other processes'. The first
-    /// search after a change rebuilds an in-memory snapshot of the library (one
-    /// pass); the ones after it cost one small read plus the match.
     pub async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
         let index = self.inner.search_cache.fresh(&self.inner.store).await?;
         let query = query.clone();
         tokio::task::spawn_blocking(move || index.query(&query)).await.internal("searching")
     }
 
-    /// One image by hash or name (names ignore case).
     pub async fn image(&self, id: impl Into<ImageRef>) -> Result<Image> {
         let id = id.into();
         self.inner.store.images(Query::by_ref(&id)).await?.into_iter().next().ok_or(Error::NotFound(id))
     }
 
-    /// Every tag with how many images have it, alphabetically.
     pub async fn tags(&self) -> Result<Vec<TagCount>> {
         self.inner.store.tag_counts().await
     }
 
-    /// Where an image's file is, for local clients that hand it to other
-    /// programs (open, clipboard). Read-only: nothing in kura-core writes or
-    /// deletes through a path a caller passes in.
     pub fn path_of(&self, image: &Image) -> PathBuf {
         self.inner.layout.image_path(&image.hash, &image.extension)
     }
 
-    /// Open an image's file for streaming. The handle stays readable even if the
-    /// image is deleted meanwhile.
     pub async fn open_file(&self, id: impl Into<ImageRef>) -> Result<ImageFile> {
         let image = self.image(id).await?;
         let file = tokio::fs::File::open(self.path_of(&image)).await.internal("opening image file")?;
@@ -235,13 +223,6 @@ impl Library {
         Ok(ImageFile { file, len, media_type: image.media_type(), hash: image.hash })
     }
 
-    // ---------------------------------------------------------------- writes
-
-    /// Store a new image.
-    ///
-    /// Adding bytes that are already stored returns `Added::Existing` with the
-    /// stored image untouched, also when two adds of the same bytes race.
-    /// `created_at` defaults to now; imports pass the original date.
     pub async fn add(
         &self,
         source: Source,
@@ -253,7 +234,6 @@ impl Library {
         let hint = source.hint.clone();
         let staged = self.inner.layout.stage(source, self.inner.limits.max_image_bytes).await?;
 
-        // Fast path: no lock needed to see that these bytes are already stored.
         if let Some(existing) = self.find(&staged.hash).await? {
             return Ok(Added::Existing(existing));
         }
@@ -261,8 +241,15 @@ impl Library {
         let hash = staged.hash.clone();
         let extension = staged.media_type.extension();
         let mut tx = self.inner.store.begin_write().await?;
+        if let Some(existing) = tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.pop() {
+            return Ok(Added::Existing(existing));
+        }
 
+        let previous = tx.doc(&hash).await?;
         let name = match name {
+            NewName::Exactly(name) if tx.name_claimed(name.as_str(), &hash).await? => {
+                return Err(Error::NameTaken(name));
+            }
             NewName::Exactly(name) => name,
             NewName::FromSource => {
                 let base = ImageName::slug_from_hint(hint.as_deref());
@@ -275,132 +262,144 @@ impl Library {
                 candidate
             }
         };
-
-        if !tx.insert_image(&hash, &name, extension, created_at).await? {
-            // Another add stored the same bytes after our fast-path check.
-            let existing = tx.resolve(&ImageRef::Hash(hash)).await?;
-            return Ok(Added::Existing(existing));
+        let mut tags = tags.to_vec();
+        tags.sort();
+        tags.dedup();
+        let created_at = created_at.unwrap_or_else(Timestamp::now);
+        let created_at = Timestamp::from_second(created_at.as_second()).internal("rounding created_at")?;
+        let mut edits = Vec::new();
+        if let Some(previous) = previous {
+            let stale = previous.tags.iter().filter(|t| !tags.contains(t)).cloned().collect::<Vec<_>>();
+            edits.extend(stale.into_iter().map(|tag| Edit::Tag { image: hash.clone(), tag, present: false }));
+            if previous.caption(CaptionSource::Manual).is_some() {
+                edits.push(Edit::Caption { image: hash.clone(), source: CaptionSource::Manual, value: None });
+            }
         }
-        for tag in tags {
-            tx.insert_tag(&hash, tag).await?;
-        }
-        tx.record(ChangeKind::Added, &hash, Some(name.as_str())).await?;
+        edits.insert(0, Edit::Add { image: hash.clone(), name, extension: extension.to_owned(), created_at, tags });
 
-        // Still holding the write lock: the file appears together with its row.
         self.inner.layout.promote(staged).await?;
-        if let Err(e) = tx.commit().await {
-            self.collect(&hash, extension).await;
-            return Err(e);
+        let committed = async {
+            let mut last = None;
+            for edit in edits {
+                last = Some(record_local(&mut tx, &self.inner.layout, edit).await?);
+            }
+            tx.commit().await?;
+            last.ok_or_else(|| internal("adding", "nothing was recorded"))
         }
-
+        .await;
+        let recorded = match committed {
+            Ok(recorded) => recorded,
+            Err(e) => {
+                self.collect(&hash, extension).await;
+                return Err(e);
+            }
+        };
+        self.mark(&recorded);
         Ok(Added::Created(self.image(&hash).await?))
     }
 
-    /// Rename an image. Only the database changes: files are named by hash.
-    /// Renaming to the exact same name changes nothing; a case-only change is a rename.
     pub async fn rename(&self, id: impl Into<ImageRef>, name: ImageName) -> Result<Edited> {
         let id = id.into();
         let mut tx = self.inner.store.begin_write().await?;
         let image = tx.resolve(&id).await?;
-        if image.name == name {
+        let wanted = tx.doc(&image.hash).await?.and_then(|d| d.name).map(|n| n.value().clone());
+        if wanted.as_ref() == Some(&name) {
             return Ok(Edited { image, changed: false });
         }
-        tx.set_name(&image.hash, &name).await?;
-        tx.record(ChangeKind::Renamed, &image.hash, Some(name.as_str())).await?;
-        tx.commit().await?;
-        Ok(Edited { image: self.image(&image.hash).await?, changed: true })
+        if tx.name_claimed(name.as_str(), &image.hash).await? {
+            return Err(Error::NameTaken(name));
+        }
+        let hash = image.hash.clone();
+        self.commit_edits(tx, [Edit::Rename { image: hash.clone(), name }]).await?;
+        Ok(Edited { image: self.image(&hash).await?, changed: true })
     }
 
-    /// Add tags. Tags the image already has are skipped.
     pub async fn tag(&self, id: impl Into<ImageRef>, tags: &[Tag]) -> Result<Edited> {
         let id = id.into();
         let mut tx = self.inner.store.begin_write().await?;
         let image = tx.resolve(&id).await?;
-        let mut changed = false;
-        for tag in tags {
-            if tx.insert_tag(&image.hash, tag).await? {
-                tx.record(ChangeKind::Tagged, &image.hash, Some(tag.as_str())).await?;
-                changed = true;
-            }
+        let mut new: Vec<Tag> = tags.iter().filter(|t| !image.tags.contains(t)).cloned().collect();
+        new.sort();
+        new.dedup();
+        if new.is_empty() {
+            return Ok(Edited { image, changed: false });
         }
-        if !changed {
-            return Ok(Edited { image, changed });
-        }
-        tx.commit().await?;
-        Ok(Edited { image: self.image(&image.hash).await?, changed })
+        let hash = image.hash.clone();
+        let edits = new.into_iter().map(|tag| Edit::Tag { image: hash.clone(), tag, present: true });
+        self.commit_edits(tx, edits).await?;
+        Ok(Edited { image: self.image(&hash).await?, changed: true })
     }
 
-    /// Remove a tag. Removing a tag the image doesn't have changes nothing.
     pub async fn untag(&self, id: impl Into<ImageRef>, tag: &Tag) -> Result<Edited> {
         let id = id.into();
         let mut tx = self.inner.store.begin_write().await?;
         let image = tx.resolve(&id).await?;
-        if !tx.delete_tag(&image.hash, tag).await? {
+        if !image.tags.contains(tag) {
             return Ok(Edited { image, changed: false });
         }
-        tx.record(ChangeKind::Untagged, &image.hash, Some(tag.as_str())).await?;
-        tx.commit().await?;
-        Ok(Edited { image: self.image(&image.hash).await?, changed: true })
+        let hash = image.hash.clone();
+        self.commit_edits(tx, [Edit::Tag { image: hash.clone(), tag: tag.clone(), present: false }]).await?;
+        Ok(Edited { image: self.image(&hash).await?, changed: true })
     }
 
-    /// Delete an image, its tags and its files. Returns what was deleted.
     pub async fn delete(&self, id: impl Into<ImageRef>) -> Result<Image> {
         let id = id.into();
         let mut tx = self.inner.store.begin_write().await?;
         let image = tx.resolve(&id).await?;
-        tx.delete_image(&image.hash).await?;
-        tx.record(ChangeKind::Deleted, &image.hash, Some(image.name.as_str())).await?;
-        tx.commit().await?;
-
-        self.collect(&image.hash, &image.extension).await;
+        self.commit_edits(tx, [Edit::Delete { image: image.hash.clone() }]).await?;
         Ok(image)
     }
 
-    /// Write, replace or clear a caption. Writing what is stored changes nothing.
-    ///
-    /// The ocr and manual rows are independent: an ocr write never touches the
-    /// manual one, and clearing manual falls back to ocr. Captioning an image
-    /// that doesn't exist is `NotFound`.
     pub async fn set_caption(&self, id: impl Into<ImageRef>, edit: CaptionEdit) -> Result<Edited> {
         let id = id.into();
         let mut tx = self.inner.store.begin_write().await?;
         let image = tx.resolve(&id).await?;
-        let (changed, detail) = match &edit {
-            CaptionEdit::Ocr { outcome, engine } => (
-                tx.put_caption(&image.hash, CaptionSource::Ocr, outcome, Some(engine)).await?,
-                CaptionSource::Ocr.to_string(),
-            ),
-            CaptionEdit::Manual(outcome) => (
-                tx.put_caption(&image.hash, CaptionSource::Manual, outcome, None).await?,
-                CaptionSource::Manual.to_string(),
-            ),
-            CaptionEdit::Clear(source) => (tx.delete_caption(&image.hash, *source).await?, format!("cleared:{source}")),
+        let (source, value) = match &edit {
+            CaptionEdit::Ocr { outcome, engine } => {
+                (CaptionSource::Ocr, Some(CaptionValue::new(outcome, Some(engine))))
+            }
+            CaptionEdit::Manual(outcome) => (CaptionSource::Manual, Some(CaptionValue::new(outcome, None))),
+            CaptionEdit::Clear(source) => (*source, None),
         };
-        if !changed {
+        let (ocr, manual) = tx.caption_rows(&image.hash).await?;
+        let current = match source {
+            CaptionSource::Ocr => ocr,
+            CaptionSource::Manual => manual,
+        };
+        if current == value {
             return Ok(Edited { image, changed: false });
         }
-        tx.record(ChangeKind::Captioned, &image.hash, Some(&detail)).await?;
-        tx.commit().await?;
-        Ok(Edited { image: self.image(&image.hash).await?, changed: true })
+        let hash = image.hash.clone();
+        self.commit_edits(tx, [Edit::Caption { image: hash.clone(), source, value }]).await?;
+        Ok(Edited { image: self.image(&hash).await?, changed: true })
     }
 
-    // ---------------------------------------------------------------- changes
+    async fn commit_edits(&self, mut tx: WriteTx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
+        let mut last = None;
+        let mut dropped = Vec::new();
+        for edit in edits {
+            let recorded = record_local(&mut tx, &self.inner.layout, edit).await?;
+            dropped.append(&mut { recorded.projected.dropped });
+            last = Some((recorded.replica, recorded.seq));
+        }
+        tx.commit().await?;
+        if let Some((replica, seq)) = last {
+            self.inner.marks.raise(replica, seq);
+        }
+        for (hash, extension) in dropped {
+            self.collect(&hash, &extension).await;
+        }
+        Ok(())
+    }
 
-    /// Where the change log is now: the seq of the newest edit, 0 for none. One
-    /// cheap read, for a client that holds its own copy of the data and wants to
-    /// know whether it is current.
+    fn mark(&self, recorded: &Recorded) {
+        self.inner.marks.raise(recorded.replica, recorded.seq);
+    }
+
     pub async fn head(&self) -> Result<ChangeSeq> {
         self.inner.store.head_seq().await
     }
 
-    /// Every edit after `since`, then each new one as it's committed, forever.
-    /// `None` starts after the newest edit committed when this is called.
-    /// Edits made by other processes (the CLI while a server runs) arrive
-    /// within about a second.
-    ///
-    /// Pass back the last `seq` you handled to resume. If the log no longer
-    /// reaches back that far, or never reached it, the feed starts with
-    /// `WatchEvent::Resync`: reload with `list`, then carry on.
     pub async fn watch(
         &self,
         since: Option<ChangeSeq>,
@@ -408,21 +407,13 @@ impl Library {
         changes::watch(self.inner.store.clone(), since).await
     }
 
-    // ---------------------------------------------------------------- upkeep
-
-    /// Compare the database with the files on disk. Reads only.
     pub async fn check(&self) -> Result<Health> {
         Ok(self.findings().await?.health)
     }
 
-    /// `check`, then remove everything a crash can leave behind: orphan image
-    /// files, stale staging files, orphan thumbnails and old change-log rows.
-    /// Returns what it found. Missing and foreign files are only reported.
     pub async fn sweep(&self) -> Result<Health> {
         let Findings { health, orphans } = self.findings().await?;
 
-        // Same rule as `collect`: unlink only under the write lock, after
-        // re-checking, so an add of the same bytes since the scan keeps its file.
         let mut tx = self.inner.store.begin_write().await?;
         for (hash, extension) in &orphans {
             let image = tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?;
@@ -451,9 +442,6 @@ impl Library {
         Ok(health::compare(rows, scan, thumbnails, stale, old_changes, |hash, ext| inner.layout.image_path(hash, ext)))
     }
 
-    // ---------------------------------------------------------------- derived files
-
-    /// A thumbnail no larger than `size`, made on first use and cached.
     pub async fn thumbnail(&self, id: impl Into<ImageRef>, size: ThumbSize) -> Result<Thumbnail> {
         let image = self.image(id).await?;
         self.inner.thumbs.get_or_create(&image.hash, &self.path_of(&image), size).await
@@ -463,17 +451,23 @@ impl Library {
         self.inner.thumbs.clear().await
     }
 
-    // ---------------------------------------------------------------- internals
+    pub(crate) fn store(&self) -> &Store {
+        &self.inner.store
+    }
+
+    pub(crate) fn layout(&self) -> &Layout {
+        &self.inner.layout
+    }
+
+    pub(crate) fn marks(&self) -> &Marks {
+        &self.inner.marks
+    }
 
     async fn find(&self, hash: &ImageHash) -> Result<Option<Image>> {
         Ok(self.inner.store.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.into_iter().next())
     }
 
-    /// Remove an image's files if no row references its hash. Holds the write
-    /// lock across the check and the unlink, so a concurrent add of the same
-    /// bytes can't lose its file. Best effort: on failure the file stays behind
-    /// as an unreferenced orphan, which is harmless.
-    async fn collect(&self, hash: &ImageHash, extension: &str) {
+    pub(crate) async fn collect(&self, hash: &ImageHash, extension: &str) {
         let result: Result<()> = async {
             let mut tx = self.inner.store.begin_write().await?;
             if !tx.is_referenced(hash).await? {

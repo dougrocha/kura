@@ -1,6 +1,3 @@
-//! HTTP API for a Kura library. Each handler parses its inputs, makes one
-//! `Library` call and returns `wire` JSON.
-//!
 //! | Method | Path                        | Does                                              |
 //! |--------|-----------------------------|---------------------------------------------------|
 //! | GET    | /health                     | liveness check                                    |
@@ -19,6 +16,9 @@
 //! | DELETE | /images/{id}/captions/{src} | clear one source's caption (succeeds if none)     |
 //! | GET    | /tags                       | every tag with its image count                    |
 //! | GET    | /events?since=              | Server-Sent Events: every edit as it happens      |
+//! | GET    | /sync/hello                 | sync: who this library is and what it holds       |
+//! | POST   | /sync/pull                  | sync: `{"have","limit"?}` → missing ops or a snapshot |
+//! | GET    | /sync/files/{hash}          | sync: an image's bytes, by hash only              |
 //! | GET    | /config                     | the shared config file (only with `--config-api`) |
 //! | PATCH  | /config                     | change one setting: `{"key","value"}`, null unsets |
 //!
@@ -32,15 +32,17 @@ mod config;
 mod error;
 mod extract;
 mod file;
+mod peer;
 mod routes;
 pub mod wire;
+
+pub use peer::HttpPeer;
 
 use std::net::SocketAddr;
 
 use axum::Router;
 use kura_core::{Library, LibraryPaths};
 
-/// Options shared by `kura serve` and the `kura-server` binary.
 #[derive(Debug, Clone, clap::Args)]
 pub struct ServeArgs {
     /// Address to listen on. Keep it on localhost and put `tailscale serve`
@@ -48,19 +50,13 @@ pub struct ServeArgs {
     #[arg(short, long, default_value = "127.0.0.1:7878")]
     pub bind: SocketAddr,
 
-    /// Exit when stdin closes. For an app that runs the server as a child
-    /// process: the app holds the other end, so when it quits or crashes, its
-    /// server goes too instead of lingering in the background.
     #[arg(long, hide = true)]
     pub exit_with_stdin: bool,
 
-    /// Serve `GET`/`PATCH /config` for the Mac app's Settings. Off for a plain
-    /// `kura serve`, which may be shared over the network.
     #[arg(long, hide = true)]
     pub config_api: bool,
 }
 
-/// Open the library at `paths` and serve it until the process exits.
 pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pictures = paths.pictures.clone();
     let library = Library::open(paths).await?;
@@ -75,12 +71,10 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     if args.exit_with_stdin {
         tokio::spawn(async {
             let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
-            // SQLite (WAL) and the add pipeline are crash-safe, so a hard exit is fine.
             std::process::exit(0);
         });
     }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
-    // Apps that start the server read this line to learn the port (`--bind 127.0.0.1:0`).
     println!("kura-server listening on http://{}", listener.local_addr()?);
     let mut app = router(library);
     if args.config_api {

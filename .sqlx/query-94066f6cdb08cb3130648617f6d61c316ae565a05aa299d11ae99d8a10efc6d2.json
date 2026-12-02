@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "94066f6cdb08cb3130648617f6d61c316ae565a05aa299d11ae99d8a10efc6d2"
+}

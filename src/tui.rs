@@ -17,43 +17,25 @@ use kura_core::{
 use crate::image_protocol_cache::ImageProtocolCache;
 
 pub enum Action {
-    Rename {
-        hash: ImageHash,
-        new_name: String,
-    },
-    Tag {
-        hash: ImageHash,
-        tag: String,
-    },
-    Untag {
-        hash: ImageHash,
-        tag: String,
-    },
-    /// Run the search again. A new query selects the best match; otherwise the
-    /// selected image stays selected.
-    Search {
-        new_query: bool,
-    },
-    /// Every tick: search again if someone else (the Mac app, the CLI) wrote.
+    Rename { hash: ImageHash, new_name: String },
+    Tag { hash: ImageHash, tag: String },
+    Untag { hash: ImageHash, tag: String },
+    Search { new_query: bool },
     Poll,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Browse,
-    /// Like `Browse`, but Enter also quits after copying.
     Pick,
 }
 
 pub struct KuraApp {
     lib: Library,
     mode: Mode,
-    /// `pick.close_after_copy`: Enter in the picker exits.
     close_after_copy: bool,
-    /// What the search matched, best first. An empty query matches everything.
     hits: Vec<Hit>,
     coverage: Coverage,
-    /// The change-log position `hits` reflects.
     seq: ChangeSeq,
     search_error: Option<String>,
     scroll_list: ScrollList,
@@ -72,12 +54,9 @@ pub struct KuraApp {
 
     image_protocol: ThreadProtocol,
     picker: Picker,
-    /// Sends new protocols to the image loader task
     proto_tx: UnboundedSender<(String, StatefulProtocol)>,
-    /// Receives fully loaded StatefulProtocols from the image loader task
     proto_rx: UnboundedReceiver<(String, StatefulProtocol)>,
 
-    /// Receives encoded ResizeResponses from the background worker
     resize_rx: UnboundedReceiver<ResizeRequest>,
 
     protocol_cache: ImageProtocolCache,
@@ -93,7 +72,6 @@ impl KuraApp {
 
         let (resize_tx, resize_rx) = unbounded_channel::<ResizeRequest>();
 
-        // Channel: image loader task sends StatefulProtocol → proto_rx
         let (proto_tx, proto_rx) = unbounded_channel::<(String, StatefulProtocol)>();
 
         let image_protocol = ThreadProtocol::new(resize_tx, None);
@@ -165,8 +143,6 @@ impl KuraApp {
         let token = self.image_cancellation_token.clone();
 
         tokio::spawn(async move {
-            // kura-core makes (or reuses) the thumbnail; decoding it for the
-            // terminal stays here.
             let Ok(thumb) = lib.thumbnail(&hash, ThumbSize::Preview).await else {
                 return;
             };
@@ -197,8 +173,6 @@ impl KuraApp {
         self.selected().map(|image| image.hash().clone())
     }
 
-    /// Searches again. A new query selects the best match; a refresh keeps the
-    /// selected image selected (by hash, so rows moving doesn't shift it).
     async fn apply_search(&mut self, new_query: bool) {
         let before = self.selected_hash();
         match self.lib.search(&SearchQuery::parse(&self.search_query)).await {
@@ -226,8 +200,6 @@ impl KuraApp {
         }
     }
 
-    /// Searching again when the library changed under us: the Mac app wrote a
-    /// caption, or the CLI added an image.
     async fn refresh_if_changed(&mut self) {
         if self.lib.head().await.is_ok_and(|head| head != self.seq) {
             self.apply_search(false).await;
@@ -275,7 +247,6 @@ impl App for KuraApp {
     fn handle_event(&mut self, event: &Event) -> Option<Action> {
         match event {
             Event::Key(key) => {
-                // Handle existing text inputs
                 if let Some(input) = &mut self.search_input {
                     match input.handle_key(key) {
                         TextInputEvent::Submitted(_) => self.search_input = None,
@@ -556,11 +527,8 @@ impl App for KuraApp {
     }
 }
 
-/// Secondary text: hints, tags, caption snippets.
 const DIM: Style = Style::new().fg(Color::DarkGray);
 
-/// A list row: the name, and for a caption hit a dim `· …snippet…` with the
-/// matched words in white.
 fn row(hit: &Hit) -> ListItem<'_> {
     let name = hit.image().name().as_str();
     match hit.snippet() {
@@ -583,8 +551,6 @@ fn snippet_spans(snippet: &Snippet) -> Vec<Span<'_>> {
     spans
 }
 
-/// The caption to show under the preview: the text, marked with a pencil when a
-/// person wrote it. Nothing when it's unread or has no text.
 fn caption_text(image: &Image) -> Option<String> {
     let reading = image.caption()?;
     let Outcome::Text(text) = reading.outcome() else { return None };
@@ -635,20 +601,17 @@ mod tests {
         assert_eq!(names(&app), ["plain", "moon baby", "office"]);
         assert_eq!(app.coverage.unread, 2);
 
-        // A new query selects the best match.
         app.search_query = "boss".into();
         app.apply_search(true).await;
         assert_eq!(names(&app), ["office"]);
         assert_eq!(app.selected_hash(), Some(office.clone()));
         assert!(app.hits[0].snippet().is_some());
 
-        // Clearing it keeps the selected image selected although its row moved.
         app.search_query.clear();
         app.apply_search(false).await;
         assert_eq!(app.selected_hash(), Some(office.clone()));
         assert_eq!(app.scroll_list.selected(), Some(2));
 
-        // Another process captions an image: the next poll picks it up.
         app.search_query = "moon".into();
         app.apply_search(true).await;
         assert_eq!(app.selected_hash(), Some(moon.clone()));

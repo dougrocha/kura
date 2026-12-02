@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Kura → Settings… (⌘,), laid out like System Settings: a searchable
-/// sidebar of panes, each a grouped form. Everything here is the shared
-/// config file, so `kura config` in a terminal changes the same settings.
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
     @State private var pane: Pane? = .server
@@ -44,7 +41,6 @@ struct SettingsView: View {
             }
         }
 
-        /// What search matches besides the title.
         var keywords: String {
             switch self {
             case .server: "restart running address port"
@@ -127,8 +123,6 @@ struct SettingsView: View {
         }
     }
 }
-
-// MARK: - Panes
 
 private struct ServerPane: View {
     @Environment(LibraryModel.self) private var library
@@ -348,9 +342,6 @@ private struct ConfigFilePane: View {
     }
 }
 
-// MARK: - Pieces
-
-/// The sidebar's first row, like Rex's: the server and whether it's running.
 private struct ServerSidebarRow: View {
     var body: some View {
         HStack(spacing: 10) {
@@ -387,7 +378,6 @@ private struct ServerStatus: View {
     }
 }
 
-/// System Settings' icon: a white symbol on a colored rounded square.
 private struct SettingsIcon: View {
     let symbol: String
     let color: Color
@@ -405,7 +395,6 @@ private struct SettingsIcon: View {
     }
 }
 
-/// Why the last change didn't save, under the pane's settings.
 private struct ConfigErrorSection: View {
     @Environment(LibraryModel.self) private var library
 
@@ -424,7 +413,6 @@ private func tildePath(_ path: String) -> String {
 }
 
 extension LibraryModel {
-    /// A toggle for a true/false key of the config file.
     fileprivate func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
         Binding(get: { value }, set: { new in Task { await self.setConfig(key, to: new ? "true" : "false") } })
     }

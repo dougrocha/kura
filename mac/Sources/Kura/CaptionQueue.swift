@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 
-/// What the queue needs from the server.
 protocol CaptionBackend: Sendable {
     func file(_ image: KuraImage) async throws -> Data
     func setCaption(_ hash: String, source: CaptionSource, text: String, engine: String?) async throws -> KuraImage
@@ -9,11 +8,6 @@ protocol CaptionBackend: Sendable {
 
 extension KuraClient: CaptionBackend {}
 
-/// Reads the text of every image that needs it and stores the result.
-///
-/// It keeps no work list of its own: the work is derived from the library each
-/// time `reconcile` runs, so images added by this app, by the CLI, or before the
-/// app existed all arrive the same way, and so do engine upgrades.
 @MainActor
 @Observable
 final class CaptionQueue {
@@ -22,10 +16,8 @@ final class CaptionQueue {
         var total: Int
     }
 
-    /// nil when idle. Drives "Reading text… 120 of 4,500".
     private(set) var progress: Progress?
 
-    /// Called with each image the server returns after a write.
     @ObservationIgnored var onWrite: ((KuraImage) -> Void)?
 
     static let maxAttempts = 3
@@ -36,7 +28,6 @@ final class CaptionQueue {
     @ObservationIgnored private var backend: (any CaptionBackend)?
     @ObservationIgnored private var attempts: [String: Int] = [:]
     @ObservationIgnored private var worker: Task<Void, Never>?
-    /// Identifies the current pass, so a cancelled one can't clear its successor's state.
     @ObservationIgnored private var run = 0
 
     init(
@@ -47,19 +38,11 @@ final class CaptionQueue {
         self.read = read
     }
 
-    /// Whether an image's text should be read now.
-    ///
-    /// - never read: yes
-    /// - read by a different engine: yes (the recognizer changed)
-    /// - read by this engine, even with no text found: no (that is an answer)
-    /// - typed by a person, even blank: no (their word is final)
     nonisolated static func needsReading(_ image: KuraImage, engine: String = Captioner.engine) -> Bool {
         guard let caption = image.caption else { return true }
         return caption.source == CaptionSource.ocr.rawValue && caption.engine != engine
     }
 
-    /// Called after every load. Cheap and idempotent: it starts the worker when
-    /// there is work and none is running; a running worker finds new work itself.
     func reconcile(_ images: [KuraImage], backend: (any CaptionBackend)?) {
         latest = images
         self.backend = backend
@@ -75,7 +58,6 @@ final class CaptionQueue {
         }
     }
 
-    /// Forget past failures for this image, so a new request for it isn't refused.
     func forget(_ hash: String) {
         attempts[hash] = nil
     }
@@ -87,12 +69,10 @@ final class CaptionQueue {
         progress = nil
     }
 
-    /// Wait for the current pass to end.
     func idle() async {
         await worker?.value
     }
 
-    /// Newest first, which is the order the server lists them in.
     private func candidates(skipping skip: Set<String>) -> [KuraImage] {
         latest.filter {
             Self.needsReading($0, engine: engine) && attempts[$0.hash, default: 0] < Self.maxAttempts
@@ -127,10 +107,8 @@ final class CaptionQueue {
                 case .gone:
                     continue
                 case .unavailable where error is URLError:
-                    // The server isn't there: stop, and try again on the next reload.
                     return
                 default:
-                    // A failure writes nothing: "couldn't read" is not "no text".
                     attempts[image.hash, default: 0] += 1
                 }
             }

@@ -7,7 +7,6 @@ pub trait Clipboard {
     fn write_image(&self, path: &Path) -> Result<(), ClipboardError>;
 }
 
-/// The clipboard for this platform: AppKit's on macOS, Wayland's on Linux.
 pub fn clipboard() -> Result<Box<dyn Clipboard>, ClipboardError> {
     #[cfg(target_os = "macos")]
     {
@@ -65,8 +64,6 @@ mod wayland {
         }
     }
 
-    /// A path as a file URI path: bytes outside RFC 3986's unreserved set
-    /// (and `/`) become `%XX`, so spaces and `%` survive the uri-list.
     fn percent_encode_path(path: &Path) -> String {
         use std::os::unix::ffi::OsStrExt;
         let mut out = String::new();
@@ -101,11 +98,8 @@ mod macos {
     use super::{Clipboard, ClipboardError};
     use crate::mime_type::MimeType;
 
-    /// Writes to an NSPasteboard through AppKit (AppleScriptObjC, so no extra
-    /// crates). Arguments: pasteboard name ("" for the general one), then
-    /// either `text <string>` or `image <path> <type identifier>`. An image goes
-    /// on as its data and as a file URL: apps that paste pictures take the data;
-    /// Messages, Slack and Discord attach the file, which keeps GIFs animated.
+    // An image goes on as its data and as a file URL: apps that paste pictures take the data;
+    // Messages, Slack and Discord attach the file, which keeps GIFs animated.
     const WRITE: &str = r#"use framework "AppKit"
 on run argv
     set ca to current application
@@ -129,7 +123,6 @@ on run argv
 end run"#;
 
     pub(super) struct MacClipboard {
-        /// "" for the general (system) clipboard; tests use private, named ones.
         pasteboard: String,
     }
 
@@ -186,8 +179,6 @@ end run"#;
     mod tests {
         use super::*;
 
-        /// Reads a private pasteboard back, one line each: its types, the file URL,
-        /// the text, and the length of its GIF data.
         fn read_back(name: &str) -> String {
             let script = r#"use framework "AppKit"
 on run {theName}
@@ -216,7 +207,6 @@ end run"#;
             let dir = std::env::temp_dir().join(unique("dir"));
             std::fs::create_dir_all(&dir).unwrap();
             let gif = dir.join("cat jam.gif");
-            // A 1x1 GIF.
             let bytes: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
             std::fs::write(&gif, bytes).unwrap();
 

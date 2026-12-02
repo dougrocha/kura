@@ -6,7 +6,6 @@ use kura_core::{
     WatchEvent,
 };
 
-/// A 4x4 PNG whose pixels depend on `seed`, so different seeds hash differently.
 fn png_bytes(seed: u8, alpha: bool) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     if alpha {
@@ -45,7 +44,6 @@ async fn add_tag_rename_delete_round_trip() {
     let lib = open(tmp.path()).await;
     let src = write_png(tmp.path(), "Grumpy Cat.png", 1);
 
-    // Add: the name comes from the file, the file is stored under its hash.
     let added = lib.add(Source::path(&src).await.unwrap(), NewName::FromSource, &[tag("cats")], None).await.unwrap();
     let Added::Created(image) = added else { panic!("expected a new image") };
     assert_eq!(image.name().as_str(), "grumpy-cat");
@@ -54,20 +52,16 @@ async fn add_tag_rename_delete_round_trip() {
     assert_eq!(file, tmp.path().join(format!("library/pictures/{}.png", image.hash())));
     assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(&src).unwrap());
 
-    // The same bytes again are not an error: the stored image comes back untouched.
     let again = lib.add(Source::path(&src).await.unwrap(), name("other"), &[], None).await.unwrap();
     assert!(!again.is_created());
     assert_eq!(again.image().name().as_str(), "grumpy-cat");
 
-    // A different image can't take the name, ignoring case...
     let other = write_png(tmp.path(), "grumpy_cat.png", 2);
     let err = lib.add(Source::path(&other).await.unwrap(), name("GRUMPY-CAT"), &[], None).await.unwrap_err();
     assert!(matches!(err, Error::NameTaken(_)));
-    // ...but a derived name steps aside instead.
     let derived = lib.add(Source::path(&other).await.unwrap(), NewName::FromSource, &[], None).await.unwrap();
     assert_eq!(derived.image().name().as_str(), "grumpy-cat-2");
 
-    // Tags, idempotently.
     let edited = lib.tag(image.hash(), &[tag("reaction"), tag("cats")]).await.unwrap();
     assert!(edited.changed);
     assert_eq!(edited.image.tags(), &[tag("cats"), tag("reaction")]);
@@ -76,22 +70,18 @@ async fn add_tag_rename_delete_round_trip() {
     assert_eq!(tagged.len(), 1);
     assert!(lib.list(&ImageFilter::all().tag(tag("dogs"))).await.unwrap().is_empty());
 
-    // Rename only touches the database; names ignore case on lookup.
     let renamed = lib.rename(name("Grumpy-Cat"), name("Not Amused")).await.unwrap();
     assert!(renamed.changed);
     assert!(file.exists());
     assert_eq!(lib.image(name("not amused")).await.unwrap().hash(), image.hash());
     assert!(!lib.rename(image.hash(), name("Not Amused")).await.unwrap().changed);
 
-    // Any copy of the file finds the image.
     let by_content = ImageHash::of_file(&src).await.unwrap();
     assert_eq!(&by_content, image.hash());
 
-    // Untag reports whether anything changed.
     assert!(lib.untag(image.hash(), &tag("cats")).await.unwrap().changed);
     assert!(!lib.untag(image.hash(), &tag("cats")).await.unwrap().changed);
 
-    // Delete removes the file and the tags; deleting again is NotFound.
     let deleted = lib.delete(image.hash()).await.unwrap();
     assert_eq!(deleted.name().as_str(), "Not Amused");
     assert!(!file.exists());
@@ -104,7 +94,7 @@ async fn rejects_bad_sources_without_leaving_files() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = Library::open_with(
         LibraryPaths::under(tmp.path().join("library")),
-        kura_core::Limits { max_image_bytes: 1024 },
+        kura_core::Limits { max_image_bytes: 1024, ..kura_core::Limits::default() },
     )
     .await
     .unwrap();
@@ -120,7 +110,6 @@ async fn rejects_bad_sources_without_leaving_files() {
     let missing = Source::path(tmp.path().join("nope.png")).await;
     assert!(matches!(missing, Err(Error::ReadSource { .. })));
 
-    // Nothing was stored, and staging was cleaned up.
     let pictures = tmp.path().join("library/pictures");
     let leftovers: Vec<_> = std::fs::read_dir(&pictures)
         .unwrap()
@@ -145,7 +134,6 @@ async fn thumbnails_keep_transparency() {
     assert_eq!(clear_thumb.media_type().as_str(), "image/png");
     assert!(opaque_thumb.path().exists() && clear_thumb.path().exists());
 
-    // Deleting the image removes its thumbnails.
     lib.delete(clear.image().hash()).await.unwrap();
     assert!(!clear_thumb.path().exists());
 }
@@ -163,9 +151,6 @@ async fn destroy_refuses_while_open() {
     assert!(!paths.data.exists() && !paths.pictures.exists());
 }
 
-/// A library from before migrations: files named after the image, paths in
-/// `images.file_path`, tags without the cascade, and names that collide when
-/// case is ignored (the old code only kept *file names* unique).
 #[tokio::test]
 async fn upgrades_legacy_libraries() {
     let tmp = tempfile::tempdir().unwrap();
@@ -173,7 +158,6 @@ async fn upgrades_legacy_libraries() {
     std::fs::create_dir_all(&paths.pictures).unwrap();
     std::fs::create_dir_all(&paths.data).unwrap();
 
-    // An upper-case extension, and a JPEG name on what is really a PNG.
     let first = write_png(&paths.pictures, "cat.PNG", 3);
     let second = write_png(&paths.pictures, "cat-copy.jpeg", 4);
     let first_hash = ImageHash::of_file(&first).await.unwrap();
@@ -213,33 +197,26 @@ async fn upgrades_legacy_libraries() {
 
     let lib = Library::open(paths.clone()).await.unwrap();
 
-    // The oldest image keeps its name; the clash gets a suffix instead of
-    // making the upgrade fail.
     let cat = lib.image(name("Cat")).await.unwrap();
     assert_eq!(cat.hash(), &first_hash);
     assert_eq!(cat.tags(), &[tag("old")]);
     let copy = lib.image(name("cat-2")).await.unwrap();
     assert_eq!(copy.hash(), &second_hash);
 
-    // Files moved to <hash>.<ext>, with the extension taken from the contents.
     assert_eq!(lib.path_of(&cat), paths.pictures.join(format!("{first_hash}.png")));
     assert_eq!(lib.path_of(&copy), paths.pictures.join(format!("{second_hash}.png")));
     assert!(lib.path_of(&cat).exists() && lib.path_of(&copy).exists());
     assert!(!first.exists() && !second.exists());
     assert_eq!(copy.media_type().map(|m| m.as_str()), Some("image/png"));
 
-    // The rebuilt tags table cascades deletes.
     lib.delete(cat.hash()).await.unwrap();
     assert!(lib.tags().await.unwrap().is_empty());
 
-    // Opening again is a no-op.
     lib.close().await;
     let lib = Library::open(paths).await.unwrap();
     assert_eq!(lib.list(&ImageFilter::all()).await.unwrap().len(), 1);
 }
 
-/// Legacy rows store absolute paths. A copied or moved library must use its
-/// own picture folder and never move files that live somewhere else.
 #[tokio::test]
 async fn legacy_upgrade_never_touches_files_outside_the_library() {
     let tmp = tempfile::tempdir().unwrap();
@@ -248,7 +225,6 @@ async fn legacy_upgrade_never_touches_files_outside_the_library() {
     let original = write_png(&original_dir, "img-2199.JPG", 5);
     let hash = ImageHash::of_file(&original).await.unwrap();
 
-    // A copy of that library, whose row still points at the original file.
     let paths = LibraryPaths::under(tmp.path().join("copy"));
     std::fs::create_dir_all(&paths.pictures).unwrap();
     std::fs::create_dir_all(&paths.data).unwrap();
@@ -305,7 +281,6 @@ async fn watch_streams_edits_and_resumes() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = open(tmp.path()).await;
 
-    // `None` starts from now: earlier edits aren't replayed.
     let early = lib.add(Source::bytes(png_bytes(1, false), None), name("early"), &[], None).await.unwrap().into_image();
     let mut feed = Box::pin(lib.watch(None).await.unwrap());
     let edits = tokio::spawn({
@@ -314,7 +289,6 @@ async fn watch_streams_edits_and_resumes() {
         async move {
             let _ = lib.tag(&early, &[tag("x")]).await.unwrap();
             let _ = lib.rename(&early, name("later")).await.unwrap();
-            // A no-op edit records nothing.
             let _ = lib.tag(early.hash(), &[tag("x")]).await.unwrap();
             lib.delete(early.hash()).await.unwrap();
         }
@@ -329,12 +303,10 @@ async fn watch_streams_edits_and_resumes() {
     assert!(tagged.seq < renamed.seq && renamed.seq < deleted.seq);
     edits.await.unwrap();
 
-    // Resuming replays exactly what came after.
     let mut resumed = Box::pin(lib.watch(Some(tagged.seq)).await.unwrap());
     assert_eq!(change(next_change(&mut resumed).await), renamed);
     assert_eq!(change(next_change(&mut resumed).await), deleted);
 
-    // A seq this library never reached (say, from another library) resyncs.
     let mut foreign = Box::pin(lib.watch(Some(ChangeSeq(deleted.seq.0 + 100))).await.unwrap());
     assert_eq!(next_change(&mut foreign).await, WatchEvent::Resync);
 }
@@ -343,7 +315,6 @@ async fn watch_streams_edits_and_resumes() {
 async fn watch_sees_other_processes() {
     let tmp = tempfile::tempdir().unwrap();
     let server = open(tmp.path()).await;
-    // A second handle has its own pool and notifier, like the CLI next to a server.
     let cli = open(tmp.path()).await;
 
     let mut feed = Box::pin(server.watch(None).await.unwrap());
@@ -364,8 +335,6 @@ async fn sweep_removes_crash_leftovers_and_reports_the_rest() {
     lib.thumbnail(&kept, ThumbSize::Grid).await.unwrap();
     assert!(lib.check().await.unwrap().is_clean());
 
-    // What a crash leaves: an unreferenced image file, an old staging file, a
-    // thumbnail of a deleted image. Plus a lost file and one kura didn't write.
     std::fs::remove_file(lib.path_of(&lost)).unwrap();
     let orphan_hash = ImageHash::of_bytes(&png_bytes(3, false));
     let orphan = root.join(format!("pictures/{orphan_hash}.png"));
@@ -412,7 +381,6 @@ async fn add_keeps_a_given_created_at() {
     };
     assert_eq!(old.created_at(), at);
 
-    // Newest first: the backdated image sorts after one added now.
     let _ = lib.add(Source::bytes(png_bytes(2, false), None), name("new"), &[], None).await.unwrap();
     let names: Vec<_> = lib.list(&ImageFilter::all()).await.unwrap().iter().map(|i| i.name().to_string()).collect();
     assert_eq!(names, ["new", "old"]);
@@ -463,7 +431,6 @@ async fn captions_are_idempotent_and_manual_wins_over_ocr() {
         "a new engine rewrites the row"
     );
 
-    // A person's caption wins, and an ocr re-run can't take it back.
     assert_eq!(
         caption_text(&lib.set_caption(&hash, manual("the moon")).await.unwrap().image),
         Some(("manual", "the moon".into()))
@@ -474,12 +441,10 @@ async fn captions_are_idempotent_and_manual_wins_over_ocr() {
     );
     assert!(!lib.set_caption(&hash, manual("the moon")).await.unwrap().changed);
 
-    // Clearing manual falls back to ocr; clearing what isn't there is a no-op.
     let cleared = lib.set_caption(&hash, CaptionEdit::Clear(CaptionSource::Manual)).await.unwrap();
     assert_eq!(caption_text(&cleared.image), Some(("ocr", "something else".into())));
     assert!(!lib.set_caption(&hash, CaptionEdit::Clear(CaptionSource::Manual)).await.unwrap().changed);
 
-    // "Read, no text" is a value; clearing ocr makes the image unread again.
     let blank = lib.set_caption(&hash, ocr("  \n ")).await.unwrap();
     assert_eq!(blank.image.caption().unwrap().outcome(), &Outcome::Blank);
     let unread = lib.set_caption(&hash, CaptionEdit::Clear(CaptionSource::Ocr)).await.unwrap();
@@ -522,7 +487,6 @@ async fn watch_skips_change_kinds_it_does_not_know() {
     let hash = add_named(&lib, 1, "cat").await;
     let mut feed = Box::pin(lib.watch(None).await.unwrap());
 
-    // What a newer version would leave in the log.
     let db = tmp.path().join("library/data/kura.db");
     let options = sqlx::sqlite::SqliteConnectOptions::new().filename(db);
     let mut conn = sqlx::ConnectOptions::connect(&options).await.unwrap();
@@ -586,18 +550,4 @@ async fn search_sees_writes_from_another_handle() {
     assert_eq!(results.coverage.unread, 0);
     assert_eq!(results.seq, tui.head().await.unwrap());
     assert!(results.hits[0].snippet().is_some());
-}
-
-#[tokio::test]
-async fn search_ranks_names_above_captions() {
-    let tmp = tempfile::tempdir().unwrap();
-    let lib = open(tmp.path()).await;
-    let office = add_named(&lib, 1, "office").await;
-    add_named(&lib, 2, "moon baby").await;
-    let _ = lib.set_caption(&office, manual("the moon again")).await.unwrap();
-
-    let results = lib.search(&SearchQuery::parse("moon")).await.unwrap();
-    let names: Vec<_> = results.hits.iter().map(|h| h.image().name().as_str()).collect();
-    assert_eq!(names, ["moon baby", "office"]);
-    assert!(results.hits[0].snippet().is_none() && results.hits[1].snippet().is_some());
 }

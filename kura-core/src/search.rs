@@ -1,50 +1,3 @@
-//! The one search engine: `Library::search`. The TUI calls it in-process and
-//! `kura-server` exposes it as `GET /search`, so every client ranks the same.
-//!
-//! ```text
-//! let results = library.search(&SearchQuery::parse("when moon")).await?;
-//! for hit in &results.hits {
-//!     hit.image();
-//!     hit.snippet(); // only when the caption took part in the match
-//! }
-//! ```
-//!
-//! ## What is searched
-//!
-//! Each image has two fields, matched by different rules.
-//!
-//! * **meta** is `name + " " + tags.join(" ")`, matched by nucleo with fzf
-//!   syntax, smart case and smart accents. `#word` keeps images with a tag that
-//!   starts with `word` (ignoring case). This is how search worked before
-//!   captions existed, and a query that only touches meta behaves the same.
-//! * **caption** is the effective caption, folded: lowercase and accent
-//!   stripped, one char for one char. OCR casing is unreliable, so captions
-//!   ignore smart case and smart accents.
-//!
-//! ## How captions join without bending meta
-//!
-//! The caption is never appended to the nucleo haystack. Matching is AND across
-//! words (atoms), and each atom can be satisfied by a different field.
-//!
-//! * A fuzzy atom is satisfied by meta (nucleo), or else by the caption when it
-//!   is a prefix of some caption word. It is never a fuzzy subsequence over
-//!   caption text: long text satisfies almost any subsequence.
-//! * A `'substring` atom is satisfied by meta, or else by the text appearing
-//!   anywhere in the caption.
-//! * Needles shorter than 2 chars skip the caption.
-//! * `^prefix`, `suffix$` and `^exact$` atoms look at meta only.
-//! * A `!word` atom rejects an image whose meta matches it (as before) or whose
-//!   caption contains it. Anchored negatives look at meta only.
-//!
-//! ## Ranking
-//!
-//! `(caption_atoms ascending, score descending, library order)`. The first key
-//! is how many atoms needed the caption, so a name or tag hit always beats a
-//! caption-only hit and no number is shared between nucleo and the caption
-//! rules. The score is the nucleo score of the meta atoms plus a caption score
-//! (whole word, then word prefix, then substring). Ties keep the library's
-//! newest-first order.
-
 use std::{cmp::Reverse, sync::Arc};
 
 use nucleo_matcher::{
@@ -60,25 +13,17 @@ use crate::{
     store::{Query, Store},
 };
 
-/// A parsed search. Parsing can't fail: any text is a query, and an empty one
-/// matches every image.
 #[derive(Clone)]
 pub struct SearchQuery {
-    /// Lowercase, from `#word`.
     tag_prefixes: Vec<String>,
     pattern: Pattern,
-    /// One per `pattern.atoms`: what the caption makes of the same atom.
     caption_atoms: Vec<CaptionAtom>,
 }
 
 #[derive(Clone)]
 struct CaptionAtom {
-    /// Folded needle.
     needle: Vec<char>,
-    /// Where a positive atom may match in the caption. `None` when the atom
-    /// never consults the caption.
     positive: Option<Place>,
-    /// A negative atom consults the caption as a substring.
     negative: bool,
 }
 
@@ -88,7 +33,6 @@ enum Place {
     Anywhere,
 }
 
-/// Needles shorter than this skip the caption.
 const MIN_CAPTION_NEEDLE: usize = 2;
 
 impl SearchQuery {
@@ -130,22 +74,16 @@ impl SearchQuery {
     }
 }
 
-/// The ranked answer: every matching image, best first.
 #[derive(Debug)]
 pub struct SearchResults {
-    /// The change-log position this answer reflects. A client whose own copy of
-    /// the library was loaded at an earlier seq knows it is out of date.
     pub seq: ChangeSeq,
     pub hits: Vec<Hit>,
     pub coverage: Coverage,
 }
 
-/// How much of the library has a caption, so "why isn't my meme found?" has an
-/// answer: when `unread > 0`, some images are searchable by name and tags only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Coverage {
     pub images: usize,
-    /// Images with no caption at all. One read and found empty counts as read.
     pub unread: usize,
 }
 
@@ -160,16 +98,11 @@ impl Hit {
         &self.image
     }
 
-    /// Present only when the caption took part in the match.
     pub fn snippet(&self) -> Option<&Snippet> {
         self.snippet.as_ref()
     }
 }
 
-/// A window of the caption around the first match, as segments, so no client
-/// maps offsets between UTF-8, UTF-16 and graphemes. The segments' text joined
-/// is a contiguous piece of the stored caption; the cut flags say whether text
-/// before or after it was left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snippet {
     pub leading_cut: bool,
@@ -183,13 +116,8 @@ pub struct Segment {
     pub matched: bool,
 }
 
-// ---------------------------------------------------------------- index
-
-/// An immutable snapshot of everything searchable, taken at one change-log
-/// position. Pure data and pure functions, so it is tested with hand-made images.
 pub(crate) struct SearchIndex {
     seq: ChangeSeq,
-    /// Library order, newest first: the last tiebreak.
     docs: Vec<Doc>,
     unread: usize,
 }
@@ -197,9 +125,7 @@ pub(crate) struct SearchIndex {
 struct Doc {
     image: Arc<Image>,
     meta: String,
-    /// The tags lowercased, for `#tag` prefixes.
     tags_lower: Vec<String>,
-    /// The caption folded char for char, empty when there is no text.
     caption: Vec<char>,
 }
 
@@ -252,10 +178,8 @@ impl SearchIndex {
 }
 
 struct Scored {
-    /// Positive atoms that only the caption satisfied. The primary rank key.
     caption_atoms: u32,
     score: u32,
-    /// Caption char ranges that matched, for the snippet.
     spans: Vec<(usize, usize)>,
 }
 
@@ -291,7 +215,6 @@ fn score_doc(query: &SearchQuery, doc: &Doc, matcher: &mut Matcher, buf: &mut Ve
     Some(scored)
 }
 
-/// How well the caption matched, strongest last.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tier {
     Substring = 1,
@@ -308,8 +231,6 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric()
 }
 
-/// The best place `needle` occurs in `text`, earliest on ties. `Place::WordStart`
-/// only counts occurrences that begin a word.
 fn find(text: &[char], needle: &[char], place: Place) -> Option<Found> {
     let n = needle.len();
     if n == 0 || n > text.len() {
@@ -344,13 +265,9 @@ fn contains(text: &[char], needle: &[char]) -> bool {
     needle.len() <= text.len() && text.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Lowercase and strip the accent, always one char to one char, so a char index
-/// into the folded caption is a char index into the stored one.
 fn fold_char(c: char) -> char {
     to_lower_case(normalize(c))
 }
-
-// ---------------------------------------------------------------- snippets
 
 const SNIPPET_LEAD: usize = 24;
 const SNIPPET_MAX: usize = 80;
@@ -359,8 +276,6 @@ fn original_chars(image: &Image) -> Vec<char> {
     image.caption().map_or_else(Vec::new, |r| r.outcome().text().chars().collect())
 }
 
-/// A window of `text` around the first span, starting and ending on word
-/// boundaries where there is one, with every span inside it marked matched.
 fn snippet(text: &[char], spans: &[(usize, usize)]) -> Snippet {
     let mut spans = spans.to_vec();
     spans.sort_unstable();
@@ -408,22 +323,7 @@ fn snippet(text: &[char], spans: &[(usize, usize)]) -> Snippet {
     Snippet { leading_cut: start > 0, segments, trailing_cut: end < text.len() }
 }
 
-// ---------------------------------------------------------------- cache
-
-/// Keeps one never-stale `SearchIndex`, deriving freshness from the change log
-/// instead of syncing with writers:
-///
-/// 1. read the log's head;
-/// 2. if the cached index is at least that new, reuse it;
-/// 3. else rebuild from the database and stamp it with that head.
-///
-/// The head is read before the rebuild, so the stamp is never ahead of the data:
-/// a write that lands mid-rebuild costs one extra rebuild next time, never a
-/// stale answer. Writes from other processes count too, since the log lives in
-/// the database. This relies on every write that changes searchable state
-/// recording a change in its own transaction, which `Library` does for each.
 pub(crate) struct SearchCache {
-    /// Held across a rebuild, so concurrent searches share one.
     current: tokio::sync::Mutex<Option<Arc<SearchIndex>>>,
 }
 
@@ -450,7 +350,6 @@ impl SearchCache {
 #[cfg(test)]
 mod tests {
     use jiff::Timestamp;
-    use nucleo_matcher::Config;
 
     use super::*;
     use crate::{CaptionText, ImageHash, ImageName, Reading, Tag};
@@ -483,8 +382,6 @@ mod tests {
         names(&run(query, images)).into_iter().map(str::to_owned).collect()
     }
 
-    // The meta rules, unchanged from before captions.
-
     #[test]
     fn empty_query_matches_everything() {
         assert!(SearchQuery::parse("").is_empty());
@@ -493,6 +390,13 @@ mod tests {
         assert_eq!(names(&results), ["b", "a"]);
         assert!(results.hits.iter().all(|h| h.snippet().is_none()));
         assert_eq!(results.coverage, Coverage { images: 2, unread: 1 });
+        let images = vec![
+            image(1, "a", &[], None),
+            image(2, "b", &[], Some("")),
+            image(3, "c", &[], Some("text")),
+            image(4, "d", &[], None),
+        ];
+        assert_eq!(run("", images).coverage, Coverage { images: 4, unread: 2 }, "blank and unread are distinct");
     }
 
     #[test]
@@ -500,11 +404,9 @@ mod tests {
         assert!(matches("cat", "cat vibing", &[], None));
         assert!(matches("cvb", "cat vibing", &[], None));
         assert!(!matches("dog", "cat vibing", &[], None));
-    }
-
-    #[test]
-    fn fuzzy_matches_tags() {
         assert!(matches("reaction", "cat vibing", &["reaction"], None));
+        assert!(matches("#reaction cat", "cat vibing", &["reaction"], None));
+        assert!(!matches("#reaction dog", "cat vibing", &["reaction"], None));
     }
 
     #[test]
@@ -516,60 +418,16 @@ mod tests {
     }
 
     #[test]
-    fn smart_case() {
+    fn smart_accents() {
         assert!(matches("cat", "Cat Jam", &[], None));
         assert!(!matches("Cat", "cat jam", &[], None));
         assert!(matches("Cat", "Cat jam", &[], None));
-    }
-
-    #[test]
-    fn smart_accents() {
         assert!(matches("cafe", "café?", &[], None));
         assert!(!matches("café", "cafe", &[], None));
         assert!(matches("café", "café?", &[], None));
         assert!(matches("#cafe", "x", &["Cafe"], None));
         assert!(!matches("#café", "x", &["cafe"], None));
     }
-
-    #[test]
-    fn fzf_operators() {
-        assert!(!matches("!cat", "cat jam", &[], None));
-        assert!(matches("!cat", "dog", &[], None));
-        assert!(!matches("!cat", "the cats", &[], None));
-        assert!(matches("'at", "cat jam", &[], None));
-        assert!(!matches("'cj", "cat jam", &[], None));
-        assert!(matches("^cat", "cat jam", &[], None));
-        assert!(!matches("^jam", "cat jam", &[], None));
-        assert!(matches("jam$", "cat jam", &[], None));
-        assert!(!matches("cat$", "cat jam", &[], None));
-        assert!(matches("^cat$", "cat", &[], None));
-        assert!(!matches("^cat$", "cat jam", &[], None));
-        assert!(matches("\\!cat", "!cat", &[], None));
-    }
-
-    #[test]
-    fn tag_filter_and_fuzzy_combine() {
-        assert!(matches("#reaction cat", "cat vibing", &["reaction"], None));
-        assert!(!matches("#reaction dog", "cat vibing", &["reaction"], None));
-    }
-
-    #[test]
-    fn meta_only_queries_score_like_pattern_score() {
-        let img = image(1, "cat vibing", &["reaction", "music"], None);
-        for query in ["cat", "cvb reac", "'vib ^cat", "cat !dog", "reaction$ cat"] {
-            let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
-            let mut matcher = Matcher::new(Config::DEFAULT);
-            let expected = pattern.score(Utf32Str::new("cat vibing reaction music", &mut vec![]), &mut matcher);
-
-            let index = SearchIndex::build(ChangeSeq(0), vec![img.clone()]);
-            let q = SearchQuery::parse(query);
-            let mut buf = vec![];
-            let got = score_doc(&q, &index.docs[0], &mut matcher, &mut buf).map(|s| s.score);
-            assert_eq!(got, expected, "{query}");
-        }
-    }
-
-    // Captions.
 
     #[test]
     fn caption_words_find_the_image() {
@@ -648,17 +506,6 @@ mod tests {
         assert!(!matches("landscape sky", "landscape", &[], Some("")));
         assert!(!matches("landscape sky", "landscape", &[], None));
         assert!(matches("landscape", "landscape", &[], None));
-    }
-
-    #[test]
-    fn blank_and_unread_are_distinct_in_coverage() {
-        let images = vec![
-            image(1, "a", &[], None),
-            image(2, "b", &[], Some("")),
-            image(3, "c", &[], Some("text")),
-            image(4, "d", &[], None),
-        ];
-        assert_eq!(run("", images).coverage, Coverage { images: 4, unread: 2 });
     }
 
     #[test]

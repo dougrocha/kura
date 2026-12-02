@@ -1,9 +1,3 @@
-//! Serving an image file: `ETag`, `If-None-Match` (304) and `Range` (206/416).
-//!
-//! Hash URLs are immutable, so the hash is a strong ETag and the response may
-//! be cached forever. That's also what makes ranges safe to resume: a client
-//! holding part of `<hash>` can never get the rest of a different file.
-
 use std::io::SeekFrom;
 
 use axum::{
@@ -19,7 +13,6 @@ use crate::error::ApiResult;
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
-/// The bytes of `[start, end]`, inclusive, like `Content-Range`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ByteRange {
     pub(crate) start: u64,
@@ -28,15 +21,11 @@ pub(crate) struct ByteRange {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RangeRequest {
-    /// No `Range`, or one we serve whole (several ranges, another unit, junk).
     Whole,
     Part(ByteRange),
     Unsatisfiable,
 }
 
-/// Parse a `Range` header for a file of `len` bytes. Only a single
-/// `bytes=` range is honored; anything else falls back to the whole file,
-/// which RFC 9110 allows a server to do.
 pub(crate) fn parse_range(value: &str, len: u64) -> RangeRequest {
     let Some(spec) = value.trim().strip_prefix("bytes=") else {
         return RangeRequest::Whole;
@@ -50,14 +39,12 @@ pub(crate) fn parse_range(value: &str, len: u64) -> RangeRequest {
     let (first, last) = (first.trim(), last.trim());
 
     let range = match (first.parse::<u64>(), last.parse::<u64>()) {
-        // `bytes=-500`: the last 500 bytes.
         (Err(_), Ok(suffix)) if first.is_empty() => {
             if suffix == 0 || len == 0 {
                 return RangeRequest::Unsatisfiable;
             }
             ByteRange { start: len.saturating_sub(suffix), end: len - 1 }
         }
-        // `bytes=500-`: from 500 to the end.
         (Ok(start), Err(_)) if last.is_empty() => ByteRange { start, end: len.saturating_sub(1) },
         (Ok(start), Ok(end)) if start <= end => ByteRange { start, end: end.min(len.saturating_sub(1)) },
         _ => return RangeRequest::Whole,
@@ -65,8 +52,7 @@ pub(crate) fn parse_range(value: &str, len: u64) -> RangeRequest {
     if range.start >= len { RangeRequest::Unsatisfiable } else { RangeRequest::Part(range) }
 }
 
-/// Does an `If-None-Match` / `If-Range` value name `etag`? Weak comparison, as
-/// RFC 9110 requires for `If-None-Match`.
+/// Weak comparison, as RFC 9110 requires for `If-None-Match`.
 fn matches(value: &str, etag: &str) -> bool {
     value.split(',').map(str::trim).any(|tag| tag == "*" || tag.trim_start_matches("W/") == etag)
 }
@@ -88,7 +74,6 @@ pub(crate) async fn respond(file: ImageFile, request: &HeaderMap) -> ApiResult<R
     let content_type = file.media_type().map_or("application/octet-stream", |m| m.as_str());
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
 
-    // `If-Range` with another validator means "my partial copy is stale": send it all.
     let range_still_valid = header(header::IF_RANGE).is_none_or(|v| v.trim() == etag);
     let range = match header(header::RANGE) {
         Some(value) if range_still_valid => parse_range(value, len),
@@ -119,7 +104,6 @@ pub(crate) async fn respond(file: ImageFile, request: &HeaderMap) -> ApiResult<R
     }
 }
 
-/// A failed seek on a file we just opened is a server problem, not the client's.
 fn seek_failed(e: std::io::Error) -> crate::error::ApiError {
     eprintln!("kura-server: seeking image file: {e}");
     crate::error::ApiError::request(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error")

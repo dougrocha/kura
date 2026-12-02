@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_docs (image_hash, doc) VALUES (?, ?)\n             ON CONFLICT(image_hash) DO UPDATE SET doc = excluded.doc",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4756c54c00bb1ad9ae4b375d390480af81fb8536e7bf54974ada5a7e50f4de5d"
+}

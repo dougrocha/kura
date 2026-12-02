@@ -1,6 +1,3 @@
-//! Standalone server binary, for hosting a library without the TUI's
-//! dependencies. `kura serve` runs the same code with the same options.
-
 use std::path::PathBuf;
 
 use clap::Parser;

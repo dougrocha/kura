@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_replica (only, id, clock, restored) VALUES (1, ?, ?, ?)\n             ON CONFLICT(only) DO UPDATE SET id = excluded.id, clock = excluded.clock, restored = excluded.restored",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "14b531336a6064a28a8af1f7532fbedee399e1756d2ac4a518e1fede9b3b0134"
+}

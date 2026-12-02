@@ -1,6 +1,3 @@
-//! Downscaled previews, generated on first use and cached as
-//! `<cache>/<hash>-<px>.<png|jpg>`. Derived data: always safe to delete.
-
 use std::path::{Path, PathBuf};
 
 use image::{ImageFormat, ImageReader};
@@ -10,12 +7,9 @@ use crate::{
     model::{ImageHash, MediaType},
 };
 
-/// How big a thumbnail to make. Both dimensions fit within the size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThumbSize {
-    /// 256 px, for grids of images.
     Grid,
-    /// 1000 px, for a single image on screen.
     Preview,
 }
 
@@ -40,7 +34,6 @@ impl std::str::FromStr for ThumbSize {
     }
 }
 
-/// A cached thumbnail file. PNG when the image has transparency, JPEG otherwise.
 #[derive(Debug, Clone)]
 pub struct Thumbnail {
     path: PathBuf,
@@ -56,7 +49,6 @@ impl Thumbnail {
         self.media_type
     }
 
-    /// Open the thumbnail for streaming.
     pub async fn open(&self) -> Result<tokio::fs::File> {
         tokio::fs::File::open(&self.path).await.internal("opening thumbnail")
     }
@@ -93,14 +85,12 @@ impl Thumbs {
                 .internal("decoding image")?;
             let thumb = image.thumbnail(px, px);
 
-            // JPEG can't store transparency, so those thumbnails are PNGs.
             let (path, media_type, format, thumb) = if thumb.color().has_alpha() {
                 (png_path, MediaType::Png, ImageFormat::Png, thumb)
             } else {
                 (jpg_path, MediaType::Jpeg, ImageFormat::Jpeg, thumb.to_rgb8().into())
             };
 
-            // Write then rename, so a racing reader never sees half a file.
             let temp = path.with_extension(format!("tmp-{}", std::process::id()));
             thumb.save_with_format(&temp, format).internal("saving thumbnail")?;
             std::fs::rename(&temp, &path).internal("saving thumbnail")?;
@@ -110,7 +100,6 @@ impl Thumbs {
         .internal("making thumbnail")?
     }
 
-    /// Remove every thumbnail of one image.
     pub(crate) async fn remove(&self, hash: &ImageHash) {
         let prefix = format!("{hash}-");
         let Ok(mut entries) = tokio::fs::read_dir(&self.dir).await else {
@@ -123,8 +112,6 @@ impl Thumbs {
         }
     }
 
-    /// Every cached file, with the hash of the image it belongs to (`None` for
-    /// files the cache didn't make).
     pub(crate) async fn files(&self) -> Result<Vec<(Option<ImageHash>, PathBuf)>> {
         let mut files = Vec::new();
         let mut entries = tokio::fs::read_dir(&self.dir).await.internal("reading thumbnail cache")?;

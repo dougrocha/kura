@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_peers (replica, vector) VALUES (?, ?)\n             ON CONFLICT(replica) DO UPDATE SET vector = excluded.vector, last_seen = datetime('now')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2ed1abd073c20ad5a35e4f993ae0e69e6afd797775e2d4c2e05dade5c563f0fb"
+}

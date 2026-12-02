@@ -1,7 +1,3 @@
-//! Errors. Domain variants only: sqlx, io and image errors never appear in the
-//! public API. They are boxed into the opaque [`Internal`], so their versions are
-//! not part of kura-core's interface. Presentation (miette) is the CLI's job.
-
 use std::fmt;
 
 use crate::model::{ImageName, ImageRef};
@@ -24,32 +20,27 @@ pub enum Error {
     #[error("image is larger than the {limit}-byte limit")]
     TooLarge { limit: u64 },
 
-    /// Reading a caller-named source failed (a local file, or an upload that broke off).
     #[error("could not read {what}: {reason}")]
     ReadSource { what: String, reason: String },
 
-    /// Fetching a URL failed or was refused by the [`FetchPolicy`](crate::FetchPolicy).
     #[error("could not fetch {url}: {reason}")]
     Fetch { url: String, reason: FetchFailure },
 
-    /// `LibraryPaths::destroy` while another process (server, TUI) has the library open.
+    #[error("sync failed: {0}")]
+    Sync(String),
+
     #[error("the library is open in another process")]
     LibraryInUse,
 
-    /// Bad environment on open: no home dir, unwritable dir, newer schema than this binary.
     #[error("{0}")]
     Setup(String),
 
-    /// Everything a caller can't act on: database, I/O, image codec. Displays as
-    /// "internal error"; the source chain is for logs.
     #[error("internal error")]
     Internal(#[source] Internal),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// What a client does about an error. Match it without a `_` arm, so adding a
-/// kind breaks the server's status table at compile time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     NotFound,
@@ -72,13 +63,12 @@ impl Error {
             Self::UnsupportedMedia => ErrorKind::Unsupported,
             Self::TooLarge { .. } => ErrorKind::TooLarge,
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => ErrorKind::Forbidden,
-            Self::Fetch { .. } => ErrorKind::Upstream,
+            Self::Fetch { .. } | Self::Sync(_) => ErrorKind::Upstream,
             Self::LibraryInUse => ErrorKind::Busy,
             Self::Setup(_) | Self::Internal(_) => ErrorKind::Internal,
         }
     }
 
-    /// A stable machine-readable code for wire bodies.
     pub fn code(&self) -> &'static str {
         match self {
             Self::NotFound(_) => "not_found",
@@ -89,13 +79,13 @@ impl Error {
             Self::ReadSource { .. } => "unreadable_source",
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => "fetch_forbidden",
             Self::Fetch { .. } => "fetch_failed",
+            Self::Sync(_) => "sync_failed",
             Self::LibraryInUse => "library_in_use",
             Self::Setup(_) | Self::Internal(_) => "internal",
         }
     }
 }
 
-/// A value that failed to parse at a boundary (CLI argument, HTTP input).
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("invalid {field}: {reason}")]
 pub struct InvalidInput {
@@ -111,7 +101,6 @@ impl InvalidInput {
 
 #[derive(Debug, Clone)]
 pub enum FetchFailure {
-    /// The policy refused the destination (loopback, private or tailnet address).
     Forbidden,
     Timeout,
     Status(u16),
@@ -129,8 +118,6 @@ impl fmt::Display for FetchFailure {
     }
 }
 
-/// Opaque wrapper over sqlx/io/image errors plus what was being done. Built only
-/// inside the crate (`.internal("...")`); there is no public `From<sqlx::Error>`.
 pub struct Internal {
     context: &'static str,
     source: Box<dyn std::error::Error + Send + Sync>,
@@ -158,7 +145,6 @@ pub(crate) fn internal(context: &'static str, source: impl Into<Box<dyn std::err
     Error::Internal(Internal { context, source: source.into() })
 }
 
-/// `.internal("inserting image")?` everywhere inside the crate.
 pub(crate) trait ResultExt<T> {
     fn internal(self, context: &'static str) -> Result<T>;
 }

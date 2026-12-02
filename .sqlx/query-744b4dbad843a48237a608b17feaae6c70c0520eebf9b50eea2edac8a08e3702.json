@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_runs (origin, base_seq, base_stamp, base_content) VALUES (?, ?, ?, ?)\n                 ON CONFLICT(origin) DO UPDATE SET base_seq = excluded.base_seq, base_stamp = excluded.base_stamp,\n                                                   base_content = excluded.base_content",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "744b4dbad843a48237a608b17feaae6c70c0520eebf9b50eea2edac8a08e3702"
+}

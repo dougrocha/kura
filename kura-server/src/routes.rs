@@ -13,8 +13,9 @@ use axum::{
 };
 use futures::{Stream, StreamExt};
 use kura_core::{
-    Added, CaptionEdit, CaptionSource, CaptionText, ChangeSeq, Engine, FetchPolicy, HttpUrl, ImageFilter, ImageName,
-    ImageRef, InvalidInput, Library, NewName, SearchQuery, Source, Tag, ThumbSize, WatchEvent, parse_created_at,
+    Added, CaptionEdit, CaptionSource, CaptionText, ChangeSeq, Engine, FetchPolicy, Hello, HttpUrl, ImageFilter,
+    ImageHash, ImageName, ImageRef, InvalidInput, Library, NewName, PullReply, PullRequest, SearchQuery, Source, Tag,
+    ThumbSize, WatchEvent, parse_created_at,
 };
 use tokio_util::io::ReaderStream;
 
@@ -38,6 +39,9 @@ pub(crate) fn router() -> Router<Library> {
         .route("/search", get(search))
         .route("/tags", get(list_tags))
         .route("/events", get(events))
+        .route("/sync/hello", get(sync_hello))
+        .route("/sync/pull", post(sync_pull))
+        .route("/sync/files/{hash}", get(sync_file))
         .fallback(extract::no_route)
         .method_not_allowed_fallback(extract::wrong_method)
 }
@@ -46,7 +50,6 @@ fn image_json(image: &kura_core::Image) -> Json<wire::Image> {
     Json(image.into())
 }
 
-/// 201 for a new image, 200 when the bytes were already stored.
 fn added_response(added: Added) -> (StatusCode, Json<wire::Image>) {
     let status = if added.is_created() { StatusCode::CREATED } else { StatusCode::OK };
     (status, image_json(added.image()))
@@ -76,7 +79,6 @@ async fn upload_image(
     let name = optional_name(q.name.as_deref())?;
     let tags = Tag::parse_list(&q.tags)?;
     let created_at = q.created_at.as_deref().map(parse_created_at).transpose()?;
-    // The body streams into kura-core, which enforces the size limit as it reads.
     let source = Source::stream(body.into_data_stream(), q.file_name);
     Ok(added_response(lib.add(source, name, &tags, created_at).await?))
 }
@@ -89,7 +91,6 @@ async fn import_image(
     let name = optional_name(body.name.as_deref())?;
     let tags = body.tags.iter().map(|t| Tag::parse(t)).collect::<Result<Vec<_>, _>>()?;
     let created_at = body.created_at.as_deref().map(parse_created_at).transpose()?;
-    // Callers are remote: only public addresses, never the server's own network.
     let source = Source::fetch(&url, &FetchPolicy::public_only()).await?;
     Ok(added_response(lib.add(source, name, &tags, created_at).await?))
 }
@@ -118,7 +119,6 @@ async fn delete_image(State(lib): State<Library>, Path(id): Path<String>) -> Api
 async fn image_file(State(lib): State<Library>, Path(id): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
     let id: ImageRef = id.parse()?;
     if let ImageRef::Name(_) = id {
-        // Names change; send clients to the hash URL, whose bytes never do.
         let image = lib.image(id).await?;
         return Ok(Redirect::temporary(&wire::file_url(image.hash())).into_response());
     }
@@ -161,7 +161,6 @@ async fn remove_tag(
     Ok(image_json(&edited.image))
 }
 
-/// Any text is a valid query, so this only fails if the library does.
 async fn search(
     State(lib): State<Library>,
     Query(q): Query<wire::SearchQuery>,
@@ -170,7 +169,6 @@ async fn search(
     Ok(Json((&results).into()))
 }
 
-/// Idempotent: 200 with the image whether or not anything changed.
 async fn put_caption(
     State(lib): State<Library>,
     Path((id, source)): Path<(String, String)>,
@@ -191,8 +189,6 @@ fn engine_error(reason: &str) -> ApiError {
     InvalidInput { field: "engine", reason: reason.to_owned() }.into()
 }
 
-/// Idempotent. Clearing `ocr` makes the image "not read yet" again (unless it
-/// has a manual caption); clearing `manual` falls back to what ocr read.
 async fn clear_caption(
     State(lib): State<Library>,
     Path((id, source)): Path<(String, String)>,
@@ -207,8 +203,6 @@ async fn list_tags(State(lib): State<Library>) -> ApiResult<Json<Vec<wire::TagCo
     Ok(Json(tags.into_iter().map(|t| wire::TagCount { tag: t.tag.to_string(), count: t.count }).collect()))
 }
 
-/// Server-Sent Events: every edit, live. Reconnecting clients send
-/// `Last-Event-ID` and pick up where they left off.
 async fn events(
     State(lib): State<Library>,
     Query(q): Query<wire::EventsQuery>,
@@ -222,7 +216,6 @@ async fn events(
         None => q.since,
     };
     let feed = lib.watch(since.map(ChangeSeq)).await?;
-    // A failed read ends the stream; the client reconnects with Last-Event-ID.
     let events = feed
         .take_while(|event| {
             if let Err(e) = event {
@@ -232,6 +225,19 @@ async fn events(
         })
         .filter_map(|event| futures::future::ready(event.ok().map(|event| Ok(sse_event(&event)))));
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+}
+
+async fn sync_hello(State(lib): State<Library>) -> ApiResult<Json<Hello>> {
+    Ok(Json(lib.sync_hello().await?))
+}
+
+async fn sync_pull(State(lib): State<Library>, JsonBody(body): JsonBody<PullRequest>) -> ApiResult<Json<PullReply>> {
+    Ok(Json(lib.sync_pull(&body.have, body.limit.unwrap_or(500)).await?))
+}
+
+async fn sync_file(State(lib): State<Library>, Path(hash): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
+    let hash: ImageHash = hash.parse()?;
+    file::respond(lib.open_file(hash).await?, &headers).await
 }
 
 fn sse_event(event: &WatchEvent) -> Event {

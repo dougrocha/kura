@@ -1,17 +1,11 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Something to add to the library: a file, a web address, or image bytes
-/// (a paste or a drag from another app).
 enum NewImage: Sendable, Equatable {
     case file(URL)
-    /// The server fetches it, so a GIF stays the original GIF. `fallback` is
-    /// the image the drag also carried, for when the URL isn't the image
-    /// itself (an image wrapped in a link) or isn't public.
     case web(URL, fallback: Data?)
     case data(Data, fileName: String?)
 
-    /// What to call it in a message ("Couldn't add <label>").
     var label: String {
         switch self {
         case .file(let url): url.lastPathComponent
@@ -20,17 +14,14 @@ enum NewImage: Sendable, Equatable {
         }
     }
 
-    /// The formats the server stores; `KuraClient.add` converts anything else to PNG.
     static let storedTypes: [UTType] = [.png, .jpeg, .gif, .webP]
 
-    /// What drops and pastes may carry. File URLs before web URLs before raw images.
     static let acceptedTypes: [UTType] = [.fileURL, .url, .image]
 
     static func isStored(_ type: UTType) -> Bool {
         storedTypes.contains { type.conforms(to: $0) }
     }
 
-    /// The images in a drop or paste, in order. Items that aren't images are skipped.
     @MainActor static func load(_ providers: [NSItemProvider]) async -> [NewImage] {
         var items: [NewImage] = []
         for provider in providers {
@@ -57,9 +48,7 @@ enum NewImage: Sendable, Equatable {
         return URL(dataRepresentation: data, relativeTo: nil)
     }
 
-    /// The provider's image, preferring a format the server stores as is
-    /// (AppKit adds TIFF to nearly every image drag). Other formats are
-    /// converted when uploaded, off the main actor.
+    /// AppKit adds TIFF to nearly every image drag.
     @MainActor private static func imageData(_ provider: NSItemProvider) async -> Data? {
         let types = provider.registeredContentTypes.filter { $0.conforms(to: .image) }
         guard let type = types.first(where: isStored) ?? types.first else { return nil }
@@ -79,7 +68,6 @@ enum NewImage: Sendable, Equatable {
     }
 }
 
-/// How an add went, as one line for the notice.
 struct AddSummary {
     var added: [String] = []
     var existing: [String] = []

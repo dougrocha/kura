@@ -1,7 +1,6 @@
 //! Drop-in replacements for axum's `Json`, `Query` and `Path` extractors whose
 //! rejections are `ApiError`s, so a malformed request gets the same JSON error
-//! body as everything else instead of axum's plain text. Handlers use these;
-//! responses still use `axum::Json`.
+//! body as everything else instead of axum's plain text.
 
 use axum::{
     extract::{FromRequest, FromRequestParts, Request},
@@ -11,15 +10,12 @@ use serde::de::DeserializeOwned;
 
 use crate::error::ApiError;
 
-/// The `code` of every rejected request. The status says which way it was bad
-/// (400 bad JSON or query, 415 missing `Content-Type: application/json`, ...).
 const INVALID_REQUEST: &str = "invalid_request";
 
 fn rejected(status: StatusCode, message: String) -> ApiError {
     ApiError::request(status, INVALID_REQUEST, message)
 }
 
-/// A JSON request body.
 pub(crate) struct Json<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Json<T> {
@@ -33,7 +29,6 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Json<T> {
     }
 }
 
-/// Query-string parameters.
 pub(crate) struct Query<T>(pub T);
 
 impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
@@ -47,7 +42,6 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for Query<T> {
     }
 }
 
-/// Path parameters.
 pub(crate) struct Path<T>(pub T);
 
 impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T> {
@@ -61,12 +55,10 @@ impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Path<T>
     }
 }
 
-/// Answers requests no route matches.
 pub(crate) async fn no_route() -> ApiError {
     ApiError::request(StatusCode::NOT_FOUND, "no_route", "no such endpoint")
 }
 
-/// Answers a known path with the wrong method.
 pub(crate) async fn wrong_method() -> ApiError {
     ApiError::request(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "this endpoint doesn't take that method")
 }

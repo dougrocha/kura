@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_ops (origin, seq, stamp, prev, body) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2b25ff161c532d9c34d890cfdaaa23261720722a6f5099357e1af372af3d2780"
+}

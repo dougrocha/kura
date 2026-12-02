@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// The TUI's layout: images on the left, the selected one's preview on the
-/// right with its tags underneath. Liquid Glass comes from the system
-/// containers (sidebar, toolbar) plus glass tag chips over the preview.
 struct ContentView: View {
     @Environment(LibraryModel.self) private var library
     @FocusState private var searchFocused: Bool
@@ -17,7 +14,6 @@ struct ContentView: View {
             List(library.visibleImages, selection: $library.selection) { image in
                 ImageRow(image: image)
             }
-            // Return or double-click: copy and hide, like `kura pick`.
             // Act on the rows SwiftUI passes: a right-clicked row needn't be selected.
             .contextMenu(forSelectionType: KuraImage.ID.self) { ids in
                 let image = library.image(in: ids)
@@ -30,7 +26,6 @@ struct ContentView: View {
             } primaryAction: { ids in
                 Task { await library.pick(library.image(in: ids)) }
             }
-            // ⌘C while the list has focus; the search field keeps its own ⌘C.
             // The copy downloads the file, so it can't hand SwiftUI providers
             // synchronously. SwiftUI may clear the clipboard for the empty
             // answer, so a failed copy restores what was there.
@@ -39,7 +34,6 @@ struct ContentView: View {
                 Task { await library.copy(restoring: snapshot) }
                 return []
             }
-            // ⌘V adds what's on the clipboard: an image, a file from Finder, or a link.
             .onPasteCommand(of: NewImage.acceptedTypes) { providers in
                 add(providers)
             }
@@ -51,14 +45,12 @@ struct ContentView: View {
                     ContentUnavailableView.search(text: library.searchText)
                 }
             }
-            // `/` jumps to the search field, as in the TUI.
             .onKeyPress("/") {
                 library.focusSearch()
                 return .handled
             }
             .searchable(text: $library.searchText, placement: .sidebar, prompt: "Name, tags, text in image, #tag")
             .searchFocused($searchFocused)
-            // Return in the search field picks the best match, like `kura pick`.
             .onSubmit(of: .search) { Task { await library.pickBestMatch() } }
             .onChange(of: library.searchRequests) { searchFocused = true }
             .onChange(of: searchFocused) { library.isSearching = searchFocused }
@@ -206,7 +198,6 @@ struct ImageRow: View {
     }
 }
 
-/// A square-cropped thumbnail, grey while it loads.
 struct Thumbnail: View {
     let url: URL?
     let cornerRadius: CGFloat
@@ -224,8 +215,6 @@ struct Thumbnail: View {
 struct ImageDetail: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
-    /// The original file of an animation, once downloaded: thumbnails are
-    /// stills, so GIFs play from the file itself.
     @State private var animation: (hash: String, data: Data)?
 
     var body: some View {
@@ -259,7 +248,6 @@ struct ImageDetail: View {
         .padding(24)
         .padding(.bottom, 44)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The tags float over the preview on glass, like the TUI's tag bar.
         .overlay(alignment: .bottom) {
             TagBar(image: image).id(image.hash).padding(14)
         }
@@ -268,12 +256,10 @@ struct ImageDetail: View {
 }
 
 extension KuraImage {
-    /// Formats that can move. A still WebP plays as a still, which is fine.
     var isAnimatable: Bool { mimeType == "image/gif" || mimeType == "image/webp" }
 }
 
-/// Plays an animated image (AppKit animates GIFs and WebPs; SwiftUI's Image
-/// shows only the first frame), scaled to fit like `scaledToFit`.
+/// AppKit animates GIFs and WebPs; SwiftUI's `Image` shows only the first frame.
 struct AnimatedImage: NSViewRepresentable {
     let data: Data
 

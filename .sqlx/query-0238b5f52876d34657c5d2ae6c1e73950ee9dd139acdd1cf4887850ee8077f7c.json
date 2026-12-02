@@ -1,0 +1,44 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT origin AS \"origin!\", seq AS \"seq!: i64\", stamp AS \"stamp!\", prev AS \"prev!\", body AS \"body!\"\n               FROM sync_ops ORDER BY origin, seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "origin!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "seq!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "stamp!",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "prev!",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "body!",
+        "ordinal": 4,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0238b5f52876d34657c5d2ae6c1e73950ee9dd139acdd1cf4887850ee8077f7c"
+}

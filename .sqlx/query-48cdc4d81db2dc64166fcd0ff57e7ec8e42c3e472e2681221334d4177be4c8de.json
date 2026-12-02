@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM sync_runs WHERE origin = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "48cdc4d81db2dc64166fcd0ff57e7ec8e42c3e472e2681221334d4177be4c8de"
+}

@@ -5,7 +5,6 @@ import Testing
 
 @testable import Kura
 
-/// A page of `count` items whose actions record what ran.
 @MainActor @Observable
 private final class FakePage: LauncherPage {
     let title: String
@@ -55,7 +54,6 @@ private func settle() async {
 
 struct GridMoveTests {
     @Test func movesAroundAGridAndStopsAtEdges() {
-        // 12 items, 5 columns: rows 0-4, 5-9, 10-11.
         func go(_ move: GridMove, _ from: Int) -> Int { GridMove.apply(move, from: from, count: 12, columns: 5) }
         #expect(go(.right, 0) == 1)
         #expect(go(.left, 0) == 0)
@@ -63,11 +61,11 @@ struct GridMoveTests {
         #expect(go(.down, 2) == 7)
         #expect(go(.up, 7) == 2)
         #expect(go(.up, 2) == 2)
-        #expect(go(.down, 6) == 11)  // the short last row: its last item
+        #expect(go(.down, 6) == 11)
         #expect(go(.down, 11) == 11)
         #expect(go(.down, 9) == 11)
         #expect(GridMove.apply(.down, from: 0, count: 0, columns: 5) == 0)
-        #expect(GridMove.apply(.down, from: 0, count: 3, columns: 1) == 1)  // a list is one column
+        #expect(GridMove.apply(.down, from: 0, count: 3, columns: 1) == 1)
     }
 }
 
@@ -160,7 +158,7 @@ struct LauncherTests {
         launcher.handle(.toggleActions)
         #expect(launcher.actionsOpen)
         launcher.handle(.move(.down))
-        launcher.handle(.move(.right))  // ignored in the panel
+        launcher.handle(.move(.right))
         #expect(launcher.actionHighlighted == 1)
         #expect(launcher.current?.id == "0")
         launcher.handle(.primary)
@@ -243,9 +241,9 @@ struct UsageTests {
         let now = Date(timeIntervalSince1970: 10_000_000)
         let week: TimeInterval = 7 * 24 * 3600
         let entries: [String: Usage.Entry] = [
-            "often-long-ago": .init(count: 4, last: now.addingTimeInterval(-3 * week)),  // 0.5
-            "once-today": .init(count: 1, last: now),  // 1
-            "twice-today": .init(count: 2, last: now),  // 2
+            "often-long-ago": .init(count: 4, last: now.addingTimeInterval(-3 * week)),
+            "once-today": .init(count: 1, last: now),
+            "twice-today": .init(count: 2, last: now),
         ]
         let library = ["new", "often-long-ago", "once-today", "older", "twice-today"].map(image)
         #expect(

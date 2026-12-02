@@ -1,8 +1,5 @@
 import Foundation
 
-/// Runs an action at most once per `interval`, however often it is poked, and
-/// again if it was poked while it ran. An OCR backfill makes one change event
-/// per image; this turns a burst of them into one reload.
 @MainActor
 final class Coalescer {
     private let interval: Duration
@@ -28,14 +25,11 @@ final class Coalescer {
         }
     }
 
-    /// Wait until nothing is pending.
     func idle() async {
         await task?.value
     }
 }
 
-/// Runs the latest search only: starting one cancels the one in flight, and a
-/// response that arrives after a newer search started is dropped.
 @MainActor
 final class SearchRunner {
     typealias Search = @Sendable (String) async throws -> SearchResponse
@@ -71,7 +65,6 @@ final class SearchRunner {
         generation += 1
     }
 
-    /// Wait for the search in flight, if any.
     func settled() async {
         await task?.value
     }

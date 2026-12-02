@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct AddTests {
-    /// A tiny real GIF.
     private static let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==")!
 
     private static var tiff: Data {
@@ -37,7 +36,6 @@ struct AddTests {
         #expect(await NewImage.load(p) == .web(web, fallback: Self.gif))
     }
 
-    /// Converted to PNG on upload (see `addsFilesAndBytesToARealServer`), not here.
     @Test func tiffOnlyIsLoadedAsIs() async throws {
         let p = provider([(.tiff, Self.tiff)])
         guard case .data(let data, _) = await NewImage.load(p) else {
@@ -59,7 +57,6 @@ struct AddTests {
         #expect(AddSummary(failed: [("x.txt", "nope")]).message == "Couldn't add x.txt: nope")
     }
 
-    /// Against a real server: set KURA_BIN to a built kura-server (`just mac-test` does).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KURA_BIN"] != nil))
     func addsFilesAndBytesToARealServer() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "kura-add-\(UUID().uuidString)")
@@ -75,15 +72,13 @@ struct AddTests {
         try Self.gif.write(to: file)
         let first = try await client.add(.file(file))
         #expect(first.created)
-        #expect(first.image.name == "cat-jam")  // slugged, like `kura add`
+        #expect(first.image.name == "cat-jam")
         #expect(first.image.mimeType == "image/gif")
 
-        // Same bytes again: already there, not an error.
         let again = try await client.add(.data(Self.gif, fileName: nil))
         #expect(!again.created)
         #expect(again.image.hash == first.image.hash)
 
-        // TIFF is converted to PNG before upload.
         let tiff = try await client.add(.data(Self.tiff, fileName: "shot.tiff"))
         #expect(tiff.created)
         #expect(tiff.image.mimeType == "image/png")

@@ -2,19 +2,12 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Notices when Kura.app is replaced on disk (`just install`) and relaunches
-/// into the new build, with Rex's flow: "Update available" and Download, a
-/// spinner while it downloads, then Relaunch (or, with "Relaunch when
-/// hidden" on, the next time Kura is hidden).
 @MainActor @Observable
 final class Updater {
     enum Phase: Equatable {
         case current
-        /// After Check for Updates finds nothing; hides itself.
         case upToDate
-        /// A new build is on disk; Download is waiting for a click.
         case available
-        /// Pretend download, so it feels like a real update. Builds are local.
         case downloading
         case ready
         case waitingForIdle
@@ -22,21 +15,16 @@ final class Updater {
     }
 
     private(set) var phase = Phase.current
-    /// The toast was closed. The update keeps its phase; Check for Updates shows it again.
     private(set) var isHidden = false
-    /// `mac.relaunch_when_hidden` from the shared config; set by the app.
     @ObservationIgnored var relaunchWhenHidden: () -> Bool = { true }
 
     private let bundleURL = Bundle.main.bundleURL
     private let launchedBuild = Updater.build(at: Bundle.main.bundleURL)
 
-    /// A new build was seen on disk.
     private var found: Bool { phase != .current && phase != .upToDate }
 
     func start() {
-        guard launchedBuild != nil else { return }  // `swift run`: no bundle to watch
-        // Polling one small file is simpler than watching the folder, and
-        // `just install` swaps the bundle with `mv`, so it never sees half of one.
+        guard launchedBuild != nil else { return }
         Task {
             while !found {
                 try? await Task.sleep(for: .seconds(2))
@@ -51,8 +39,6 @@ final class Updater {
         }
     }
 
-    /// Kura → Check for Updates…: shows the update if there is one (even after
-    /// the toast was closed), or "Kura is up to date" for a moment.
     func checkForUpdates() {
         isHidden = false
         guard !found, !checkDisk() else { return }
@@ -63,8 +49,6 @@ final class Updater {
         }
     }
 
-    /// Download: a spinner for a moment (the new build is already on disk),
-    /// then Relaunch.
     func download() {
         guard phase == .available else { return }
         phase = .downloading
@@ -74,12 +58,10 @@ final class Updater {
         }
     }
 
-    /// Hides the toast. The update stays where it was.
     func dismiss() {
         if phase == .upToDate { phase = .current } else { isHidden = true }
     }
 
-    /// Shows "Update available" when a different build is on disk.
     @discardableResult private func checkDisk() -> Bool {
         guard !found, let launchedBuild, let onDisk = Self.build(at: bundleURL), onDisk != launchedBuild else {
             return found
@@ -94,8 +76,6 @@ final class Updater {
         isHidden = false
     }
 
-    /// Waits for this process to exit, then opens the new bundle. Our server
-    /// stops with us (`--exit-with-stdin`), and the new app starts its own.
     func relaunch(activate: Bool = true) {
         phase = .relaunching
         let pid = ProcessInfo.processInfo.processIdentifier
@@ -108,7 +88,7 @@ final class Updater {
         do {
             try task.run()
             Task {
-                try? await Task.sleep(for: .milliseconds(400))  // let "Relaunching" show
+                try? await Task.sleep(for: .milliseconds(400))
                 NSApp.terminate(nil)
             }
         } catch {
@@ -126,8 +106,6 @@ final class Updater {
     }
 }
 
-/// A toast in the bottom-right corner, like Rex's: a round status icon, one
-/// line, and buttons. Hold ⌥ to relaunch once Kura is hidden instead.
 struct UpdatePill: View {
     @Environment(Updater.self) private var updater
     @State private var optionHeld = false
@@ -149,7 +127,6 @@ struct UpdatePill: View {
                         }
                         .help("Hold ⌥ to relaunch when Kura is hidden")
                     } else if updater.phase == .waitingForIdle {
-                        // Waiting is the polite default, but you can always skip it.
                         PillButton(title: "Relaunch") { updater.relaunch() }
                             .help("Kura also relaunches by itself the next time you hide it (⌘H)")
                     }
@@ -190,8 +167,6 @@ struct UpdatePill: View {
     }
 }
 
-/// A quiet text button that matches the × beside it: same height, same grey
-/// fill, like Rex's toast (no accent color inside the pill).
 private struct PillButton: View {
     let title: String
     let action: () -> Void
@@ -209,7 +184,6 @@ private struct PillButton: View {
     }
 }
 
-/// The round icon: a spinner while working, else a solid dot with a symbol.
 private struct StatusIcon: View {
     let phase: Updater.Phase
 

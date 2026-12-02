@@ -1,6 +1,3 @@
-//! The JSON the API sends and receives. Public, so tests and a future Rust
-//! client share one definition; kura-core stays free of serde.
-
 use kura_core::{ImageHash, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -129,14 +126,12 @@ pub struct SearchQuery {
     pub q: String,
 }
 
-/// The ranked answer to `GET /search`: hashes only, best first. A client holds
-/// the images already, so each hit is about 70 bytes.
+/// The ranked answer to `GET /search`: hashes only, best first.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchResponse {
     /// The change-log position of this answer (the number SSE `id:` carries).
     pub seq: u64,
     pub hits: Vec<Hit>,
-    /// Images in the library.
     pub images: usize,
     /// Images with no caption yet: searchable by name and tags only.
     pub unread: usize,
@@ -235,7 +230,6 @@ pub struct EventsQuery {
 /// `GET /config`: the shared config file (`kura config`), for the Mac app's Settings.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Config {
-    /// Where the file is.
     pub path: String,
     /// `library` as written in the file (`~/Memes`); `None` when unset.
     pub library: Option<String>,

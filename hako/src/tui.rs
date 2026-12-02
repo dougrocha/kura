@@ -1,5 +1,3 @@
-//! Terminal UI building blocks. Enabled by the `tui` feature.
-
 pub mod component;
 pub mod form;
 pub mod form_field;
@@ -43,8 +41,6 @@ pub mod image {
     };
 }
 
-/// A ready-made event loop. Implement this trait on your app state, then call
-/// `hako::run(state)` to start the TUI.
 pub trait App: Sized {
     type Action;
 

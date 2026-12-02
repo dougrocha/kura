@@ -1,7 +1,3 @@
-//! `GET` and `PATCH /config`: the shared config file, for the Mac app's
-//! Settings. Only mounted with `--config-api`, which the app passes: a
-//! `kura serve` shared over the network shouldn't let callers pick folders.
-
 use std::path::PathBuf;
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
@@ -16,7 +12,6 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct ConfigState {
     pub(crate) file: ConfigFile,
-    /// The images folder this server opened.
     pub(crate) pictures: PathBuf,
 }
 

@@ -7,11 +7,8 @@ use ratatui::layout::Rect;
 use ratatui::widgets::Clear;
 
 pub enum FormEvent {
-    /// Form submitted with all field values
     Submitted(Vec<String>),
-    /// Form cancelled
     Cancelled,
-    /// Field blurred (Tab pressed) - for async validation or auto-fill
     FieldBlurred { field_index: usize, value: String },
 }
 
@@ -65,7 +62,6 @@ impl Form {
 
         match event {
             FormFieldEvent::Submitted(_) => {
-                // Validate all fields before submitting
                 for field in &mut self.fields {
                     if field.validate().is_err() {
                         return None;
@@ -75,10 +71,6 @@ impl Form {
                 Some(FormEvent::Submitted(values))
             }
             FormFieldEvent::Cancelled => Some(FormEvent::Cancelled),
-            FormFieldEvent::Next => {
-                self.focused_field = (self.focused_field + 1) % self.fields.len();
-                None
-            }
             FormFieldEvent::Previous => {
                 self.focused_field =
                     if self.focused_field == 0 { self.fields.len() - 1 } else { self.focused_field - 1 };
@@ -109,7 +101,6 @@ impl Form {
 
         let mut y = inner.y;
 
-        // Render form-level error if present
         if let Some(error) = &self.form_error {
             let error_line = Line::from(Span::styled(format!("Error: {}", error), Style::default().fg(Color::Red)));
             let error_area = Rect { x: inner.x, y, width: inner.width, height: 1 };
@@ -117,7 +108,6 @@ impl Form {
             y += 2;
         }
 
-        // Render each field
         for (i, field) in self.fields.iter().enumerate() {
             if y >= inner.y + inner.height.saturating_sub(2) {
                 break;
@@ -125,7 +115,6 @@ impl Form {
 
             let is_focused = i == self.focused_field;
 
-            // Label line with focus indicator and optional hint
             let prefix = if is_focused { "> " } else { "  " };
             let label_base = format!("{}{}: ", prefix, field.label());
             let label_line = if let Some(hint) = field.hint() {
@@ -140,7 +129,6 @@ impl Form {
             frame.render_widget(Paragraph::new(label_line), label_area);
             y += 1;
 
-            // Input line with placeholder or value
             let is_placeholder = field.value().is_empty() && !field.placeholder().is_empty();
             let input_text = if is_focused && is_placeholder {
                 format!("  {}", field.placeholder())
@@ -166,7 +154,6 @@ impl Form {
             frame.render_widget(Paragraph::new(input_line), input_area);
             y += 1;
 
-            // Error line if present
             if let Some(error) = field.error() {
                 let error_line = Line::from(Span::styled(format!("  {}", error), Style::default().fg(Color::Red)));
                 let error_area = Rect { x: inner.x, y, width: inner.width, height: 1 };
@@ -175,7 +162,6 @@ impl Form {
             }
         }
 
-        // Help text at bottom
         if y < inner.y + inner.height {
             y = inner.y + inner.height.saturating_sub(1);
             let help_line = Line::from(Span::styled(
@@ -188,7 +174,6 @@ impl Form {
     }
 }
 
-/// Calculate centered modal area given terminal area and desired dimensions
 fn calculate_modal_area(terminal_area: Rect, width_percent: u16, desired_height: u16) -> Rect {
     let width = (terminal_area.width * width_percent / 100).max(40).min(terminal_area.width);
     let height = desired_height.min(terminal_area.height);

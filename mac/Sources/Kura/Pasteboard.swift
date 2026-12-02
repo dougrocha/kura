@@ -4,12 +4,8 @@ import UniformTypeIdentifiers
 /// Puts an image on the clipboard two ways: as image data, for apps that paste
 /// pictures (Notes, Pages, Preview), and as a file, for apps that paste
 /// attachments (Messages, Slack, Discord). The file keeps GIFs animated.
-///
-/// Main actor, and synchronous: the caller downloads first, then the file and
-/// the clipboard change together, so overlapping copies can't mix them up.
 @MainActor
 enum Pasteboard {
-    /// Where the named copies go. Only the latest copy is kept.
     static let defaultFolder = FileManager.default.temporaryDirectory
         .appending(path: "Kura Clipboard", directoryHint: .isDirectory)
 
@@ -19,7 +15,6 @@ enum Pasteboard {
     ) throws {
         let type = image.mimeType.flatMap { UTType(mimeType: $0) } ?? .image
 
-        // A copy named after the image, so the pasted attachment isn't called <hash>.png.
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let ext = type.preferredFilenameExtension ?? "img"
@@ -34,16 +29,12 @@ enum Pasteboard {
         pasteboard.writeObjects([item])
     }
 
-    /// A file name from an image name: no `/` or `:`, and short enough for
-    /// APFS (255 UTF-16 units), since names can be 200 emoji.
     static func fileName(_ name: String) -> String {
         var cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         while cleaned.utf16.count > 200 { cleaned.removeLast() }
         return cleaned.isEmpty ? "image" : cleaned
     }
 
-    /// What was on a pasteboard, to put back if a copy fails after the
-    /// pasteboard was already cleared (SwiftUI may clear it for ⌘C).
     struct Snapshot {
         fileprivate let changeCount: Int
         fileprivate let items: [[NSPasteboard.PasteboardType: Data]]
@@ -56,8 +47,6 @@ enum Pasteboard {
         return Snapshot(changeCount: pasteboard.changeCount, items: items)
     }
 
-    /// Put `snapshot` back, but only if the pasteboard was just cleared since:
-    /// anything newer, from this app or another, wins.
     static func restore(_ snapshot: Snapshot, to pasteboard: NSPasteboard = .general) {
         guard pasteboard.changeCount == snapshot.changeCount + 1,
             pasteboard.pasteboardItems?.isEmpty ?? true

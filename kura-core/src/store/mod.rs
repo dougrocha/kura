@@ -1,8 +1,5 @@
-//! All SQL lives here. `Store::begin_write` is the only way to get a writable
-//! transaction, and every row-writing method lives on `WriteTx`, so each write
-//! can record its change in the same transaction.
-
 pub(crate) mod files;
+pub(crate) mod sync;
 pub(crate) mod upgrade;
 
 use std::{
@@ -27,16 +24,14 @@ use crate::{
 pub(crate) struct Store {
     pool: SqlitePool,
     notifier: Notifier,
+    path: std::path::PathBuf,
 }
 
-/// Changes read by `changes_after`, and the last seq looked at, which is
-/// past `changes` when trailing rows were skipped.
 pub(crate) struct ChangeBatch {
     pub(crate) changes: Vec<Change>,
     pub(crate) through: u64,
 }
 
-/// Say once per kind that a change row is being skipped.
 fn note_skipped_kind(kind: &str) {
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -46,7 +41,6 @@ fn note_skipped_kind(kind: &str) {
     }
 }
 
-/// Narrows the one image query. All `None` means every image.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Query<'a> {
     pub(crate) hash: Option<&'a str>,
@@ -112,8 +106,6 @@ fn parse_sqlite_time(s: &str) -> Result<Timestamp> {
     Ok(civil.to_zoned(TimeZone::UTC).internal("parsing timestamp")?.timestamp())
 }
 
-/// The one image query, shared by every read. Tags come back as a JSON array.
-/// The caption is merged here, once: the manual row if there is one, else the ocr row.
 async fn select_images(executor: impl SqliteExecutor<'_>, q: Query<'_>) -> Result<Vec<Image>> {
     sqlx::query_as!(
         ImageRow,
@@ -151,13 +143,34 @@ impl Store {
         let options = SqliteConnectOptions::new()
             .filename(db_path)
             .create_if_missing(true)
-            // Readers and one writer at a time: the TUI, CLI and server can share a library.
             .journal_mode(SqliteJournalMode::Wal)
-            // Required for ON DELETE CASCADE; sqlx's default, stated because we rely on it.
             .foreign_keys(true)
             .busy_timeout(std::time::Duration::from_secs(10));
         let pool = SqlitePool::connect_with(options).await.internal("opening database")?;
-        Ok(Self { pool, notifier: Notifier::new() })
+        Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf() })
+    }
+
+    pub(crate) async fn backup_once(&self, suffix: &str) -> Result<()> {
+        let mut target = self.path.clone().into_os_string();
+        target.push(format!(".{suffix}"));
+        let target = std::path::PathBuf::from(target);
+        if target.exists() {
+            return Ok(());
+        }
+        let mut partial = target.clone().into_os_string();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        partial.push(format!(".{}-{n}.partial", std::process::id()));
+        let partial = std::path::PathBuf::from(partial);
+        let text = partial.to_str().ok_or_else(|| internal("backing up", "the database path isn't UTF-8"))?.to_owned();
+        let made =
+            sqlx::query("VACUUM INTO ?").bind(text).execute(&self.pool).await.internal("backing up the database");
+        let linked = made.and_then(|_| match std::fs::hard_link(&partial, &target) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(internal("backing up the database", e)),
+            _ => Ok(()),
+        });
+        let _ = std::fs::remove_file(&partial);
+        linked
     }
 
     pub(crate) fn pool(&self) -> &SqlitePool {
@@ -181,18 +194,20 @@ impl Store {
         Ok(rows.into_iter().map(|r| TagCount { tag: Tag::from_row(r.tag), count: r.count.unsigned_abs() }).collect())
     }
 
-    /// Start a write. `BEGIN IMMEDIATE` takes SQLite's write lock up front, so
-    /// writes from every process serialize here and checks inside the
-    /// transaction can't be raced. File creation and deletion happen while this
-    /// lock is held (see `Library::add` and `Library::collect`).
+    /// `BEGIN IMMEDIATE` takes SQLite's write lock up front, so writes from every
+    /// process serialize here and checks inside the transaction can't be raced.
+    /// A deferred transaction for reads that must agree with each other. In WAL mode
+    /// it reads one snapshot and never blocks writers.
+    pub(crate) async fn begin_read(&self) -> Result<WriteTx> {
+        let tx = self.pool.begin_with("BEGIN DEFERRED").await.internal("starting read")?;
+        Ok(WriteTx { tx, notifier: self.notifier.clone() })
+    }
+
     pub(crate) async fn begin_write(&self) -> Result<WriteTx> {
         let tx = self.pool.begin_with("BEGIN IMMEDIATE").await.internal("starting write")?;
         Ok(WriteTx { tx, notifier: self.notifier.clone() })
     }
 
-    /// Changes after `after`, oldest first. A kind this version doesn't know
-    /// (written by a newer one) is skipped, so a feed never stalls on it, and
-    /// `through` still moves past it.
     pub(crate) async fn changes_after(&self, after: u64, limit: i64) -> Result<ChangeBatch> {
         let after_i = i64::try_from(after).unwrap_or(i64::MAX);
         let rows = sqlx::query!(
@@ -225,12 +240,10 @@ impl Store {
         Ok(batch)
     }
 
-    /// The newest change seq ever written, 0 for none. One indexed read.
     pub(crate) async fn head_seq(&self) -> Result<ChangeSeq> {
         Ok(ChangeSeq(self.change_bounds().await?.1))
     }
 
-    /// The oldest seq still in the log (if any) and the newest ever written (0 if none).
     pub(crate) async fn change_bounds(&self) -> Result<(Option<u64>, u64)> {
         // `sqlite_sequence` remembers the newest seq even after the log is trimmed empty.
         let row = sqlx::query!(
@@ -251,7 +264,6 @@ impl Store {
         Ok(rows.into_iter().map(|r| (ImageHash::from_row(r.hash), r.extension)).collect())
     }
 
-    /// How many change rows are older than the newest `keep`.
     pub(crate) async fn trimmable_changes(&self, keep: i64) -> Result<u64> {
         let n = sqlx::query_scalar!(
             r#"SELECT COUNT(*) AS "n!: i64" FROM changes WHERE seq <= (SELECT MAX(seq) FROM changes) - ?"#,
@@ -294,8 +306,6 @@ impl WriteTx {
         Ok(taken)
     }
 
-    /// Insert an image row. Returns `false` if the hash is already stored (another
-    /// add got there first); a taken name is `NameTaken`. `created_at` defaults to now.
     pub(crate) async fn insert_image(
         &mut self,
         hash: &ImageHash,
@@ -329,7 +339,6 @@ impl WriteTx {
         Ok(())
     }
 
-    /// Returns whether the tag was new.
     pub(crate) async fn insert_tag(&mut self, hash: &ImageHash, tag: &Tag) -> Result<bool> {
         let (hash_str, tag_str) = (hash.as_str(), tag.as_str());
         let result = sqlx::query!(
@@ -343,7 +352,6 @@ impl WriteTx {
         Ok(result.rows_affected() == 1)
     }
 
-    /// Returns whether the image had the tag.
     pub(crate) async fn delete_tag(&mut self, hash: &ImageHash, tag: &Tag) -> Result<bool> {
         let (hash_str, tag_str) = (hash.as_str(), tag.as_str());
         let result = sqlx::query!("DELETE FROM tags WHERE image_hash = ? AND tag = ?", hash_str, tag_str)
@@ -353,7 +361,6 @@ impl WriteTx {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Delete an image row; its tags cascade.
     pub(crate) async fn delete_image(&mut self, hash: &ImageHash) -> Result<()> {
         let hash_str = hash.as_str();
         sqlx::query!("DELETE FROM images WHERE hash = ?", hash_str)
@@ -375,8 +382,6 @@ impl WriteTx {
         Ok(referenced)
     }
 
-    /// Write one source's caption row. Returns whether anything changed: an
-    /// identical row is left alone, so the caller records no change.
     pub(crate) async fn put_caption(
         &mut self,
         hash: &ImageHash,
@@ -402,7 +407,6 @@ impl WriteTx {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Returns whether the image had a caption from `source`.
     pub(crate) async fn delete_caption(&mut self, hash: &ImageHash, source: CaptionSource) -> Result<bool> {
         let (hash_str, source_str) = (hash.as_str(), source.as_str());
         let result = sqlx::query!("DELETE FROM captions WHERE image_hash = ? AND source = ?", hash_str, source_str)
@@ -412,7 +416,6 @@ impl WriteTx {
         Ok(result.rows_affected() > 0)
     }
 
-    /// Append to the change log, in this transaction.
     pub(crate) async fn record(&mut self, kind: ChangeKind, hash: &ImageHash, detail: Option<&str>) -> Result<()> {
         let (kind_str, hash_str) = (kind.as_str(), hash.as_str());
         sqlx::query!("INSERT INTO changes (kind, image_hash, detail) VALUES (?, ?, ?)", kind_str, hash_str, detail)
@@ -422,8 +425,6 @@ impl WriteTx {
         Ok(())
     }
 
-    /// Drop change rows older than the newest `keep`. Feeds resuming from
-    /// before them get `WatchEvent::Resync`.
     pub(crate) async fn trim_changes(&mut self, keep: i64) -> Result<u64> {
         let result = sqlx::query!("DELETE FROM changes WHERE seq <= (SELECT MAX(seq) FROM changes) - ?", keep)
             .execute(&mut *self.tx)
@@ -439,8 +440,6 @@ impl WriteTx {
     }
 }
 
-/// Within a write, the name index is the only unique constraint an insert or
-/// rename can hit (hash conflicts are handled by `ON CONFLICT`).
 fn name_error(err: sqlx::Error, name: &ImageName) -> Error {
     if is_unique_violation(&err) { Error::NameTaken(name.clone()) } else { internal("writing image", err) }
 }
