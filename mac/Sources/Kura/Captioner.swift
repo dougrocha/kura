@@ -28,6 +28,13 @@ struct Captioner: Sendable {
         let box: CGRect
     }
 
+    /// Reads one frame's lines in order. Vision unless a test passes its own.
+    let recognize: @Sendable (CGImage) throws -> [String]
+
+    init(recognize: @escaping @Sendable (CGImage) throws -> [String] = Captioner.vision) {
+        self.recognize = recognize
+    }
+
     func read(_ data: Data) async throws -> String {
         let frames = Self.frames(data)
         guard !frames.isEmpty else { throw Failure.undecodable }
@@ -41,7 +48,7 @@ struct Captioner: Sendable {
         return text.joined(separator: "\n")
     }
 
-    private func recognize(_ image: CGImage) throws -> [String] {
+    static func vision(_ image: CGImage) throws -> [String] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
