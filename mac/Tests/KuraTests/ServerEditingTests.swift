@@ -4,10 +4,8 @@ import Testing
 
 @testable import Kura
 
-/// Against a real server: set KURA_BIN to a built kura-server (`just mac-test` does).
 private let hasServer = ProcessInfo.processInfo.environment["KURA_BIN"] != nil
 
-/// A distinct, tiny PNG per color, so each is its own image.
 @MainActor
 private func png(_ color: NSColor) -> Data {
     let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
@@ -64,7 +62,6 @@ struct ServerEditingTests {
             #expect(EditFailure(error) == .nameTaken)
         }
 
-        // A tag with a slash, a space and a percent sign survives the round trip.
         for tag in ["a/b", "two words", "100%", "café"] {
             #expect(try await f.client.addTag(cat.hash, tag).tags.contains(tag))
         }
@@ -72,7 +69,7 @@ struct ServerEditingTests {
         let untagged = try await f.client.removeTag(cat.hash, "a/b")
         #expect(!untagged.tags.contains("a/b"))
         #expect(untagged.tags.contains("100%"))
-        #expect(try await f.client.removeTag(cat.hash, "a/b").tags == untagged.tags)  // idempotent
+        #expect(try await f.client.removeTag(cat.hash, "a/b").tags == untagged.tags)
 
         do {
             _ = try await f.client.addTag(cat.hash, "no,commas")
@@ -109,7 +106,6 @@ struct ServerEditingTests {
         #expect(found.images == 2)
         #expect(found.unread == 1)
 
-        // By name there is no snippet; the empty query is everything.
         let byName = try await f.client.search("dog")
         #expect(byName.hits.map(\.hash) == [dog.hash])
         #expect(byName.hits.first?.snippet == nil)
@@ -117,7 +113,6 @@ struct ServerEditingTests {
         #expect(try await f.client.search("!moon").hits.map(\.hash) == [dog.hash])
         #expect(try await f.client.search("#nothing 'x+y&z").hits.isEmpty)
 
-        // A typed caption wins; clearing it falls back to what was read.
         let typed = try await f.client.setCaption(cat.hash, source: .manual, text: "stonks")
         #expect(typed.caption?.source == "manual")
         #expect(try await f.client.search("moon").hits.isEmpty)
@@ -180,12 +175,10 @@ struct ServerEditingTests {
         }
 
         try await eventually("the library") { model.images.count == 3 }
-        // The queue reads one and three; two has typed text.
         try await eventually("text to be read") {
             model.images.allSatisfy { $0.caption != nil } && model.captions.progress == nil
         }
 
-        // Search: the server ranks, the model shows images in that order with the snippet.
         model.searchText = "moon"
         try await eventually("the moon search") { model.visibleImages.map(\.hash) == [two.hash] }
         #expect(model.snippets[two.hash]?.segments.contains(Snippet.Segment(text: "moon", matched: true)) == true)
@@ -196,11 +189,9 @@ struct ServerEditingTests {
         #expect(model.snippets.isEmpty)
         #expect(model.selection == three.hash)
 
-        // Clearing the search is local: everything, no snippets.
         model.searchText = ""
         #expect(model.visibleImages.count == 3)
 
-        // Rename keeps the selection (by hash) and patches the image in place.
         model.selection = one.hash
         let taken = await model.rename(model.images.first { $0.hash == one.hash }!, to: "TWO")
         #expect(taken == .nameTaken)
@@ -210,7 +201,6 @@ struct ServerEditingTests {
         #expect(model.images.first { $0.hash == one.hash }?.name == "uno")
         #expect(model.selection == one.hash)
 
-        // Delete moves the selection to the neighbor first and drops the image.
         let before = model.visibleImages.map(\.hash)
         let position = try #require(before.firstIndex(of: one.hash))
         let neighbor = before.indices.contains(position + 1) ? before[position + 1] : before[position - 1]
@@ -219,7 +209,6 @@ struct ServerEditingTests {
         #expect(!model.images.contains { $0.hash == one.hash })
         #expect(try await f.client.images().count == 2)
 
-        // Deleting what is already gone is fine.
         await model.delete(KuraImage(hash: one.hash, name: "uno", mimeType: nil, createdAt: "", tags: [], fileUrl: "", thumbnailUrl: ""))
         #expect(model.images.count == 2)
     }

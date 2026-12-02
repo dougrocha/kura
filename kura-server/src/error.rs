@@ -7,13 +7,8 @@ use kura_core::{Error, ErrorKind};
 
 use crate::wire::ErrorBody;
 
-/// Every failure the API answers with, always as a `wire::ErrorBody`.
 pub(crate) enum ApiError {
-    /// A kura-core error: the status comes from its kind. Internal errors are
-    /// logged and never shown to clients.
     Core(Error),
-    /// The request itself was malformed (axum's extractors rejected it, or no
-    /// route matched). Built by `extract.rs` and the router fallbacks.
     Request { status: StatusCode, code: &'static str, message: String },
 }
 
@@ -34,7 +29,6 @@ impl ApiError {
 
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
-/// Exhaustive on purpose: a new `ErrorKind` doesn't compile until it has a status.
 fn status(kind: ErrorKind) -> StatusCode {
     match kind {
         ErrorKind::NotFound => StatusCode::NOT_FOUND,

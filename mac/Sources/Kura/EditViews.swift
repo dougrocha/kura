@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Rename: a sheet with the current name. Failures show under the field and the
-/// sheet stays open; "it was deleted" closes it (the model already said so).
 struct RenameSheet: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
@@ -57,8 +55,6 @@ struct RenameSheet: View {
     }
 }
 
-/// The glass tag chips under the preview. Each has an × to remove it, and a +
-/// turns into a field: Return adds, Esc cancels. Failures show above the bar.
 struct TagBar: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
@@ -165,8 +161,6 @@ struct TagBar: View {
     }
 }
 
-/// The text in the image, under the preview: what was read, what a person typed,
-/// or why there is none yet. The menu edits it by hand or reads it again.
 struct CaptionSection: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
@@ -228,8 +222,6 @@ struct CaptionSection: View {
     }
 }
 
-/// Type the text by hand. Searching finds it like read text, and it wins over
-/// what was read. Empty means the image has no text.
 struct CaptionEditSheet: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss

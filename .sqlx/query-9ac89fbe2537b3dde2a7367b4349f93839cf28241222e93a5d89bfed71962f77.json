@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT source AS \"source!\", text AS \"text!\", engine FROM captions WHERE image_hash = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "source!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "text!",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "engine",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "9ac89fbe2537b3dde2a7367b4349f93839cf28241222e93a5d89bfed71962f77"
+}

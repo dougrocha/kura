@@ -18,8 +18,6 @@ struct KuraApp: App {
                 Button("Check for Updates…") { appDelegate.updater.checkForUpdates() }
             }
             CommandGroup(replacing: .newItem) {
-                // The shortcut is global (it works from any app), so it's in the title,
-                // not a menu key equivalent.
                 Button("Quick Pick  \(HotKey.quickPick.label)") { appDelegate.launcher.show() }
                 Button("Add Images…") { appDelegate.library.requestAdd() }
                     .keyboardShortcut("o")
@@ -43,8 +41,6 @@ struct KuraApp: App {
     }
 }
 
-/// Edit the selected image. Off while the search field has focus, where ⌘E and
-/// ⌘⌫ belong to the text field.
 struct ImageCommands: Commands {
     let library: LibraryModel
 
@@ -62,7 +58,6 @@ struct ImageCommands: Commands {
     }
 }
 
-/// Owns the model so quitting can stop the app's server.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let library = LibraryModel()
@@ -71,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Under `swift run` there's no app bundle, so macOS treats the process
-        // as a background tool. Make it a regular app in front. (No-op in Kura.app.)
+        // as a background tool.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         updater.relaunchWhenHidden = { [library] in library.config?.relaunchWhenHidden ?? true }

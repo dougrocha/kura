@@ -1,9 +1,6 @@
 import AppKit
 import Observation
 
-/// The launcher's main page: your memes in a grid. Empty search shows the
-/// ones you use most (then the newest); typing searches names, tags and the
-/// words in the images, ranked by the server.
 @MainActor
 @Observable
 final class MemesPage: LauncherPage {
@@ -17,8 +14,6 @@ final class MemesPage: LauncherPage {
     var query = "" {
         didSet { refresh() }
     }
-    /// The search's ranked hashes; nil while the search is empty. Hashes, not
-    /// images, so renames and deletes show up while the launcher is open.
     private var hits: [String]?
     private var snippets: [String: Snippet] = [:]
 

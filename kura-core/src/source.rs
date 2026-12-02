@@ -1,8 +1,3 @@
-//! Where new image bytes come from. Every source becomes the same thing, a byte
-//! stream plus an optional name hint, so `Library::add` has one ingest path
-//! (hash, sniff and size limit while staging). Callers choose `path`, `fetch`,
-//! `stream` or `bytes` explicitly; the core never guesses from a string.
-
 use std::{
     io,
     net::IpAddr,
@@ -19,15 +14,12 @@ use tokio_util::io::StreamReader;
 
 use crate::error::{Error, FetchFailure, InvalidInput, Result};
 
-/// New image bytes, not yet read.
 pub struct Source {
     pub(crate) reader: Pin<Box<dyn AsyncRead + Send>>,
-    /// File name or URL, used only for `NewName::FromSource`.
     pub(crate) hint: Option<String>,
     pub(crate) origin: Origin,
 }
 
-/// Where the bytes come from, so a failed read becomes the right error.
 pub(crate) enum Origin {
     File(PathBuf),
     Url(String),
@@ -45,8 +37,6 @@ impl Origin {
 }
 
 impl Source {
-    /// A local file. Only for clients acting as the local user (the CLI); the
-    /// server never calls this, so remote callers can't read the server's disk.
     pub async fn path(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let origin = Origin::File(path.clone());
@@ -54,9 +44,6 @@ impl Source {
         Ok(Self { reader: Box::pin(file), hint: path.file_name().map(|n| n.to_string_lossy().into_owned()), origin })
     }
 
-    /// An HTTP(S) URL fetched under `policy`. Returns once the response headers
-    /// arrive; the body streams during staging and is still capped by
-    /// `Limits::max_image_bytes`.
     pub async fn fetch(url: &HttpUrl, policy: &FetchPolicy) -> Result<Self> {
         let fail = |reason| Error::Fetch { url: url.as_str().to_owned(), reason };
 
@@ -66,8 +53,6 @@ impl Source {
 
         let client = reqwest::Client::builder()
             .timeout(policy.timeout)
-            // A redirect could point anywhere, including private addresses, so
-            // only follow redirects when private destinations are allowed anyway.
             .redirect(if policy.allow_private {
                 reqwest::redirect::Policy::limited(5)
             } else {
@@ -91,7 +76,6 @@ impl Source {
         })
     }
 
-    /// Any byte stream, such as an HTTP request body. Nothing is buffered.
     pub fn stream<S, E>(stream: S, hint: Option<String>) -> Self
     where
         S: Stream<Item = std::result::Result<Bytes, E>> + Send + 'static,
@@ -101,14 +85,12 @@ impl Source {
         Self { reader: Box::pin(StreamReader::new(stream)), hint, origin: Origin::Upload }
     }
 
-    /// In-memory bytes.
     pub fn bytes(data: impl Into<Bytes>, hint: Option<String>) -> Self {
         let data: Bytes = data.into();
         Self { reader: Box::pin(io::Cursor::new(data)), hint, origin: Origin::Upload }
     }
 }
 
-/// An absolute `http` or `https` URL with a host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpUrl(Url);
 
@@ -137,31 +119,22 @@ impl std::str::FromStr for HttpUrl {
     }
 }
 
-/// Which URLs kura-core may fetch for a caller.
 #[derive(Debug, Clone)]
 pub struct FetchPolicy {
     pub timeout: Duration,
-    /// Allow loopback, private, link-local and tailnet destinations.
     pub allow_private: bool,
 }
 
 impl FetchPolicy {
-    /// The CLI: the user can already reach anything on their own network.
     pub fn trusted_local_user() -> Self {
         Self { timeout: Duration::from_secs(60), allow_private: true }
     }
 
-    /// The server: callers are remote, so only the public internet (an SSRF guard).
     pub fn public_only() -> Self {
         Self { timeout: Duration::from_secs(30), allow_private: false }
     }
 }
 
-/// Resolve the URL's host and refuse it if any address isn't public.
-///
-/// Known gap: the HTTP client resolves the name again, so a DNS server that
-/// answers differently the second time (DNS rebinding) could slip past this.
-/// Closing that needs a custom resolver on the client.
 async fn ensure_public(url: &Url) -> std::result::Result<(), FetchFailure> {
     let host = url.host_str().ok_or(FetchFailure::Forbidden)?;
     let port = url.port_or_known_default().unwrap_or(80);
@@ -182,7 +155,7 @@ fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
-            let cgnat = a == 100 && (64..128).contains(&b); // 100.64.0.0/10, used by Tailscale
+            let cgnat = a == 100 && (64..128).contains(&b);
             !(v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
@@ -195,10 +168,7 @@ fn is_public(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
-            let unique_local = first & 0xfe00 == 0xfc00; // fc00::/7, includes Tailscale's fd7a::/48
-            let link_local = first & 0xffc0 == 0xfe80;
-            !(v6.is_loopback() || v6.is_unspecified() || unique_local || link_local)
+            !(v6.is_loopback() || v6.is_unspecified() || v6.is_unique_local() || v6.is_unicast_link_local())
         }
     }
 }

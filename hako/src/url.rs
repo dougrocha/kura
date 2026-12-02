@@ -1,11 +1,7 @@
-//! Utilities for detecting and validating URLs vs file paths.
-
-/// Check if a string is a URL (starts with http:// or https://).
 pub fn is_url(input: &str) -> bool {
     input.starts_with("http://") || input.starts_with("https://")
 }
 
-/// Check if a string is a file path (anything that's not a URL).
 pub fn is_file_path(input: &str) -> bool {
     !is_url(input)
 }

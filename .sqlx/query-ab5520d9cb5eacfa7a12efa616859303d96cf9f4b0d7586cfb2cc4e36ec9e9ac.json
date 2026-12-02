@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM sync_ops WHERE origin = ? AND seq = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ab5520d9cb5eacfa7a12efa616859303d96cf9f4b0d7586cfb2cc4e36ec9e9ac"
+}

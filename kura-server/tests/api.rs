@@ -8,7 +8,6 @@ use kura_core::{Library, LibraryPaths};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-/// A 4x4 PNG whose pixels depend on `seed`.
 fn png(seed: u8) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 0, 0])).write_to(&mut out, image::ImageFormat::Png).unwrap();
@@ -47,7 +46,6 @@ async fn send(app: &Router, method: Method, uri: &str, body: impl Into<Body>) ->
     Reply { status, headers, body }
 }
 
-/// POST an image and return its hash.
 async fn add_image(app: &Router, query: &str, body: impl Into<Body>) -> String {
     let reply = send(app, Method::POST, &format!("/images?{query}"), body).await;
     reply.json()["hash"].as_str().unwrap().to_owned()
@@ -66,7 +64,6 @@ async fn upload_list_tag_rename_delete() {
     assert!(image["created_at"].as_str().unwrap().ends_with('Z'));
     let hash = image["hash"].as_str().unwrap().to_owned();
 
-    // Files: names redirect to the immutable hash URL, which streams the bytes.
     let reply = send(&app, Method::GET, "/images/cat/file", Body::empty()).await;
     assert_eq!(reply.status, StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(reply.headers[header::LOCATION], format!("/images/{hash}/file"));
@@ -75,12 +72,10 @@ async fn upload_list_tag_rename_delete() {
     assert_eq!(reply.headers[header::CONTENT_TYPE], "image/png");
     assert_eq!(reply.body, png(1));
 
-    // Thumbnails.
     let reply = send(&app, Method::GET, &format!("/images/{hash}/thumbnail?size=grid"), Body::empty()).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.headers[header::CONTENT_TYPE], "image/jpeg");
 
-    // Re-uploading the same bytes is a safe retry; a taken name is a conflict.
     let reply = send(&app, Method::POST, "/images?name=Other", png(1)).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.json()["name"], "Cat");
@@ -88,12 +83,10 @@ async fn upload_list_tag_rename_delete() {
     assert_eq!(reply.status, StatusCode::CONFLICT);
     assert_eq!(reply.json()["code"], "name_taken");
 
-    // Without a name, one is derived from file_name.
     let reply = send(&app, Method::POST, "/images?file_name=Smug%20Dog.png", png(3)).await;
     assert_eq!(reply.status, StatusCode::CREATED);
     assert_eq!(reply.json()["name"], "smug-dog");
 
-    // Bad input is a JSON error with a stable code.
     let reply = send(&app, Method::POST, "/images?name=x", "hello").await;
     assert_eq!(reply.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(reply.json()["code"], "unsupported_media");
@@ -101,7 +94,6 @@ async fn upload_list_tag_rename_delete() {
     assert_eq!(reply.status, StatusCode::CREATED);
     assert_eq!(reply.json()["tags"], json!(["a", "b"]));
 
-    // Tags are idempotent.
     let reply = send(&app, Method::POST, &format!("/images/{hash}/tags"), r#"{"tag":"reaction"}"#).await;
     assert_eq!(reply.json()["tags"], json!(["cats", "funny", "reaction"]));
     for _ in 0..2 {
@@ -117,7 +109,6 @@ async fn upload_list_tag_rename_delete() {
         json!([{"tag": "a", "count": 1}, {"tag": "b", "count": 1}, {"tag": "cats", "count": 1}, {"tag": "reaction", "count": 1}])
     );
 
-    // Rename, then delete.
     let reply = send(&app, Method::PATCH, "/images/cat", r#"{"name":"Smug Cat"}"#).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.json()["name"], "Smug Cat");
@@ -181,7 +172,6 @@ async fn files_are_cacheable_and_resumable() {
     let tail = get_with(&app, &url, &[(header::RANGE, "bytes=-5")]).await;
     assert_eq!(tail.body, &bytes[len - 5..]);
 
-    // A stale If-Range means the client's partial copy is of something else.
     let stale = get_with(&app, &url, &[(header::RANGE, "bytes=10-19"), (header::IF_RANGE, "\"other\"")]).await;
     assert_eq!((stale.status, stale.body.len()), (StatusCode::OK, len));
 
@@ -212,7 +202,6 @@ async fn malformed_requests_get_json_errors() {
     assert_eq!(reply.json()["code"], "method_not_allowed");
 }
 
-/// Read SSE frames until `count` `data:` lines have arrived.
 async fn read_events(body: &mut Body, count: usize) -> Vec<(String, String, String)> {
     let mut text = String::new();
     loop {
@@ -256,7 +245,6 @@ async fn events_stream_edits_and_resume_from_last_event_id() {
     assert_eq!((added["hash"].as_str(), added["detail"].as_str()), (Some(hash.as_str()), Some("cat")));
     assert_eq!(events[1].1, "tagged");
 
-    // Reconnecting with the first id replays only the second event.
     let request = Request::get("/events").header("last-event-id", &events[0].0).body(Body::empty()).unwrap();
     let mut resumed = app.clone().oneshot(request).await.unwrap().into_body();
     let replay = read_events(&mut resumed, 1).await;
@@ -283,7 +271,6 @@ async fn captions_are_set_cleared_and_idempotent() {
         );
     }
 
-    // A person's caption wins; an ocr write can't replace it.
     let reply = put_caption(&app, "cat", "manual", json!({"text": "the moon"})).await;
     assert_eq!(reply.json()["caption"], json!({"text": "the moon", "source": "manual", "engine": null}));
     let reply = put_caption(&app, &hash, "ocr", json!({"text": "other", "engine": "vision:1"})).await;
@@ -295,7 +282,6 @@ async fn captions_are_set_cleared_and_idempotent() {
         assert_eq!(reply.json()["caption"], json!({"text": "other", "source": "ocr", "engine": "vision:1"}));
     }
 
-    // Read, no text: an empty string, not null.
     let reply = put_caption(&app, &hash, "ocr", json!({"text": " \n ", "engine": "vision:1"})).await;
     assert_eq!(reply.json()["caption"]["text"], "");
     let reply = send(&app, Method::DELETE, &format!("/images/{hash}/captions/ocr"), Body::empty()).await;
@@ -365,7 +351,6 @@ async fn search_ranks_names_above_captions_and_reports_coverage() {
     assert!(body["seq"].as_u64().unwrap() > 0);
     assert!(!body["hits"][0].as_object().unwrap().contains_key("snippet"), "omitted, not null");
 
-    // Percent-encoded query text, and the empty query is the whole library.
     let reply = send(&app, Method::GET, "/search?q=%23nope%20moon", Body::empty()).await;
     assert_eq!(reply.json()["hits"], json!([]));
     let reply = send(&app, Method::GET, "/search", Body::empty()).await;
@@ -373,7 +358,6 @@ async fn search_ranks_names_above_captions_and_reports_coverage() {
     let reply = send(&app, Method::GET, "/search?q=", Body::empty()).await;
     assert_eq!(reply.json()["hits"].as_array().unwrap().len(), 3);
 
-    // The answer follows writes.
     send(&app, Method::DELETE, &format!("/images/{office}"), Body::empty()).await;
     let reply = send(&app, Method::GET, "/search?q=again", Body::empty()).await;
     assert_eq!(reply.json()["hits"], json!([]));

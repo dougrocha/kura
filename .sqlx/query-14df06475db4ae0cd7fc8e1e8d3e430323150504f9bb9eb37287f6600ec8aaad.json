@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT image_hash AS \"image!\", stamp AS \"stamp!\" FROM sync_reassert",
+  "describe": {
+    "columns": [
+      {
+        "name": "image!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "stamp!",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "14df06475db4ae0cd7fc8e1e8d3e430323150504f9bb9eb37287f6600ec8aaad"
+}

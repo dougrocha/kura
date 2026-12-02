@@ -1,19 +1,15 @@
-//! Bring any existing library to the current shape. Run by `Library::open`;
-//! every step is safe to re-run after a crash.
-//!
-//! 1. `legacy_pre_0002`: Rust, only while `images.file_path` exists (libraries
-//!    from before migrations).
-//! 2. `sqlx::migrate!()`: 0001 adopts the old schema, 0002 switches to hash file
-//!    names (unchanged: migrations are checksummed), 0003 adds the change log.
-
 use std::{collections::HashSet, path::Path};
 
 use sqlx::{SqlitePool, migrate::MigrateError};
 
+use scuttle_sync::{Clock, ReplicaId, Stamp};
+
 use crate::{
+    caption::CaptionSource,
     error::{Error, Result, ResultExt, internal},
     model::{ImageName, MediaType},
-    store::{Store, files::Layout},
+    store::{Query, Store, files::Layout, sync::ReplicaRow},
+    sync::{Edit, Marks, record},
 };
 
 pub(crate) async fn run(store: &Store, layout: &Layout) -> Result<()> {
@@ -23,25 +19,63 @@ pub(crate) async fn run(store: &Store, layout: &Layout) -> Result<()> {
             "this library was upgraded by a newer version of kura (migration {v}); update kura to open it"
         )),
         e => internal("running migrations", e),
-    })
+    })?;
+    bootstrap_sync(store).await
 }
 
-/// Libraries from before migrations stored files under their name, with the path
-/// in `images.file_path`, and only required *file names* to be unique. Make the
-/// data fit migration 0002 before it runs:
-///
-/// - move each file to `<hash>.<ext>`, taking the extension from the file's
-///   contents when it can be read. Old rows hold *absolute* paths, but the old
-///   code always stored files in the picture folder, so only the file name is
-///   used, joined to *this* library's picture folder. A moved or copied library
-///   never touches files outside its own folder;
-/// - rewrite `file_path` to the bare `<hash>.<ext>`, so 0002's SQL ("text after
-///   the last dot") derives exactly the extension used here;
-/// - make names valid and unique ignoring case (`Cat`, `cat` → `Cat`, `cat-2`,
-///   oldest keeps its name). Without this, 0002's unique index fails on every
-///   open and the library can't be opened.
-///
-/// Re-running after a crash finds files already at `<hash>.*` and plans the same rows.
+async fn bootstrap_sync(store: &Store) -> Result<()> {
+    let mut tx = store.begin_write().await?;
+    if tx.replica().await?.is_some() {
+        return Ok(());
+    }
+    let me = ReplicaId::random();
+    tx.put_replica(ReplicaRow { me, clock: Clock::new(me).last(), restored: false }).await?;
+
+    let mut images = tx.images(Query::default()).await?;
+    images.sort_by_key(|image| image.created_at);
+    for image in images {
+        let at = u64::try_from(image.created_at.as_millisecond()).unwrap_or(0);
+        let (ocr, manual) = tx.caption_rows(&image.hash).await?;
+        let hash = image.hash.clone();
+        let mut edits = vec![Edit::Add {
+            image: hash.clone(),
+            name: image.name,
+            extension: image.extension,
+            created_at: image.created_at,
+            tags: image.tags,
+        }];
+        for (source, value) in [(CaptionSource::Ocr, ocr), (CaptionSource::Manual, manual)] {
+            if let Some(value) = value.and_then(|v| v.repaired(source)) {
+                edits.push(Edit::Caption { image: hash.clone(), source, value: Some(value) });
+            }
+        }
+        for edit in edits {
+            let (_, _, stamp) = record::append_local(&mut tx, &edit, at).await?;
+            record::merge(&mut tx, &edit, stamp).await?;
+        }
+    }
+    tx.commit().await
+}
+
+pub(crate) async fn check_restored(store: &Store, marks: &Marks) -> Result<()> {
+    let mut tx = store.begin_write().await?;
+    let Some(replica) = tx.replica().await? else { return Ok(()) };
+    let head = tx.head_of(replica.me).await?.map_or(0, |h| h.seq);
+    let mark = marks.read(replica.me);
+    if mark <= head {
+        return Ok(());
+    }
+    let me = ReplicaId::random();
+    let clock = Stamp::new(replica.clock.wall_ms(), replica.clock.counter(), me);
+    tx.put_replica(ReplicaRow { me, clock, restored: false }).await?;
+    tx.commit().await?;
+    eprintln!(
+        "kura: this library was restored from a backup (its log ends at {head}, it had reached {mark}); \
+         it now syncs as a new device"
+    );
+    Ok(())
+}
+
 async fn legacy_pre_0002(pool: &SqlitePool, layout: &Layout) -> Result<()> {
     // Unchecked queries: the compile-time schema no longer has `file_path`.
     let has_legacy_column: bool =
@@ -98,9 +132,6 @@ async fn legacy_pre_0002(pool: &SqlitePool, layout: &Layout) -> Result<()> {
     tx.commit().await.internal("upgrading legacy library")
 }
 
-/// The extension a legacy image will be stored under: from its contents if the
-/// file can be read, else from wherever an interrupted run already moved it, else
-/// its old extension.
 async fn legacy_extension(layout: &Layout, hash: &str, old_path: &Path) -> String {
     let old_extension = old_path
         .extension()

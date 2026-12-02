@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT origin AS \"origin!\", base_seq AS \"base_seq!: i64\", base_stamp AS \"base_stamp!\",\n                      base_content AS \"base_content!\" FROM sync_runs",
+  "describe": {
+    "columns": [
+      {
+        "name": "origin!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_seq!: i64",
+        "ordinal": 1,
+        "type_info": "Integer"
+      },
+      {
+        "name": "base_stamp!",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "base_content!",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "72f8c9d0e6e81c304d6a47e5eee3820da35bc5111f2cfeb31730785ed37acb3c"
+}

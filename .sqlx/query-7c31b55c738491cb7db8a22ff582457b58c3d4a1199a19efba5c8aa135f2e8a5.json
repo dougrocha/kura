@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT doc AS \"doc!\" FROM sync_docs WHERE image_hash = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "doc!",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7c31b55c738491cb7db8a22ff582457b58c3d4a1199a19efba5c8aa135f2e8a5"
+}

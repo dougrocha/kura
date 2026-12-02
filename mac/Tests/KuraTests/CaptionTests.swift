@@ -39,7 +39,6 @@ struct NeedsReadingTests {
     }
 }
 
-/// A server that records what the queue writes.
 private actor FakeBackend: CaptionBackend {
     struct Write: Equatable {
         let hash: String
@@ -52,7 +51,6 @@ private actor FakeBackend: CaptionBackend {
     private(set) var fileCalls: [String] = []
     var gone: Set<String> = []
     var unreachable: Set<String> = []
-    /// Answer with an image that still has no caption, like a broken server.
     var forgetful = false
 
     func set(gone: Set<String> = [], unreachable: Set<String> = [], forgetful: Bool = false) {
@@ -245,7 +243,6 @@ struct SearchRunnerTests {
         let gate = Gate()
         let old = response(["old"])
         let new = response(["new"])
-        // Ignores cancellation, like a request that was already on the wire.
         runner.start("a") { _ in
             await gate.wait()
             return old
@@ -348,7 +345,6 @@ struct CaptionerTests {
         #expect(try await Captioner().read(Self.png(width: 400, height: 200, text: nil)) == "")
     }
 
-    /// A GIF of `frames`, each blank or with its text drawn.
     @MainActor static func gif(_ frames: [String?]) -> Data {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, frames.count, nil)!

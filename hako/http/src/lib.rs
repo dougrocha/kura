@@ -41,14 +41,12 @@ impl TryFrom<&[u8]> for Request {
     type Error = ParseRequestError;
 
     fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
-        // head ends at the first CRLF CRLF, the rest is body
         let head_end = bytes.windows(4).position(|w| w == b"\r\n\r\n").ok_or(ParseRequestError::MissingCrlf)?;
         let head = std::str::from_utf8(&bytes[..head_end]).map_err(|_| ParseRequestError::InvalidEncoding)?;
         let body_bytes = &bytes[head_end + 4..];
 
         let mut lines = head.split("\r\n");
 
-        // parse first request line
         let request_line = lines.next().filter(|l| !l.is_empty()).ok_or(ParseRequestError::MissingRequestLine)?;
         let mut parts = request_line.split(' ');
 
@@ -68,7 +66,6 @@ impl TryFrom<&[u8]> for Request {
             return Err(ParseRequestError::InvalidRequestLine);
         }
 
-        // parse headers, repeated names are combined with ", "
         let mut headers: HashMap<String, String> = HashMap::new();
         for line in lines {
             let (name, value) = line
@@ -90,7 +87,6 @@ impl TryFrom<&[u8]> for Request {
                 .or_insert_with(|| value.to_string());
         }
 
-        // body is exactly content-length bytes, extra bytes are ignored
         let body = match headers.get("content-length") {
             Some(len) => {
                 let expected: usize =
@@ -147,7 +143,6 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
-// Router sketch: signatures to implement. Drop this allow once they are filled in.
 #[allow(unused_variables, unused_mut)]
 impl Response {
     pub fn new(status: u16) -> Self {
@@ -162,7 +157,6 @@ impl Response {
         todo!()
     }
 
-    /// Serializes the status line, headers (including content-length) and body.
     pub fn to_bytes(&self) -> Vec<u8> {
         todo!()
     }
@@ -178,7 +172,7 @@ impl From<RouterError> for Response {
 pub struct Route {
     pub method: Method,
     pub path: String,
-    #[allow(dead_code)] // read by `call`, still a sketch
+    #[allow(dead_code)]
     handler: Handler,
 }
 
@@ -203,7 +197,7 @@ impl Route {
 
 #[derive(Default)]
 pub struct Router {
-    #[allow(dead_code)] // read by `handle`, still a sketch
+    #[allow(dead_code)]
     routes: Vec<Route>,
 }
 
@@ -262,7 +256,6 @@ impl Router {
         todo!()
     }
 
-    /// Dispatches to the first matching route; `NotFound` if no path matches, `MethodNotAllowed` if the path matches under a different method.
     pub fn handle(&self, req: Request) -> Result<Response, RouterError> {
         todo!()
     }

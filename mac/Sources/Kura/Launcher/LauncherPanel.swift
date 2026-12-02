@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The floating window a `Launcher` lives in: opened by a global hotkey over
-/// whatever app is in front, without activating Kura, so that app is still
-/// in front to paste into when the launcher closes.
 @MainActor
 final class LauncherPanel: NSObject, NSWindowDelegate {
     let launcher: Launcher
@@ -36,7 +33,6 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
         launcher.close = { [weak self] in self?.close() }
     }
 
-    /// Listen for the hotkey. Returns false if another app already owns it.
     @discardableResult
     func registerHotKey() -> Bool {
         let key = HotKey.quickPick
@@ -50,7 +46,6 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
 
     func show() {
         launcher.opened()
-        // Upper third of the screen with the mouse, like Spotlight.
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             let size = panel.frame.size
@@ -65,7 +60,6 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
         launcher.closed()
     }
 
-    /// Clicking anywhere else dismisses it, like Spotlight.
     func windowDidResignKey(_ notification: Notification) {
         close()
     }

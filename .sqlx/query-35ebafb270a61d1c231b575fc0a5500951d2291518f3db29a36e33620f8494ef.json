@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS(SELECT 1 FROM sync_docs d JOIN images i ON i.hash = d.image_hash\n               WHERE json_extract(d.doc, '$.name.value') = ? COLLATE NOCASE AND d.image_hash != ?) AS \"claimed!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "claimed!: bool",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "35ebafb270a61d1c231b575fc0a5500951d2291518f3db29a36e33620f8494ef"
+}

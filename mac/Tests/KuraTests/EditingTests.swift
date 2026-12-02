@@ -7,8 +7,6 @@ struct EditingTests {
     private let client = KuraClient(baseURL: URL(string: "http://127.0.0.1:7878")!)
     private let hash = String(repeating: "ab", count: 32)
 
-    // MARK: path encoding
-
     @Test func aSlashInATagStaysInOneSegment() {
         #expect(KuraClient.encode("a/b") == "a%2Fb")
         #expect(client.editURL(["images", hash, "tags", "a/b"]).absoluteString
@@ -41,8 +39,6 @@ struct EditingTests {
         #expect(items == [URLQueryItem(name: "q", value: "#cat 'moon !dog ^a$ a+b&c é")])
     }
 
-    // MARK: failures
-
     private func failure(_ code: String, _ message: String = "m") -> EditFailure {
         EditFailure(KuraError(code: code, message: message))
     }
@@ -61,8 +57,6 @@ struct EditingTests {
         #expect(EditFailure.nameTaken.message(for: "cat") == "Another image is already named “cat”.")
         #expect(EditFailure.invalid("too long").message() == "too long")
     }
-
-    // MARK: wire JSON
 
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         let decoder = JSONDecoder()

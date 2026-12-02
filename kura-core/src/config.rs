@@ -1,28 +1,10 @@
-//! The config file the CLI, the TUI and the Mac app share:
-//! `~/.config/kura/config.toml` (or `$XDG_CONFIG_HOME/kura`, or `KURA_CONFIG`).
-//!
-//! ```toml
-//! library = "~/Memes"            # unset: ~/Pictures/kura and the system folders
-//!
-//! [pick]
-//! close_after_copy = true        # Mac app: hide Kura; `kura pick`: exit
-//!
-//! [mac]
-//! relaunch_when_hidden = true    # the CLI ignores [mac]
-//! ```
-//!
-//! Edits go through `toml_edit`, so comments and unknown keys survive
-//! `kura config set` and the Mac app's Settings.
-
 use std::path::{Path, PathBuf};
 
 use directories::BaseDirs;
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
-/// Every setting, parsed, with defaults filled in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
-    /// A library folder, like `--library`. None: the default library.
     pub library: Option<PathBuf>,
     pub close_after_copy: bool,
     pub relaunch_when_hidden: bool,
@@ -40,7 +22,6 @@ pub(crate) enum KeyKind {
     Bool,
 }
 
-/// One setting, as `kura config` and the server name it.
 #[derive(Debug, Clone, Copy)]
 pub struct Key {
     pub name: &'static str,
@@ -86,15 +67,12 @@ pub enum ConfigError {
 
 type Result<T> = std::result::Result<T, ConfigError>;
 
-/// The config file on disk. Reading a missing file gives the defaults.
 #[derive(Debug, Clone)]
 pub struct ConfigFile {
     path: PathBuf,
 }
 
 impl ConfigFile {
-    /// `KURA_CONFIG`, else `$XDG_CONFIG_HOME/kura/config.toml`, else
-    /// `~/.config/kura/config.toml`, on macOS too: easy to find and edit.
     pub fn locate() -> Result<Self> {
         let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         if let Some(path) = var("KURA_CONFIG") {
@@ -142,7 +120,6 @@ impl ConfigFile {
         Ok(Some(value))
     }
 
-    /// The value as written in the file (`None` when unset), for `kura config get`.
     pub fn get(&self, name: &str) -> Result<Option<String>> {
         key(name)?;
         let doc = self.document()?;
@@ -152,8 +129,6 @@ impl ConfigFile {
         }))
     }
 
-    /// Set `name` from text, as typed after `kura config set`: `true`/`false`
-    /// for switches, a folder (absolute or `~/…`) for paths.
     pub fn set(&self, name: &str, raw: &str) -> Result<()> {
         let key = key(name)?;
         let invalid = |message: String| ConfigError::InvalidValue { key: name.to_owned(), message };
@@ -169,7 +144,6 @@ impl ConfigFile {
             }
         };
         let mut doc = self.document()?;
-        // Parents as `[pick]` sections, not `pick = { … }`.
         let (parents, leaf) = name.rsplit_once('.').map_or(("", name), |(p, l)| (p, l));
         let mut table = doc.as_table_mut();
         for part in parents.split('.').filter(|p| !p.is_empty()) {
@@ -180,7 +154,6 @@ impl ConfigFile {
         self.write(&doc)
     }
 
-    /// Back to the default.
     pub fn unset(&self, name: &str) -> Result<()> {
         key(name)?;
         let mut doc = self.document()?;
@@ -195,7 +168,6 @@ impl ConfigFile {
         Ok(())
     }
 
-    /// A commented starting file, for `kura config edit` when there's none yet.
     pub fn template() -> String {
         "# Kura settings, shared by the CLI and the Mac app. Every line is optional.\n\n\
          # library = \"~/Memes\"\n\n\
@@ -204,7 +176,6 @@ impl ConfigFile {
             .to_owned()
     }
 
-    /// Create the file from [`ConfigFile::template`] if it doesn't exist yet.
     pub fn create_template(&self) -> Result<()> {
         if self.path.exists() {
             return Ok(());
@@ -226,7 +197,6 @@ impl ConfigFile {
             .map_err(|e: toml_edit::TomlError| ConfigError::Syntax { path: self.path.clone(), message: e.to_string() })
     }
 
-    /// Write beside the file, then rename, so readers never see half of it.
     fn write(&self, doc: &DocumentMut) -> Result<()> {
         let io = |source| ConfigError::Io { path: self.path.clone(), source };
         if let Some(dir) = self.path.parent() {
@@ -254,7 +224,6 @@ fn home() -> Result<PathBuf> {
     BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()).ok_or(ConfigError::NoHome)
 }
 
-/// `~` and `~/…` become the home folder; anything else must be absolute.
 fn expand(raw: &str) -> std::result::Result<PathBuf, String> {
     let path = if raw == "~" {
         home().map_err(|e| e.to_string())?

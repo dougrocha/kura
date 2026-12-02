@@ -7,8 +7,6 @@ import Testing
 @testable import Kura
 
 struct VideoGIFTests {
-    /// Writes a real H.264 MP4: `seconds` long at 30 fps, `width`x`height`,
-    /// each frame a different gray so frames aren't identical.
     static func mp4(seconds: Double, width: Int = 640, height: Int = 480) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "kura-video-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -55,9 +53,9 @@ struct VideoGIFTests {
         let gif = try await VideoGIF.make(from: video)
         #expect(gif.starts(with: Array("GIF8".utf8)))
         let (count, width, height) = frames(gif)
-        #expect(count == 18)  // 1.5 s at 12 fps
+        #expect(count == 18)
         #expect(width == 480)
-        #expect(height == 360)  // 4:3 kept
+        #expect(height == 360)
     }
 
     @Test func longClipsAreCutAt15Seconds() async throws {
@@ -79,7 +77,6 @@ struct VideoGIFTests {
         await #expect(throws: (any Error).self) { try await VideoGIF.make(from: fake) }
     }
 
-    /// Against a real server: set KURA_BIN to a built kura-server (`just mac-test` does).
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KURA_BIN"] != nil)) @MainActor
     func addingAnMP4StoresAGIFNamedAfterTheClip() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "kura-video-lib-\(UUID().uuidString)")

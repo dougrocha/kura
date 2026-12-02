@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM sync_reassert",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "a70228303b577a96a82df1e0ec117e2cd31cc84779be0eb296bd17837f7ca6db"
+}

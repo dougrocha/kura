@@ -1,33 +1,17 @@
-//! Captions: the text written inside an image.
-//!
-//! Domain types only. SQL lives in `store`, matching in `search`.
-//!
-//! Why not `model::clean_text`: that rule rejects control characters, and OCR
-//! returns one string per line. A caption is untrusted machine output, so the
-//! rule is "normalize, never reject": a read that produced garbage must still
-//! be recorded, or the image would be read again forever.
-
 use std::{fmt, str::FromStr};
 
 use crate::error::InvalidInput;
 
-/// Longest stored caption, in chars. Longer text is cut at a word boundary.
 pub const CAPTION_MAX_CHARS: usize = 1000;
 
-/// How far back from the cut a space may be found to end the text on a word.
 const WORD_CUT_WINDOW: usize = 40;
 
 const ENGINE_MAX_CHARS: usize = 32;
 
-/// Caption text. The only constructor, [`CaptionText::normalize`], guarantees:
-/// non-empty, trimmed, whitespace and control runs collapsed to one space, at
-/// most [`CAPTION_MAX_CHARS`] chars. Case and accents are kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionText(String);
 
 impl CaptionText {
-    /// Normalize raw OCR output or hand-typed text. Never fails: text with
-    /// nothing left in it is [`Outcome::Blank`].
     pub fn normalize(raw: &str) -> Outcome {
         let mut out = String::with_capacity(raw.len().min(CAPTION_MAX_CHARS * 4));
         let mut pending_space = false;
@@ -62,7 +46,6 @@ impl CaptionText {
         &self.0
     }
 
-    /// Rows are trusted: they were normalized on the way in.
     pub(crate) fn from_row(text: String) -> Self {
         Self(text)
     }
@@ -74,17 +57,13 @@ impl fmt::Display for CaptionText {
     }
 }
 
-/// What a read of an image found. Makes "looked, found nothing" a value
-/// instead of an empty string callers must remember to special-case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    /// Read, and there is no text. Stored as `text = ''`.
     Blank,
     Text(CaptionText),
 }
 
 impl Outcome {
-    /// `""` for [`Outcome::Blank`]. For display and the wire, not for logic.
     pub fn text(&self) -> &str {
         match self {
             Self::Blank => "",
@@ -97,7 +76,6 @@ impl Outcome {
     }
 }
 
-/// Who wrote a caption. Closed set, mirrored by the table's CHECK.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptionSource {
     Ocr,
@@ -131,9 +109,6 @@ impl fmt::Display for CaptionSource {
     }
 }
 
-/// Recognizer tag such as `vision:1`: 1 to 32 chars of `a-z 0-9 : . _ -`.
-/// Opaque here. A client compares it with its own current engine to decide
-/// whether an ocr caption is stale.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Engine(String);
 
@@ -161,8 +136,6 @@ impl fmt::Display for Engine {
     }
 }
 
-/// An image's effective caption: the manual one if there is one, else the ocr
-/// one. An ocr reading always has an engine and a manual one never does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reading {
     Ocr { engine: Engine, outcome: Outcome },
@@ -191,15 +164,10 @@ impl Reading {
     }
 }
 
-/// The one caption write. Idempotent: writing what is already stored changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptionEdit {
-    /// Replace the ocr row. Never touches the manual one.
     Ocr { outcome: Outcome, engine: Engine },
-    /// Replace the manual row. `Outcome::Blank` means "there is no text here".
     Manual(Outcome),
-    /// Delete one source's row. Clearing ocr means "read it again"; clearing
-    /// manual falls back to what ocr read.
     Clear(CaptionSource),
 }
 

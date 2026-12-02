@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!\", clock AS \"clock!\", restored AS \"restored!: bool\" FROM sync_replica",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "clock!",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "restored!: bool",
+        "ordinal": 2,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e25ebb719ad323fc7729d67ed3245026ba4f53a03634d6752b126b9ff4e1c329"
+}

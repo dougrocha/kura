@@ -75,6 +75,8 @@ just run add meme.png -t funny   # any kura command
 just serve                       # HTTP API on 127.0.0.1:7878
 just doctor                      # check the library; `just doctor --fix` cleans up
 just reset-dev                   # delete the dev library (never the real one)
+just run sync pull http://host:7878   # pull from another device running `kura serve`
+just run sync status             # this library's sync ID and what it holds
 ```
 
 To install the binary itself: `cargo install --path .`

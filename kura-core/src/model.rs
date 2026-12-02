@@ -1,6 +1,3 @@
-//! Value types. Each one is built only by parsing (at a client boundary) or by the
-//! store (trusted rows), so holding one is proof its rules hold.
-
 use std::{fmt, path::Path, str::FromStr};
 
 use hako::mime_type::MimeType;
@@ -13,16 +10,11 @@ use crate::{
     error::{Error, InvalidInput, Result},
 };
 
-/// The image formats Kura stores, detected from file contents.
 pub type MediaType = MimeType;
 
 const NAME_MAX_CHARS: usize = 200;
 const TAG_MAX_CHARS: usize = 64;
 
-// ------------------------------------------------------------------ identity
-
-/// SHA-256 of an image's bytes: 64 lowercase hex chars. Identifies an image and
-/// names its file. The field is private, so a path like `../x` can't be one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImageHash(String);
 
@@ -31,7 +23,6 @@ impl ImageHash {
         Self(hex::encode(Sha256::digest(data)))
     }
 
-    /// Hash a local file by streaming it (`kura remove --file`).
     pub async fn of_file(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let read_error =
@@ -57,7 +48,6 @@ impl ImageHash {
         &self.0
     }
 
-    /// Rows are trusted: they were validated on the way in.
     pub(crate) fn from_row(s: String) -> Self {
         Self(s)
     }
@@ -85,10 +75,7 @@ impl fmt::Display for ImageHash {
     }
 }
 
-/// A user-facing image name: trimmed, 1 to 200 characters, no control characters,
-/// and never hash-shaped, so [`ImageRef`] parsing is unambiguous. Uniqueness
-/// (ignoring ASCII case) is the database's job.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ImageName(String);
 
 impl ImageName {
@@ -100,7 +87,6 @@ impl ImageName {
         Ok(Self(s))
     }
 
-    /// Slug of a file name or URL ("Grumpy Cat.png" → "grumpy-cat"); "image" when empty.
     pub(crate) fn slug_from_hint(hint: Option<&str>) -> Self {
         let last_segment = hint
             .unwrap_or_default()
@@ -124,7 +110,28 @@ impl ImageName {
         Self::parse(&slug).unwrap_or_else(|_| Self("image".to_owned()))
     }
 
-    /// `cat` → `cat-2`, `cat-3`, … for collisions on derived names.
+    pub(crate) fn with_hash_suffix(&self, hash: &ImageHash, len: usize) -> Self {
+        let suffix = format!("-{}", &hash.as_str()[..len.min(64)]);
+        let keep = NAME_MAX_CHARS - suffix.len();
+        let base: String = self.0.chars().take(keep).collect();
+        Self(format!("{base}{suffix}"))
+    }
+
+    pub(crate) fn parked(hash: &ImageHash) -> Self {
+        Self(format!("\u{1}{hash}"))
+    }
+
+    pub(crate) fn is_parked(&self) -> bool {
+        self.0.starts_with('\u{1}')
+    }
+
+    pub(crate) fn hash_suffix_base(&self, hash: &ImageHash) -> Option<Self> {
+        [6, 12, 64].into_iter().find_map(|len| {
+            let at = self.0.rfind(&format!("-{}", &hash.as_str()[..len]))?;
+            (at > 0).then(|| Self(self.0[..at].to_owned()))
+        })
+    }
+
     pub(crate) fn with_suffix(&self, n: u32) -> Self {
         let suffix = format!("-{n}");
         let keep = NAME_MAX_CHARS - suffix.len();
@@ -155,8 +162,6 @@ impl fmt::Display for ImageName {
     }
 }
 
-/// A tag: trimmed, 1 to 64 characters, no control characters and no commas
-/// (lists of tags are comma-separated in query strings). Case-sensitive.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Tag(String);
 
@@ -169,7 +174,6 @@ impl Tag {
         Ok(Self(s))
     }
 
-    /// Parse a comma-separated list, skipping empty entries ("a, b,," → [a, b]).
     pub fn parse_list(s: &str) -> Result<Vec<Self>, InvalidInput> {
         s.split(',').filter(|t| !t.trim().is_empty()).map(Self::parse).collect()
     }
@@ -197,7 +201,6 @@ impl fmt::Display for Tag {
     }
 }
 
-/// The text rule names and tags share.
 fn clean_text(s: &str, field: &'static str, max_chars: usize) -> Result<String, InvalidInput> {
     let s = s.trim();
     if s.is_empty() {
@@ -212,9 +215,6 @@ fn clean_text(s: &str, field: &'static str, max_chars: usize) -> Result<String, 
     Ok(s.to_owned())
 }
 
-/// A caller-chosen `created_at`, for imports that keep their original dates:
-/// RFC 3339 (`2026-05-14T00:29:43Z`), or `2026-05-14 00:29:43` read as UTC, the
-/// form Kura stores. Can't be in the future.
 pub fn parse_created_at(s: &str) -> Result<Timestamp, InvalidInput> {
     const FIELD: &str = "created_at";
     let s = s.trim();
@@ -234,8 +234,6 @@ pub fn parse_created_at(s: &str) -> Result<Timestamp, InvalidInput> {
     Ok(at)
 }
 
-/// How a caller points at an image: 64 hex characters are a hash, anything else
-/// that is a valid name is a name. Never ambiguous, because names can't be hash-shaped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageRef {
     Hash(ImageHash),
@@ -292,22 +290,34 @@ impl fmt::Display for ImageRef {
     }
 }
 
-// ------------------------------------------------------------------ snapshots
+macro_rules! serde_as_text {
+    ($type:ty) => {
+        impl serde::Serialize for $type {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
 
-/// A read-only snapshot of one image. Never authoritative: every operation takes
-/// an [`ImageRef`] and re-resolves it inside its own transaction, so a stale or
-/// hand-built snapshot can't cause a wrong write.
+        impl<'de> serde::Deserialize<'de> for $type {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let s = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+                s.parse().map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+serde_as_text!(ImageHash);
+serde_as_text!(ImageName);
+serde_as_text!(Tag);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
     pub(crate) hash: ImageHash,
     pub(crate) name: ImageName,
-    /// The file's extension. Always a [`MediaType`] extension for images added by
-    /// this version; legacy rows may hold whatever their old file name had.
     pub(crate) extension: String,
     pub(crate) created_at: Timestamp,
-    /// Sorted.
     pub(crate) tags: Vec<Tag>,
-    /// The manual caption if there is one, else the ocr one.
     pub(crate) reading: Option<Reading>,
 }
 
@@ -320,7 +330,6 @@ impl Image {
         &self.name
     }
 
-    /// `None` only for legacy rows whose file extension isn't a supported format.
     pub fn media_type(&self) -> Option<MediaType> {
         MediaType::from_extension(&self.extension).ok()
     }
@@ -333,22 +342,17 @@ impl Image {
         &self.tags
     }
 
-    /// The effective caption (manual over ocr). `None` means not read yet; a
-    /// reading whose outcome is `Blank` means read and found no text.
     pub fn caption(&self) -> Option<&Reading> {
         self.reading.as_ref()
     }
 }
 
-/// A tag and how many images carry it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagCount {
     pub tag: Tag,
     pub count: u64,
 }
 
-/// Which images `Library::list` returns, newest first. Grows through builder
-/// methods (paging, search) without breaking callers.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct ImageFilter {
@@ -360,20 +364,15 @@ impl ImageFilter {
         Self::default()
     }
 
-    /// Only images that carry `tag`.
     pub fn tag(mut self, tag: Tag) -> Self {
         self.tag = Some(tag);
         self
     }
 }
 
-/// What to call a new image.
 #[derive(Debug, Clone)]
 pub enum NewName {
-    /// Exactly this name; if it's taken, `add` fails with `Error::NameTaken`.
     Exactly(ImageName),
-    /// Derived from the source's file name or URL. On a collision, `-2`, `-3`, …
-    /// are tried, so a derived name never fails with `NameTaken`.
     FromSource,
 }
 
@@ -389,8 +388,6 @@ impl From<Option<ImageName>> for NewName {
     }
 }
 
-/// Result of `Library::add`. Adding bytes that are already stored is not an error:
-/// it returns the existing image untouched, which makes upload retries safe.
 #[derive(Debug, Clone)]
 #[must_use]
 pub enum Added {
@@ -416,8 +413,6 @@ impl Added {
     }
 }
 
-/// Result of an idempotent edit (rename, tag, untag, caption): the image afterwards, and
-/// whether anything changed. Unchanged edits write nothing.
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct Edited {

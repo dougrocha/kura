@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT image_hash AS \"hash!\", doc AS \"doc!\" FROM sync_docs\n               WHERE json_extract(doc, '$.name.value') = ? COLLATE NOCASE",
+  "describe": {
+    "columns": [
+      {
+        "name": "hash!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "doc!",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "07f469b40520cfa2c654ffffeee3e9357578f4c596900dd8c9e6b9cf3e1b3e5d"
+}

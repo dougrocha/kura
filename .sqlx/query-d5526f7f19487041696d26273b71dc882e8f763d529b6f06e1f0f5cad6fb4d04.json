@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT image_hash AS \"hash!\", doc AS \"doc!\" FROM sync_docs\n               WHERE json_extract(doc, '$.present.value') = 1\n                 AND image_hash NOT IN (SELECT hash FROM images)",
+  "describe": {
+    "columns": [
+      {
+        "name": "hash!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "doc!",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d5526f7f19487041696d26273b71dc882e8f763d529b6f06e1f0f5cad6fb4d04"
+}

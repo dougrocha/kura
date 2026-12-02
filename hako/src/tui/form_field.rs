@@ -2,21 +2,13 @@ use crate::{TextInput, TextInputEvent};
 use crossterm::event::KeyEvent;
 
 pub enum FormFieldEvent {
-    /// Field value submitted (Enter pressed)
     Submitted(String),
-    /// User cancelled out of form (Esc pressed)
     Cancelled,
-    /// Focus moved to next field (Tab pressed)
-    Next,
-    /// Focus moved to previous field (Shift+Tab pressed)
     Previous,
-    /// Field lost focus and should be validated
     Blurred(String),
-    /// Field value changed internally (not useful for form but kept for compatibility)
     Changed,
 }
 
-/// Checks a field's value; `Err` holds the message shown under the field.
 type Validator = Box<dyn Fn(&str) -> Result<(), String>>;
 
 pub struct FormField {
@@ -118,13 +110,11 @@ impl FormField {
     pub fn handle_key(&mut self, key: &KeyEvent) -> FormFieldEvent {
         use crossterm::event::KeyCode;
 
-        // Handle Tab/Shift+Tab for navigation before passing to TextInput
         match key.code {
             KeyCode::BackTab => {
                 return FormFieldEvent::Previous;
             }
             KeyCode::Tab => {
-                // Validate before moving to next field
                 let value = self.input.value().to_string();
                 if self.validate().is_err() {
                     return FormFieldEvent::Changed;

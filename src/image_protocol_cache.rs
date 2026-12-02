@@ -6,7 +6,6 @@ const MAX_SIZE: usize = 10;
 
 pub struct ImageProtocolCache {
     map: HashMap<String, StatefulProtocol>,
-    /// Insertion order for eviction
     order: Vec<String>,
 }
 

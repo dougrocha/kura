@@ -10,7 +10,7 @@ use kura_core::{
 use miette::{IntoDiagnostic, Result, miette};
 
 use crate::{
-    cli::{Cli, Commands, ConfigAction},
+    cli::{Cli, Commands, ConfigAction, SyncAction},
     tui::{KuraApp, Mode},
 };
 
@@ -19,14 +19,12 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     let Some(command) = cli.command else {
-        // Bare `kura` only prints help; it never creates a library.
         Cli::command().print_help().into_diagnostic()?;
         println!();
         return Ok(());
     };
 
     let config_file = ConfigFile::locate().into_diagnostic()?;
-    // Before loading it: `kura config edit` must work on a broken file.
     if let Commands::Config { action } = command {
         return config(&config_file, action);
     }
@@ -58,8 +56,6 @@ async fn main() -> Result<()> {
 async fn run(lib: &Library, command: Commands) -> kura_core::Result<()> {
     match command {
         Commands::Add { source, name, tags, created_at } => {
-            // The CLI acts as the local user, so it may read local files and
-            // fetch from the local network.
             let source = match HttpUrl::parse(&source) {
                 Ok(url) => Source::fetch(&url, &FetchPolicy::trusted_local_user()).await?,
                 Err(_) => Source::path(&source).await?,
@@ -154,9 +150,55 @@ async fn run(lib: &Library, command: Commands) -> kura_core::Result<()> {
             );
         }
         Commands::Doctor { fix } => doctor(lib, fix).await?,
+        Commands::Sync { action } => sync(lib, action).await?,
         Commands::Tui | Commands::Pick | Commands::Nuke | Commands::Serve(_) | Commands::Config { .. } => {
             unreachable!("handled in main")
         }
+    }
+    Ok(())
+}
+
+async fn sync(lib: &Library, action: SyncAction) -> kura_core::Result<()> {
+    match action {
+        SyncAction::Status => {
+            let status = lib.sync_status().await?;
+            println!("This library syncs as {}", status.replica);
+            println!("It holds edits from:");
+            for (origin, head) in status.vector.iter() {
+                let me = if origin == status.replica { "  (this library)" } else { "" };
+                println!("  {origin}  up to #{}{me}", head.seq);
+            }
+            println!("{} edit(s) kept to pass on, {} device(s) known", status.ops_held, status.peers);
+        }
+        SyncAction::Pull { url } => pull(lib, &url, false).await?,
+        SyncAction::Repair { url } => pull(lib, &url, true).await?,
+    }
+    Ok(())
+}
+
+async fn pull(lib: &Library, url: &str, repair: bool) -> kura_core::Result<()> {
+    let peer = kura_server::HttpPeer::new(url)?;
+    let report = if repair { lib.repair_from(&peer).await? } else { lib.pull_from(&peer).await? };
+    if report.reborn {
+        println!("This library was restored from a backup or copied. It now syncs as a new device.");
+    }
+    for origin in &report.repaired {
+        println!("Took {url}'s history of device {origin} in place of this library's.");
+    }
+    if repair && report.repaired.is_empty() && !report.reborn {
+        println!("Nothing to repair: this library and {url} agree on every device's history.");
+    }
+    if report.reasserted > 0 {
+        println!("Kept {} change(s) only this library's copy had, and sent them on.", report.reasserted);
+    }
+    let how = if report.snapshot { " (the whole library, its log didn't reach back far enough)" } else { "" };
+    println!("Pulled from {url}{how}: {} edit(s) applied, {} file(s) fetched", report.applied, report.files);
+    if report.skipped > 0 {
+        println!(
+            "{} edit(s) couldn't be applied: they're from a newer Kura (update this one) or invalid. \
+             They're kept and passed on.",
+            report.skipped
+        );
     }
     Ok(())
 }
@@ -170,7 +212,6 @@ fn config(file: &ConfigFile, action: Option<ConfigAction>) -> Result<()> {
                 let shown = value.unwrap_or_else(|| "(default)".to_owned());
                 println!("{:<26} {:<12} {}", key.name, shown, key.about);
             }
-            // Catch a broken file here too, not only when a command fails.
             file.load().into_diagnostic()?;
         }
         Some(ConfigAction::Get { key }) => match file.get(&key).into_diagnostic()? {

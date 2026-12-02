@@ -1,7 +1,3 @@
-//! The filesystem side. `Layout::image_path` is the only place an image path is
-//! derived, and `stage`/`promote`/`remove_image_file` are the only code that
-//! creates or removes image files.
-
 use std::{
     fs::{File, OpenOptions, TryLockError},
     path::{Path, PathBuf},
@@ -19,7 +15,6 @@ use crate::{
 };
 
 const STAGING_DIR: &str = ".kura-staging";
-/// Enough bytes to recognize every supported format (WebP needs 12).
 const SNIFF_LEN: usize = 12;
 
 #[derive(Debug, Clone)]
@@ -40,19 +35,14 @@ impl Layout {
             .map_err(|e| Error::Setup(format!("can't create {}: {e}", self.staging.display())))
     }
 
-    /// A file directly inside the picture folder (legacy files had arbitrary names).
     pub(crate) fn pictures_file(&self, file_name: &std::ffi::OsStr) -> PathBuf {
         self.pictures.join(file_name)
     }
 
-    /// `<pictures>/<hash>.<extension>`: the on-disk contract.
     pub(crate) fn image_path(&self, hash: &ImageHash, extension: &str) -> PathBuf {
         self.pictures.join(format!("{hash}.{extension}"))
     }
 
-    /// Stream a source into a new staging file while hashing, counting and
-    /// sniffing it. Nothing is buffered in memory and no lock is held. The
-    /// staged file is removed again if anything fails or it's never promoted.
     pub(crate) async fn stage(&self, source: Source, limit: u64) -> Result<Staged> {
         let Source { mut reader, origin, .. } = source;
         let temp = TempFile(self.staging.join(unique_name()));
@@ -95,19 +85,19 @@ impl Layout {
         Ok(Staged { hash: ImageHash::from_digest(hasher), media_type, temp })
     }
 
-    /// Move a staged file to its final name. The caller holds the write lock.
-    /// If the target already exists it has identical bytes (content addressing),
-    /// and rename simply replaces it.
     pub(crate) async fn promote(&self, staged: Staged) -> Result<()> {
-        let target = self.image_path(&staged.hash, staged.media_type.extension());
+        let extension = staged.media_type.extension();
+        self.promote_as(staged, extension).await
+    }
+
+    pub(crate) async fn promote_as(&self, staged: Staged, extension: &str) -> Result<()> {
+        let target = self.image_path(&staged.hash, extension);
         tokio::fs::rename(&staged.temp.0, &target).await.internal("storing image file")?;
         staged.temp.forget();
         self.sync_pictures_dir().await;
         Ok(())
     }
 
-    /// Unlink an image file. The caller holds the write lock and has checked
-    /// that no row references the hash.
     pub(crate) async fn remove_image_file(&self, hash: &ImageHash, extension: &str) -> Result<()> {
         match tokio::fs::remove_file(self.image_path(hash, extension)).await {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).internal("removing image file"),
@@ -115,8 +105,6 @@ impl Layout {
         }
     }
 
-    /// Staging files older than `max_age`: leftovers of a crashed add. Younger
-    /// ones may belong to an add running right now, in any process.
     pub(crate) async fn stale_staging(&self, max_age: Duration) -> Result<Vec<PathBuf>> {
         let mut stale = Vec::new();
         let mut entries = tokio::fs::read_dir(&self.staging).await.internal("reading staging dir")?;
@@ -142,8 +130,6 @@ impl Layout {
         Ok(stale)
     }
 
-    /// What's in the picture folder: files named like kura's, and everything
-    /// else. Hidden files (`.DS_Store`, the staging folder) are skipped.
     pub(crate) async fn scan(&self) -> Result<PictureScan> {
         let mut scan = PictureScan::default();
         let mut entries = tokio::fs::read_dir(&self.pictures).await.internal("reading picture folder")?;
@@ -168,7 +154,7 @@ impl Layout {
         Ok(scan)
     }
 
-    /// Make a rename durable. Best effort: a failure here isn't worth failing the add.
+    /// Make a rename durable.
     async fn sync_pictures_dir(&self) {
         #[cfg(unix)]
         if let Ok(dir) = tokio::fs::File::open(&self.pictures).await {
@@ -179,9 +165,7 @@ impl Layout {
 
 #[derive(Debug, Default)]
 pub(crate) struct PictureScan {
-    /// `<hash>.<ext>` files, as (hash, extension).
     pub(crate) stored: Vec<(ImageHash, String)>,
-    /// Anything else that isn't hidden, including non-UTF-8 names.
     pub(crate) foreign: Vec<PathBuf>,
 }
 
@@ -195,18 +179,15 @@ fn unique_name() -> String {
     format!("{}-{nanos}-{}.part", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
-/// A fully written, synced, not-yet-visible image file.
 pub(crate) struct Staged {
     pub(crate) hash: ImageHash,
     pub(crate) media_type: MediaType,
     temp: TempFile,
 }
 
-/// Deletes the file on drop unless `forget` was called.
 struct TempFile(PathBuf);
 
 impl TempFile {
-    /// The file was moved into place; don't delete anything on drop.
     fn forget(mut self) {
         self.0 = PathBuf::new();
     }
@@ -220,9 +201,6 @@ impl Drop for TempFile {
     }
 }
 
-/// A shared advisory lock on `<data>/kura.lock`, held by every open `Library`.
-/// `LibraryPaths::destroy` needs it exclusively, so deleting a library fails
-/// while a server or TUI has it open.
 pub(crate) struct LockGuard {
     _file: File,
 }

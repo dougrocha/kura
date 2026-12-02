@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Draws a `Launcher`: search field, results, footer, action panel. Holds no
-/// state of its own except focus; every key goes through `LauncherCommand`.
 struct LauncherView: View {
     static let size = CGSize(width: 720, height: 520)
     let launcher: Launcher
@@ -96,7 +94,6 @@ private struct LauncherResults: View {
         }
     }
 
-    /// A click runs the primary action, like Return.
     private func select(_ offset: Int) {
         launcher.highlight(offset)
         launcher.handle(.primary)
