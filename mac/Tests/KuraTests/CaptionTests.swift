@@ -350,6 +350,18 @@ struct CaptionerTests {
         }
     }
 
+    @MainActor static func gif(_ frames: [String?]) -> Data {
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, frames.count, nil)!
+        for text in frames {
+            let png = png(width: 900, height: 220, text: text)
+            let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData, nil)!, 0, nil)!
+            CGImageDestinationAddImage(destination, image, nil)
+        }
+        CGImageDestinationFinalize(destination)
+        return data as Data
+    }
+
     @Test(.enabled(if: realVision)) @MainActor func readsTextDrawnInAnImage() async throws {
         let text = try await Captioner().read(Self.png(width: 900, height: 220, text: "HELLO MOON"))
         #expect(text.lowercased().contains("hello"))
