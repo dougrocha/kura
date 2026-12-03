@@ -21,7 +21,8 @@
 //!
 //! Sync is not on this API. `--sync` opens a second port, 7879 by default, that
 //! serves `/sync/hello`, `/sync/pull` and `/sync/files/{hash}` over TLS to
-//! paired devices only (see the `sync` module). Pairing, unpairing and the rest
+//! paired devices, and to the user's own devices that Tailscale vouches for
+//! (see the `sync` and `tailnet` modules). Pairing, unpairing and the rest
 //! of what a person does with their devices go through a Unix socket in the
 //! device folder, not through this API (see the `control` module).
 //!
@@ -37,7 +38,7 @@
 //! `If-None-Match` (304) and single `Range` requests (206).
 
 mod config;
-mod control;
+pub mod control;
 pub mod device;
 pub mod discover;
 mod error;
@@ -47,6 +48,7 @@ pub mod pair;
 mod peer;
 mod routes;
 pub mod sync;
+pub mod tailnet;
 mod tls;
 pub mod wire;
 
@@ -123,8 +125,9 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     }
     let mut app = router(library.clone());
     // The config routes can fail to set up, which must happen before anything says ready.
+    let config_file = kura_core::ConfigFile::locate()?;
     if args.config_api {
-        app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
+        app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures }));
     }
     // Held until the server stops: dropping it takes this device off the network.
     let mut syncing = None;
@@ -132,7 +135,10 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     if args.sync {
         // Sync failing to start, say because another Kura holds the port,
         // leaves the library itself served: the app still works without it.
-        match sync::start(library.clone(), &device_dir, args.sync_bind, Duration::from_secs(args.sync_every)).await {
+        let link = tailnet::Link::real(config_file);
+        match sync::start(library.clone(), &device_dir, args.sync_bind, Duration::from_secs(args.sync_every), link)
+            .await
+        {
             Ok(started) => {
                 println!(
                     "kura-server: sync on {} for paired devices, as {} ({})",
@@ -191,6 +197,10 @@ async fn report(syncing: &mut sync::Syncing) {
             }
             sync::SyncEvent::Failing { device, why, .. } => eprintln!("kura-server: can't sync with {device}: {why}"),
             sync::SyncEvent::Recovered { device } => println!("kura-server: syncing with {device} again"),
+            sync::SyncEvent::Joined { device } => println!("kura-server: now syncing with {device} (Tailscale)"),
+            sync::SyncEvent::TailscaleOff { why } => {
+                eprintln!("kura-server: {why}: syncing devices paired with a code only");
+            }
         }
     }
 }

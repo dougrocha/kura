@@ -2,12 +2,16 @@
 //! certificate.
 //!
 //! Neither side trusts a certificate authority. A certificate is trusted when
-//! its fingerprint is in `paired.json`:
+//! its fingerprint is in `paired.json`, or when Tailscale says the device
+//! showing it is one of the user's own (see the `tailnet` module):
 //! - the client checks the server's while connecting, so it never sends a
 //!   request to a device it didn't pair with (or, when told to reach one device,
-//!   to any other);
+//!   to any other). Over Tailscale, WireGuard fixes which node answers an
+//!   address, so the client takes any certificate that wasn't removed;
 //! - the server takes any client certificate during the handshake, and the
-//!   sync routes refuse callers that aren't paired (`sync::require_paired`).
+//!   sync routes refuse callers that aren't trusted (`sync::require_trusted`).
+//!   Whether Tailscale vouches for the caller is asked once per connection,
+//!   right after the handshake.
 //!
 //! On both sides rustls still checks the handshake signature, which proves the
 //! other side holds the key behind the certificate it sent. Without that check,
@@ -37,7 +41,10 @@ use rustls::{
 use tokio::{net::TcpListener, sync::Semaphore};
 use tokio_rustls::TlsAcceptor;
 
-use crate::device::{DeviceKey, Fingerprint, PairedDevices};
+use crate::{
+    device::{BlockedDevices, DeviceKey, Fingerprint, PairedDevices},
+    tailnet::{Link, Node},
+};
 
 /// How long a client gets to finish the TLS handshake, so a stalled one can't
 /// hold a connection open.
@@ -58,15 +65,20 @@ pub(crate) const NOT_PAIRED: &str = "that device isn't paired with this one";
 /// told to reach.
 pub(crate) const NOT_THAT_DEVICE: &str = "the device answering isn't the one you named";
 
+/// The client verifier's error when the device answering was removed.
+pub(crate) const REMOVED: &str = "you removed that device";
+
 /// The pairing client's error when a later connection shows another certificate.
 pub(crate) const SWAPPED: &str = "the device answering changed partway through pairing";
 
 /// The device on the other end of a sync connection: its certificate's
-/// fingerprint, and the address it connected from.
-#[derive(Debug, Clone, Copy)]
+/// fingerprint, the address it connected from, and, when Tailscale vouches
+/// that it is another of the user's devices, its node.
+#[derive(Debug, Clone)]
 pub(crate) struct Caller {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) address: SocketAddr,
+    pub(crate) node: Option<Node>,
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -95,6 +107,8 @@ pub(crate) enum Pin {
     Paired(PairedDevices),
     /// One paired device, named by the caller from `paired.json`.
     Exactly(Fingerprint),
+    /// Whichever device answers a Tailscale address, unless it was removed.
+    Tailnet(BlockedDevices),
     /// Whichever certificate the first connection shows, and only that one
     /// after it: a pairing attempt, which proves who the server is afterwards.
     FirstSeen,
@@ -119,8 +133,8 @@ pub(crate) fn client_config(
 }
 
 /// Serves `app` on `listener` over TLS until the listener fails. Each
-/// connection's requests carry its [`Caller`].
-pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Router) -> io::Result<()> {
+/// connection's requests carry its [`Caller`], with Tailscale asked about it once.
+pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Router, link: Link) -> io::Result<()> {
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
@@ -135,12 +149,15 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
                 continue;
             }
         };
-        let (acceptor, app) = (acceptor.clone(), app.clone());
+        let (acceptor, app, link) = (acceptor.clone(), app.clone(), link.clone());
         tokio::spawn(async move {
             let _slot = slot;
+            let Ok(local) = tcp.local_addr() else { return };
             let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE, acceptor.accept(tcp)).await else { return };
             let Some(cert) = tls.get_ref().1.peer_certificates().and_then(|certs| certs.first()) else { return };
-            let caller = Caller { fingerprint: Fingerprint::of(cert), address };
+            // Only after the handshake: a scanner that never finishes it costs no `tailscale` run.
+            let node = link.vouch(local, address).await;
+            let caller = Caller { fingerprint: Fingerprint::of(cert), address, node };
             let service = TowerToHyperService::new(app.layer(Extension(caller)));
             let mut http = auto::Builder::new(TokioExecutor::new()).http1_only();
             http.http1().timer(TokioTimer::new()).header_read_timeout(HEADER_READ);
@@ -224,6 +241,11 @@ impl ServerCertVerifier for PinnedServer {
             },
             Pin::Exactly(wanted) if *wanted == fingerprint => *seen = Some(fingerprint),
             Pin::Exactly(_) => return wrong(NOT_THAT_DEVICE),
+            Pin::Tailnet(blocked) => match blocked.blocks(fingerprint, None) {
+                Ok(false) => *seen = Some(fingerprint),
+                Ok(true) => return wrong(REMOVED),
+                Err(e) => return wrong(&e.to_string()),
+            },
             Pin::FirstSeen if *seen.get_or_insert(fingerprint) == fingerprint => {}
             Pin::FirstSeen => return wrong(SWAPPED),
         }

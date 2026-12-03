@@ -359,7 +359,7 @@ that don't check out, but doesn't apply them, and counts them in
 | Source | How | Gives |
 |---|---|---|
 | **mDNS** (built) | A device serving sync announces `_kura._tcp.local.` with the `mdns-sd` crate: its name as the instance, the sync port, and a TXT record with `fp`, the full 64-digit TLS fingerprint, and `v`, the record's version (`1`). Loopback is skipped. `kura sync devices` lists what answers, and `kura sync pair <name>` pairs with a nearby device by its name | Devices on the same Wi-Fi without Tailscale, like LocalSend, so nobody types an address |
-| **Tailscale** (later) | `tailscale status --json`, then connect to each online peer's port 7879 with a 1 s timeout. A peer that is paired answers `GET /sync/hello` and the rest refuse, so a device that isn't paired never answers. Linux reaches Tailscale through `tailscaled.sock`, the Mac through `/usr/local/bin/tailscale` | Peers anywhere, already encrypted by WireGuard |
+| **Tailscale** (built) | Each round runs `tailscale status --json` once and dials every online peer signed in as the same user, on the port this device's own sync listener uses (7879 by default). The connection leaves from this device's own Tailscale address. Peers with no Kura (an iPhone) back off like any failing device. See [Tailscale trust](#tailscale-trust) | Your own devices anywhere, with no code, already encrypted by WireGuard |
 
 `kura sync pull` and `repair` try the address kept for a paired device first. If
 that doesn't answer, or none is kept, they look the device up by its `fp` for
@@ -369,12 +369,14 @@ device that lies about itself only makes the connection fail. The TXT record
 holds the certificate fingerprint and nothing else private, and pairing still
 needs the code shown on the real device.
 
-Once both exist, a device that shows up both ways is reached over the Tailscale route.
+A device that shows up both ways is reached over Tailscale first, and its code
+pairing is then skipped for that round.
 
 ## Trust
 
-Sync is between **paired devices** only. Pairing is done once per pair of
-devices, by hand, and each side keeps the other's identity.
+Sync is between **devices you trust**: ones paired with a code, which each side
+keeps, and your own devices on Tailscale, which nobody keeps. Pairing with a
+code is done once per pair of devices, by hand.
 
 **Identity.** The first time a device syncs it makes a key and a self-signed
 certificate, and keeps them in its device folder (`device.pem`, readable by this
@@ -398,11 +400,12 @@ lock on `lock` in the same folder.
 
 **Transport.** The sync port, `7879`, speaks TLS 1.3 and both sides send their
 certificate. Neither side uses a certificate authority: a certificate is trusted
-when its fingerprint is in `paired.json`. A client checks the server's
-certificate during the handshake, so it never sends a request to a device it
-didn't pair with. The server takes any client certificate, checks that the
-client holds the key behind it, and then the `/sync/*` routes refuse any caller
-that isn't paired. A connection that goes quiet after the handshake is dropped
+when its fingerprint is in `paired.json`, or when Tailscale vouches for the
+device showing it. A client checks the server's certificate during the
+handshake, so it never sends a request to a device it didn't pair with, except
+over Tailscale (see below). The server takes any client certificate, checks
+that the client holds the key behind it, and then the `/sync/*` routes refuse
+any caller that isn't trusted. A connection that goes quiet after the handshake is dropped
 after 10 seconds, and the server holds at most 64 connections at once.
 
 **Pairing.** One device shows a 6-digit code and the other types it.
@@ -435,19 +438,89 @@ when the socket is missing. The same socket is how it reaches a server the Mac
 app or the TUI started.
 
 The socket also serves everything the Mac app's Devices pane does:
-`GET /sync/device` and `GET /sync/devices` (each paired device with its last
-sync and last error), `DELETE /sync/devices/{fingerprint}`, `GET /sync/nearby`,
-`POST /sync/pairing` (open a window and get the code), `POST /sync/pair`
-(`{address, code}`), and `POST /sync/now`, which runs a round, waits for it to
-finish and returns the devices (or answers 504, `sync_round_running`, if the
-round is still going after 30 s). Errors use the same `{code, message}` body as
-the rest of the API. When it's ready, the server prints one line for the app to
+`GET /sync/device` (this device, the port its server listens on, and how it
+stands with Tailscale), `GET /sync/devices` (every device with its trust, last
+sync and last error), `DELETE /sync/devices/{fingerprint}` (remove: see below),
+`GET /sync/nearby`, `POST /sync/pairing` (open a window and get the code),
+`POST /sync/pair` (`{address, code?}`: with a code as above; without one, for a
+device of yours on Tailscale, it is Sync Again, and any other device answers
+409, `code_needed`), `PUT /sync/settings` (`{tailscale: bool}`), and
+`POST /sync/now`, which runs a round, waits for it to finish and returns the
+devices (or answers 504, `sync_round_running`, if the round is still going after
+30 s). Errors use the same `{code, message}` body as the rest of the API. When it's ready, the server prints one line for the app to
 read, `kura-server ready {"url": ..., "sync": {"control": <socket>}}`, or
 `{"off": <why>}` in place of `control`.
 
-**Unpaired devices** get nothing from the sync port but `/pair/hello` and
+**Untrusted devices** get nothing from the sync port but `/pair/hello` and
 `/pair/confirm`, and those answer only while a window is open. Everything under
 `/sync/*` answers 403, naming both devices.
+
+### Tailscale trust
+
+Your own devices find and trust each other with no code, the way Rex does.
+Tailscale is asked on every connection whether the caller is you, and Kura
+never stores the answer. It stores only code pairings (`paired.json`) and the
+devices you removed (`blocked.json`, a missing file is empty). The code that
+runs `tailscale` is `kura-server/src/tailnet.rs`, and nothing else runs it.
+
+A caller is trusted when its fingerprint is in `paired.json`, on any route, or
+when all of these hold:
+
+1. `sync.tailscale` is on (the config key, on by default; `kura config set
+   sync.tailscale false` or the Mac app's switch turns it off);
+2. Tailscale is running;
+3. the connection came in on one of this device's Tailscale addresses;
+4. the caller's address is in 100.64.0.0/10 or fd7a:115c:a1e0::/48;
+5. `tailscale whois` names a node signed in as the same user as this device
+   (the numeric user ID, not the login text);
+6. that node isn't tagged;
+7. that node isn't this device itself (another account on this machine);
+8. nothing in `blocked.json` matches the caller's certificate or that node.
+
+`whois` runs once per connection, right after the TLS handshake and only for a
+caller in the tailnet range, so a connection from the Wi-Fi never runs a
+command. Conditions 1 and 8 are read again on every request, so the toggle and
+Remove act at once. Conditions 2 to 7 are read per connection, so a device that
+changes login, or leaves the tailnet, is refused at its next connection, with
+nothing to clean up. A connection already open keeps the answer it was given,
+and each pull opens its own.
+
+The `tailscale` command is looked for at `/usr/bin`, `/usr/local/bin`,
+`/opt/homebrew/bin` and the Mac app's `Tailscale.app/Contents/MacOS/Tailscale`,
+then on the search path. It runs with `TAILSCALE_BE_CLI=1` (without it the Mac
+app opens its window) and a 2 s limit. A command that is missing, fails or hangs
+means "not over Tailscale" and never grants trust. When Tailscale isn't running,
+it isn't asked again for 30 s.
+
+**Dialing.** A round runs `status` once. Every online peer passing conditions 5
+to 8 is dialed at its Tailscale address, from this device's own Tailscale
+address, so if Tailscale stops, the connection fails rather than reaching
+whoever answers that address on a local network. WireGuard fixes which node
+answers an address, so the client takes any certificate that isn't on the block
+list, and the other device checks the caller on its side. The certificate and
+node seen on first contact are kept in memory, so a later Remove can block both.
+`SyncEvent::Joined` fires on the first successful pull from a device that isn't
+paired with a code, so none joins silently: the TUI footer says "Now syncing
+with arsene (Tailscale)", and `kura serve` prints a line. When Tailscale is
+installed but not running, the footer says "Tailscale isn't running: syncing
+code pairs only". A device that is paired with a code and also reached over
+Tailscale is pulled from once.
+
+**Remove.** Removing a device (`DELETE /sync/devices/{fingerprint}`, the Mac
+app's Remove…, or `kura sync unpair`) puts it in `blocked.json` with its
+certificate and its Tailscale node, when seen, and then drops it from
+`paired.json`. It is listed as removed and doesn't sync, even over Tailscale,
+and a reinstalled copy (a new certificate) is kept out by its node. Pairing it
+with a code, or Sync Again (`POST /sync/pair` with no code, or `kura sync pair
+<name>`, for a device of yours on Tailscale), takes it off the list. A device
+that only Tailscale vouches for doesn't sync while Tailscale is off or the
+toggle is off. Code pairs always do.
+
+**What is left open.** Any node signed in as you is you, including a stolen
+unlocked laptop: Joined and Remove are the remedy. A code pair stays trusted over
+Wi-Fi after a login change, by design. A device that backed off while it was
+refused (a removed one, or one with the toggle off) retries after at most 15
+minutes, or at once on Sync Now.
 
 **Commands.**
 
@@ -455,30 +528,30 @@ read, `kura-server ready {"url": ..., "sync": {"control": <socket>}}`, or
 |---|---|
 | `kura sync pair` | Opens a pairing window on this device and shows the code |
 | `kura sync pair <address>` | Pairs with the device at `address`, asking for its code |
-| `kura sync pair <name>` | Pairs with a nearby device by the name it announces |
-| `kura sync devices` | Shows this device, the ones it's paired with, and Kura devices nearby |
-| `kura sync unpair <device>` | Stops trusting a device, named by its name or the start of its fingerprint (4 hex digits or more) |
+| `kura sync pair <name>` | Pairs with a nearby device by the name it announces. A device of yours on Tailscale (`kura sync pair arsene`) needs no code, and a removed one is brought back |
+| `kura sync devices` | Shows this device, whether it is signed in to Tailscale, every device with how it is trusted (Tailscale, code) and when it last synced, and Kura devices nearby. Devices reached over Tailscale are known only to a running server, so it asks the control socket, and without one shows only the code pairs and the removed |
+| `kura sync unpair <device>` | Removes a device and keeps it out, named by its name or the start of its fingerprint (4 hex digits or more) |
 | `kura sync pull <device or address>` | Pulls from a paired device. A name or fingerprint prefix connects to the address kept for that device, and only that device may answer. An address connects to any paired device |
 | `kura sync repair <device>` | Gives up this library's copy of a device's history for the other device's, then pulls. For a library restored from a backup or copied |
 | `kura sync status` | Shows this library's sync ID and what it holds from each device |
-
-**Tailscale.** Trusting a peer because `tailscale whois` names the same login
-as this device is later work. Until then Tailscale peers pair like any other.
 
 ## Who runs sync
 
 - **Mac.** The app's `kura-server` child gets `--sync`, so the Mac syncs while
   the app is open. Settings has a **Devices** pane: this Mac's name and
-  fingerprint, each paired device with when it last synced or why it can't,
-  Sync Now, Unpair, the devices nearby with Pair…, and Show a Code.
+  fingerprint, each device with when it last synced or why it can't, Sync Now,
+  Remove, the devices nearby with Pair…, and Show a Code. The Mac app runs the
+  standalone Tailscale build's command, `TAILSCALE_BE_CLI=1`, and works from a
+  bare environment.
 - **Linux.** `kura tui` syncs while it's open and shows how sync is going in
   its footer. `kura pick` never syncs. `kura serve --sync` does the same
   without the TUI. Nothing runs sync in the background on Linux, by choice: no
   service and no daemon. If another Kura already holds the sync port, the TUI
   says sync is off and works as usual.
-- **The loop.** With `--sync`, the server pulls from every paired device when
-  it starts and then every minute, one device at a time. It reads `paired.json`
-  each round, so pairing and unpairing take effect without a restart. A device
+- **The loop.** With `--sync`, the server pulls from your devices on Tailscale
+  and then from every paired device it didn't reach that way, when it starts and
+  then every minute, one device at a time. It reads `paired.json` and
+  `blocked.json` each round, so pairing and removing take effect without a restart. A device
   that fails is tried again after 1, 2, 4 and 8 minutes, then every 15, and a
   success resets that. The server prints a line when a pull applied something,
   when a device starts failing, and when it works again. It never runs `kura sync repair`: when
@@ -577,8 +650,10 @@ sync.
 
 ### Phase 4: Tailscale
 
-Trusting a device because `tailscale whois` names the same login, finding peers
-through `tailscale status`, and pokes, so devices on different networks sync.
+**Done** in the server, the CLI and the TUI footer (see
+[Tailscale trust](#tailscale-trust)): devices signed in as the same user trust
+each other and sync with no code. The Mac app's Tailscale card and Devices list
+follow. Pokes, so a device that changed wakes its peers at once, are still to do.
 
 ### Phase 5: Send to a device, like LocalSend
 

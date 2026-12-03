@@ -4,7 +4,10 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use kura_core::Library;
-use kura_server::sync::{self, SyncEvent};
+use kura_server::{
+    sync::{self, SyncEvent},
+    tailnet::Link,
+};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::JoinHandle,
@@ -22,9 +25,12 @@ impl SyncNote {
     pub fn device(&self) -> Option<&str> {
         match self {
             Self::Event(
-                SyncEvent::Synced { device, .. } | SyncEvent::Failing { device, .. } | SyncEvent::Recovered { device },
+                SyncEvent::Synced { device, .. }
+                | SyncEvent::Failing { device, .. }
+                | SyncEvent::Recovered { device }
+                | SyncEvent::Joined { device },
             ) => Some(device),
-            Self::Off(_) => None,
+            Self::Event(SyncEvent::TailscaleOff { .. }) | Self::Off(_) => None,
         }
     }
 
@@ -38,6 +44,10 @@ impl SyncNote {
             Self::Event(SyncEvent::Failing { device, unreachable: true, .. }) => format!("can't reach {device}"),
             Self::Event(SyncEvent::Failing { why, .. }) => headline(why).to_owned(),
             Self::Event(SyncEvent::Recovered { .. }) => return None,
+            Self::Event(SyncEvent::Joined { device }) => format!("Now syncing with {device} (Tailscale)"),
+            Self::Event(SyncEvent::TailscaleOff { .. }) => {
+                "Tailscale isn't running: syncing code pairs only".to_owned()
+            }
             Self::Off(why) => format!("sync is off: {why}"),
         })
     }
@@ -65,14 +75,14 @@ impl Live {
 
 /// Starts syncing `library` in the background, listening on `bind`. The
 /// receiver gets what is worth showing.
-pub fn open(library: Library, device: PathBuf, bind: SocketAddr) -> (Live, UnboundedReceiver<SyncNote>) {
+pub fn open(library: Library, device: PathBuf, bind: SocketAddr, link: Link) -> (Live, UnboundedReceiver<SyncNote>) {
     let (tx, notes) = unbounded_channel();
-    (Live { task: tokio::spawn(run(library, device, bind, tx)) }, notes)
+    (Live { task: tokio::spawn(run(library, device, bind, link, tx)) }, notes)
 }
 
-async fn run(library: Library, device: PathBuf, bind: SocketAddr, notes: UnboundedSender<SyncNote>) {
+async fn run(library: Library, device: PathBuf, bind: SocketAddr, link: Link, notes: UnboundedSender<SyncNote>) {
     // Held until this task ends: dropping it stops sync.
-    let mut syncing = match sync::start(library, &device, bind, sync::DEFAULT_EVERY).await {
+    let mut syncing = match sync::start(library, &device, bind, sync::DEFAULT_EVERY, link).await {
         Ok(syncing) => syncing,
         Err(e) => {
             let _ = notes.send(SyncNote::Off(e.to_string()));
@@ -149,6 +159,11 @@ mod tests {
             "sync is off: can't listen for sync on 0.0.0.0:7879: in use"
         );
         assert_eq!(SyncNote::Event(SyncEvent::Recovered { device: "arsene".into() }).text(), None);
+        let joined = SyncNote::Event(SyncEvent::Joined { device: "arsene".into() });
+        assert_eq!(joined.device(), Some("arsene"));
+        assert_eq!(shows(joined), "Now syncing with arsene (Tailscale)");
+        let off = SyncNote::Event(SyncEvent::TailscaleOff { why: "Tailscale is turned off".into() });
+        assert_eq!(shows(off), "Tailscale isn't running: syncing code pairs only");
     }
 
     #[tokio::test]
@@ -159,7 +174,10 @@ mod tests {
         let library = Library::open(paths.clone()).await.unwrap();
         let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
 
-        let (live, _notes) = open(library, paths.device.clone(), local);
+        // Tailscale is off here, so no round runs the real `tailscale`.
+        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+        settings.set("sync.tailscale", "false").unwrap();
+        let (live, _notes) = open(library, paths.device.clone(), local, Link::real(settings));
         let started = eventually(Duration::from_secs(2), || async { socket.exists() });
         assert!(started.await, "the TUI never started sync");
         live.stop().await;

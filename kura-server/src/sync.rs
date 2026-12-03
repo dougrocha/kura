@@ -1,7 +1,7 @@
 //! The sync port: `/sync/*` over TLS, for paired devices only.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     future::Future,
     io,
@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU16, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -32,12 +32,13 @@ use tokio::{
 
 use crate::{
     HttpPeer, SYNC_PORT, control,
-    device::{self, Device, Fingerprint, PairedDevice, PairedDevices},
+    device::{self, Blocked, Device, Fingerprint, PairedDevice},
     discover::{self, Discovery},
     error::{ApiError, ApiResult},
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
+    tailnet::{self, Link, Node, NodeId, Tailnet},
     tls::{self, Caller},
 };
 
@@ -84,6 +85,17 @@ pub enum SyncEvent {
     /// for that pull, if it applied anything.
     Recovered {
         device: String,
+    },
+    /// A device signed in as the same Tailscale user was reached for the first
+    /// time since this started, so none joins without a word. It isn't kept:
+    /// Tailscale vouches for it each time.
+    Joined {
+        device: String,
+    },
+    /// Tailscale is installed but isn't running, so only code pairings sync.
+    /// Sent once each time it stops.
+    TailscaleOff {
+        why: String,
     },
 }
 
@@ -160,12 +172,14 @@ impl Drop for Syncing {
 /// Starts everything sync needs for `library`, as the device kept in
 /// `device_dir`: the sync port on `bind`, the announcement on the network (not
 /// for a loopback address, which nobody else can reach), and a loop that pulls
-/// from every paired device each `every`.
+/// from every paired device, and every device of the user's on Tailscale, each
+/// `every`.
 pub async fn start(
     library: Library,
     device_dir: &std::path::Path,
     bind: SocketAddr,
     every: Duration,
+    link: Link,
 ) -> kura_core::Result<Syncing> {
     let device = Arc::new(Device::open(device_dir)?);
     // Discovery is a convenience: devices can still be reached by address without it.
@@ -174,13 +188,13 @@ pub async fn start(
         Ok(discovery) => (Some(discovery), None),
         Err(e) => (None, announcing.then(|| e.to_string())),
     };
-    let server = listen(bind, device.clone(), library.clone(), discovery.clone()).await?;
+    let server = listen(bind, device.clone(), library.clone(), discovery.clone(), link.clone()).await?;
     if let Some(discovery) = discovery.as_ref().filter(|_| announcing) {
         not_announced = discovery.announce(&device, server.address.port()).err().map(|e| e.to_string());
     }
     // Subscribed before the loop starts, so its first report can't be missed.
     let events = server.status.events();
-    let pulling = tokio::spawn(keep_in_sync(library, device.clone(), every, server.status.clone(), discovery));
+    let pulling = tokio::spawn(keep_in_sync(library, device.clone(), every, server.status.clone(), discovery, link));
     Ok(Syncing { server, device, events, pulling, not_announced })
 }
 
@@ -199,6 +213,12 @@ pub struct SyncStatus(Arc<StatusInner>);
 
 struct StatusInner {
     devices: Mutex<HashMap<Fingerprint, Tracked>>,
+    /// When to try each Tailscale node again, for those not yet known by certificate.
+    nodes: Mutex<HashMap<NodeId, Backoff>>,
+    /// The port this device's own sync listener uses, which it dials its peers on. 0 until known.
+    port: AtomicU16,
+    /// Whether the last round found Tailscale running, once there has been one.
+    tailnet_up: Mutex<Option<bool>>,
     now: Notify,
     /// How many pull loops are running on this status: 0 or 1.
     loops: AtomicUsize,
@@ -215,17 +235,31 @@ struct Rounds {
     asked_finished: u64,
 }
 
-/// What is known of one paired device: how it went, and when to try it again.
+/// What is known of one device: how it went, and when to try it again.
 #[derive(Default)]
 struct Tracked {
     status: DeviceStatus,
     backoff: Backoff,
+    /// Set once the device was reached over Tailscale.
+    tailnet: Option<Seen>,
+}
+
+/// A device reached over Tailscale.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) node: NodeId,
+    pub(crate) name: String,
+    /// Where it was reached, such as `100.103.130.84:7879`.
+    pub(crate) address: String,
 }
 
 impl Default for StatusInner {
     fn default() -> Self {
         Self {
             devices: Mutex::default(),
+            nodes: Mutex::default(),
+            port: AtomicU16::new(0),
+            tailnet_up: Mutex::new(None),
             now: Notify::new(),
             loops: AtomicUsize::new(0),
             rounds: watch::channel(Rounds::default()).0,
@@ -286,13 +320,66 @@ impl SyncStatus {
         self.devices().remove(&fingerprint);
     }
 
+    pub(crate) fn listening_on(&self, port: u16) {
+        self.0.port.store(port, Ordering::Relaxed);
+    }
+
+    /// The port to dial a device of the user's on: this device's own.
+    pub(crate) fn port(&self) -> u16 {
+        match self.0.port.load(Ordering::Relaxed) {
+            0 => SYNC_PORT,
+            port => port,
+        }
+    }
+
+    /// Notes that the device with `fingerprint` was reached as `seen`; true if
+    /// it had not been before.
+    pub(crate) fn reached_over_tailnet(&self, fingerprint: Fingerprint, seen: Seen) -> bool {
+        let mut devices = self.devices();
+        let tracked = devices.entry(fingerprint).or_default();
+        tracked.tailnet.replace(seen).is_none()
+    }
+
+    /// The devices reached over Tailscale, and as what.
+    pub(crate) fn seen_over_tailnet(&self) -> Vec<(Fingerprint, Seen)> {
+        let devices = self.devices();
+        devices.iter().filter_map(|(fingerprint, t)| Some((*fingerprint, t.tailnet.clone()?))).collect()
+    }
+
+    /// Notes whether Tailscale is running; true when it has just stopped.
+    fn tailnet_running(&self, running: bool) -> bool {
+        let before = self.0.tailnet_up.lock().expect("no panics while held").replace(running);
+        before != Some(running) && !running
+    }
+
+    fn node_due(&self, node: &NodeId, now: Instant) -> bool {
+        self.0.nodes.lock().expect("no panics while held").get(node).is_none_or(|b| b.due(now))
+    }
+
+    fn node_reached(&self, node: &NodeId) {
+        self.0.nodes.lock().expect("no panics while held").remove(node);
+    }
+
+    fn node_failed(&self, node: &NodeId, now: Instant) {
+        self.0.nodes.lock().expect("no panics while held").entry(node.clone()).or_default().starts_failing(now);
+    }
+
     /// Nobody listening is fine: the news is for whoever is watching.
     fn tell(&self, event: SyncEvent) {
         let _ = self.0.events.send(event);
     }
 
-    fn keep_only(&self, paired: &[PairedDevice]) {
-        self.devices().retain(|fingerprint, _| paired.iter().any(|d| d.fingerprint == *fingerprint));
+    /// Forgets the devices that are neither paired nor reached over Tailscale and
+    /// still welcome there.
+    fn keep_only(&self, paired: &[PairedDevice], blocked: &[Blocked]) {
+        self.devices().retain(|fingerprint, tracked| {
+            let removed = |b: &Blocked| {
+                b.fingerprint == *fingerprint
+                    || tracked.tailnet.as_ref().is_some_and(|seen| b.node.as_ref() == Some(&seen.node))
+            };
+            let paired = paired.iter().any(|d| d.fingerprint == *fingerprint);
+            paired || tracked.tailnet.is_some() && !blocked.iter().any(removed)
+        });
     }
 
     /// Whether `fingerprint` is to be tried in a round nobody asked for.
@@ -340,14 +427,15 @@ impl Drop for Looping {
     }
 }
 
-/// Starts serving `library` on `address`: sync to paired devices, and pairing
-/// to anyone while a window is open. Also serves the control routes (see the
+/// Starts serving `library` on `address`: sync to paired devices and to the
+/// user's own devices on Tailscale, and pairing to anyone while a window is open. Also serves the control routes (see the
 /// `control` module) on a Unix socket in the device folder.
 pub async fn listen(
     address: SocketAddr,
     device: Arc<Device>,
     library: Library,
     discovery: Option<Discovery>,
+    link: Link,
 ) -> kura_core::Result<SyncServer> {
     let config = tls::server_config(&device.key)?;
     let listener = TcpListener::bind(address).await.map_err(|e| bind_error(address, e))?;
@@ -364,10 +452,11 @@ pub async fn listen(
 
     let pairing = Pairing::new(&device);
     let status = SyncStatus::default();
-    let gate = Gate { paired: device.paired.clone(), name: device.key.name().to_owned() };
+    status.listening_on(local.port());
+    let gate = Gate { device: device.clone(), link: link.clone() };
     let app = router(gate).merge(pair::router(pairing.clone())).with_state(library);
-    let serving = tokio::spawn(tls::serve(listener, config, app));
-    let routes = control::router(device, pairing, status.clone(), discovery);
+    let serving = tokio::spawn(tls::serve(listener, config, app, link.clone()));
+    let routes = control::router(device, pairing, status.clone(), discovery, link);
     let controlling = tokio::spawn(async move {
         if let Err(e) = axum::serve(control, routes).await {
             kura_core::warn(format!("the sync control socket stopped: {e}"));
@@ -392,9 +481,8 @@ fn socket_error(socket: &std::path::Path, e: io::Error) -> kura_core::Error {
 /// What the sync routes check a caller against.
 #[derive(Clone)]
 struct Gate {
-    paired: PairedDevices,
-    /// This device's name, for the refusal.
-    name: String,
+    device: Arc<Device>,
+    link: Link,
 }
 
 fn router(gate: Gate) -> Router<Library> {
@@ -402,22 +490,28 @@ fn router(gate: Gate) -> Router<Library> {
         .route("/sync/hello", get(hello))
         .route("/sync/pull", post(pull))
         .route("/sync/files/{hash}", get(file))
-        .route_layer(middleware::from_fn_with_state(gate, require_paired))
+        .route_layer(middleware::from_fn_with_state(gate, require_trusted))
 }
 
-async fn require_paired(
+/// Lets a request through when its caller is paired, or Tailscale vouches for
+/// it and it wasn't removed. This is asked again on every request.
+async fn require_trusted(
     State(gate): State<Gate>,
     Extension(caller): Extension<Caller>,
     request: Request,
     next: Next,
 ) -> Response {
-    match gate.paired.trusts(caller.fingerprint) {
-        Ok(true) => next.run(request).await,
-        // The caller isn't paired, so its name is unknown: its fingerprint stands in.
-        Ok(false) => ApiError::request(
+    match gate.device.trust(&caller, gate.link.enabled()) {
+        Ok(Some(_)) => next.run(request).await,
+        // The caller isn't trusted, so its name is unknown: its fingerprint stands in.
+        Ok(None) => ApiError::request(
             StatusCode::FORBIDDEN,
             "not_paired",
-            format!("{} isn't paired with {}; pair the two devices first", caller.fingerprint.short(), gate.name),
+            format!(
+                "{} isn't paired with {}; pair the two devices first",
+                caller.fingerprint.short(),
+                gate.device.key.name()
+            ),
         )
         .into_response(),
         Err(e) => {
@@ -485,11 +579,12 @@ pub async fn pull_device(
     }
 }
 
-/// Pulls from every paired device right away and then every `every`, forever,
-/// noting in `status` how each went. The paired list is read each round, so
-/// pairing and unpairing take effect. A device that fails is left alone for
-/// longer each time, up to 15 minutes, except in a round `status` was asked
-/// for with [`SyncStatus::sync_now`], which tries every device.
+/// Pulls from every paired device and every device of the user's on Tailscale
+/// right away and then every `every`, forever, noting in `status` how each
+/// went. The paired list is read each round, so pairing and unpairing take
+/// effect. A device that fails is left alone for longer each time, up to 15
+/// minutes, except in a round `status` was asked for with
+/// [`SyncStatus::sync_now`], which tries every device.
 /// A device whose history forked is reported, never repaired: that gives up
 /// one device's edits, which is for a person to decide.
 ///
@@ -501,6 +596,7 @@ pub fn keep_in_sync(
     every: Duration,
     status: SyncStatus,
     discovery: Option<Discovery>,
+    link: Link,
 ) -> impl Future<Output = ()> + Send + 'static {
     let looping = status.looping();
     async move {
@@ -517,7 +613,7 @@ pub fn keep_in_sync(
             if asked {
                 status.asked_round_started();
             }
-            round(&library, &device, discovery.as_ref(), &status, asked).await;
+            round(&library, &device, discovery.as_ref(), &link, &status, asked).await;
             if asked {
                 status.asked_round_finished();
             }
@@ -525,39 +621,114 @@ pub fn keep_in_sync(
     }
 }
 
-/// One pass over the paired devices; `asked` tries even those backing off.
-async fn round(library: &Library, device: &Device, discovery: Option<&Discovery>, status: &SyncStatus, asked: bool) {
-    let paired = match device.paired.list() {
-        Ok(paired) => paired,
-        Err(e) => {
+/// One pass over the user's devices on Tailscale, then the paired devices not
+/// reached that way; `asked` tries even those backing off.
+async fn round(
+    library: &Library,
+    device: &Device,
+    discovery: Option<&Discovery>,
+    link: &Link,
+    status: &SyncStatus,
+    asked: bool,
+) {
+    let (paired, blocked) = match (device.paired.list(), device.blocked.list()) {
+        (Ok(paired), Ok(blocked)) => (paired, blocked),
+        (Err(e), _) | (_, Err(e)) => {
             kura_core::warn(format!("can't read the paired devices: {e}"));
             return;
         }
     };
-    status.keep_only(&paired);
+    status.keep_only(&paired, &blocked);
+    let reached = pull_over_tailnet(library, device, link, status, &paired, &blocked, asked).await;
     for them in &paired {
-        if !asked && !status.due(them.fingerprint, Instant::now()) {
+        if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, Instant::now()) {
             continue;
         }
         match pull_device(library, device, discovery, them, false).await {
-            Ok((report, _)) => {
-                if status.synced(them.fingerprint) {
-                    status.tell(SyncEvent::Recovered { device: them.name.clone() });
+            Ok((report, _)) => report_pulled(status, &them.name, them.fingerprint, &report),
+            Err(e) => report_failed(status, &them.name, them.fingerprint, &e),
+        }
+    }
+}
+
+fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, report: &PullReport) {
+    if status.synced(fingerprint) {
+        status.tell(SyncEvent::Recovered { device: name.to_owned() });
+    }
+    if report.applied > 0 || report.files > 0 {
+        let (edits, files) = (report.applied as u64, report.files as u64);
+        status.tell(SyncEvent::Synced { device: name.to_owned(), edits, files });
+    }
+}
+
+fn report_failed(status: &SyncStatus, name: &str, fingerprint: Fingerprint, error: &kura_core::Error) {
+    let why = reason(error);
+    if status.failed(fingerprint, &why, Instant::now()) {
+        let (device, unreachable) = (name.to_owned(), error.is_unreachable());
+        status.tell(SyncEvent::Failing { device, why, unreachable });
+    }
+}
+
+/// Pulls from each device signed in as this user that Tailscale lists, apart from
+/// those removed, and returns the certificates it reached. Does nothing
+/// with `sync.tailscale` off or Tailscale not running.
+async fn pull_over_tailnet(
+    library: &Library,
+    device: &Device,
+    link: &Link,
+    status: &SyncStatus,
+    paired: &[PairedDevice],
+    blocked: &[Blocked],
+    asked: bool,
+) -> HashSet<Fingerprint> {
+    let mut reached = HashSet::new();
+    if !link.enabled() {
+        return reached;
+    }
+    let state = link.status().await;
+    let running = matches!(state, Tailnet::Running { .. });
+    if status.tailnet_running(running)
+        && let Tailnet::Off { why, installed: true } = &state
+    {
+        status.tell(SyncEvent::TailscaleOff { why: why.clone() });
+    }
+    let Tailnet::Running { me, peers, .. } = state else { return reached };
+    let removed = |node: &Node| blocked.iter().any(|b| b.node.as_ref() == Some(&node.id));
+    for node in peers.iter().filter(|n| n.online && tailnet::is_mine(&me, n) && !removed(n)) {
+        if !asked && !status.node_due(&node.id, Instant::now()) {
+            continue;
+        }
+        let Some((remote, local)) = tailnet::route(&me, node, status.port()) else { continue };
+        let address = remote.to_string();
+        let pulled = match HttpPeer::connect_tailnet(&address, device, local) {
+            Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
+            Err(e) => (Err(e), None),
+        };
+        match pulled {
+            (Ok(report), Some(fingerprint)) => {
+                status.node_reached(&node.id);
+                let seen = Seen { node: node.id.clone(), name: node.name.clone(), address };
+                let first = status.reached_over_tailnet(fingerprint, seen);
+                if first && !paired.iter().any(|d| d.fingerprint == fingerprint) {
+                    status.tell(SyncEvent::Joined { device: node.name.clone() });
                 }
-                if report.applied > 0 || report.files > 0 {
-                    let (edits, files) = (report.applied as u64, report.files as u64);
-                    status.tell(SyncEvent::Synced { device: them.name.clone(), edits, files });
-                }
+                reached.insert(fingerprint);
+                report_pulled(status, &node.name, fingerprint, &report);
             }
-            Err(e) => {
-                let why = reason(&e);
-                if status.failed(them.fingerprint, &why, Instant::now()) {
-                    let (device, unreachable) = (them.name.clone(), e.is_unreachable());
-                    status.tell(SyncEvent::Failing { device, why, unreachable });
+            // A pull that worked shows a certificate.
+            (Ok(_), None) => {}
+            (Err(e), fingerprint) => {
+                status.node_failed(&node.id, Instant::now());
+                // A node that never answered like Kura (an iPhone) isn't news; one that did, is.
+                if let Some(fingerprint) =
+                    fingerprint.filter(|f| status.seen_over_tailnet().iter().any(|(s, _)| s == f))
+                {
+                    report_failed(status, &node.name, fingerprint, &e);
                 }
             }
         }
     }
+    reached
 }
 
 /// What went wrong, for a person: a sync error without the "sync failed: " all of them start with.
@@ -629,7 +800,11 @@ mod tests {
         // The device is backing off, so a round on the schedule skips it.
         assert!(status.failed(other, "earlier", Instant::now()));
         // The first round on the schedule is due at once, and the next an hour away.
-        let looping = tokio::spawn(keep_in_sync(library, device, Duration::from_secs(3600), status.clone(), None));
+        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+        settings.set("sync.tailscale", "false").unwrap();
+        let link = Link::real(settings);
+        let looping =
+            tokio::spawn(keep_in_sync(library, device, Duration::from_secs(3600), status.clone(), None, link));
 
         let asked_at = Timestamp::now();
         status.sync_now().await.unwrap();
