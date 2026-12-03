@@ -16,11 +16,14 @@
 //! | DELETE | /images/{id}/captions/{src} | clear one source's caption (succeeds if none)     |
 //! | GET    | /tags                       | every tag with its image count                    |
 //! | GET    | /events?since=              | Server-Sent Events: every edit as it happens      |
-//! | GET    | /sync/hello                 | sync: who this library is and what it holds       |
-//! | POST   | /sync/pull                  | sync: `{"have","limit"?}` → missing ops or a snapshot |
-//! | GET    | /sync/files/{hash}          | sync: an image's bytes, by hash only              |
 //! | GET    | /config                     | the shared config file (only with `--config-api`) |
 //! | PATCH  | /config                     | change one setting: `{"key","value"}`, null unsets |
+//!
+//! Sync is not on this API. `--sync` opens a second port, 7879 by default, that
+//! serves `/sync/hello`, `/sync/pull` and `/sync/files/{hash}` over TLS to
+//! paired devices only (see the `sync` module). Pairing windows open through a
+//! Unix socket in the device folder, not through this API (see the `pair`
+//! module).
 //!
 //! Adding bytes that are already stored answers 200 with the existing image
 //! instead of 201, so uploads are safe to retry. Every error, including a
@@ -29,16 +32,20 @@
 //! `If-None-Match` (304) and single `Range` requests (206).
 
 mod config;
+pub mod device;
 mod error;
 mod extract;
 mod file;
+pub mod pair;
 mod peer;
 mod routes;
+pub mod sync;
+mod tls;
 pub mod wire;
 
-pub use peer::HttpPeer;
+pub use peer::{HttpPeer, SYNC_PORT};
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use axum::Router;
 use kura_core::{Library, LibraryPaths};
@@ -50,6 +57,15 @@ pub struct ServeArgs {
     #[arg(short, long, default_value = "127.0.0.1:7878")]
     pub bind: SocketAddr,
 
+    /// Also serve sync to paired devices, over TLS on `--sync-bind`.
+    #[arg(long)]
+    pub sync: bool,
+
+    /// Where to listen for sync. Every address by default, so devices on your
+    /// network can reach it; the sync routes refuse devices that aren't paired.
+    #[arg(long, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SYNC_PORT), requires = "sync")]
+    pub sync_bind: SocketAddr,
+
     #[arg(long, hide = true)]
     pub exit_with_stdin: bool,
 
@@ -59,6 +75,7 @@ pub struct ServeArgs {
 
 pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pictures = paths.pictures.clone();
+    let device_dir = paths.device.clone();
     let library = Library::open(paths).await?;
     let health = library.sweep().await?;
     let removed = health.orphan_files.len() + health.stale_staging.len() + health.orphan_thumbnails.len();
@@ -74,9 +91,19 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
             std::process::exit(0);
         });
     }
+    let mut app = router(library.clone());
+    if args.sync {
+        let device = device::Device::open(&device_dir)?;
+        let server = sync::listen(args.sync_bind, &device, library).await?;
+        println!(
+            "kura-server: sync listening on {} as {} ({})",
+            server.address,
+            device.key.name(),
+            device.key.fingerprint().short()
+        );
+    }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     println!("kura-server listening on http://{}", listener.local_addr()?);
-    let mut app = router(library);
     if args.config_api {
         app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
     }

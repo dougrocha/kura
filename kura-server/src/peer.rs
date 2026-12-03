@@ -1,9 +1,21 @@
-use std::{error::Error as _, time::Duration};
+use std::{
+    error::Error as _,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use futures::StreamExt;
 use kura_core::{Error, Hello, ImageHash, Peer, PullReply, PullRequest, Result, Source, VersionVector};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::{
+    device::{Device, Fingerprint},
+    tls::{self, NOT_PAIRED, NOT_THAT_DEVICE, SWAPPED},
+};
+
+/// The sync port `kura serve --sync` listens on when an address names none.
+pub const SYNC_PORT: u16 = 7879;
 
 const MAX_REPLY: usize = 64 * 1024 * 1024;
 const MAX_SHOWN_ERROR: usize = 1000;
@@ -11,26 +23,54 @@ const MAX_SHOWN_ERROR: usize = 1000;
 pub struct HttpPeer {
     base: Url,
     client: Client,
+    /// The server certificate the last connection accepted.
+    seen: Arc<Mutex<Option<Fingerprint>>>,
 }
 
 impl HttpPeer {
-    pub fn new(base: &str) -> Result<Self> {
-        let given = base;
-        let base = if base.contains("://") { base.to_owned() } else { format!("http://{base}") };
-        let mut base = Url::parse(&base).map_err(|e| Error::Sync(format!("'{given}' is not a URL: {e}")))?;
-        if !matches!(base.scheme(), "http" | "https") {
-            return Err(Error::Sync(format!("'{given}' is not an http:// or https:// URL")));
-        }
-        if !base.path().ends_with('/') {
-            base.set_path(&format!("{}/", base.path()));
-        }
+    /// Whichever paired device is at `address`, such as `192.168.0.59` or
+    /// `arsene:7879`. The connection fails unless that device is in
+    /// `device.paired`, and the device refuses it unless this one is in its own list.
+    pub fn connect(address: &str, device: &Device) -> Result<Self> {
+        Self::with_pin(address, device, tls::Pin::Paired(device.paired.clone()))
+    }
+
+    /// Like [`connect`](Self::connect), but the connection fails unless the
+    /// device at `address` is the one with `fingerprint`.
+    pub fn connect_pinned(address: &str, device: &Device, fingerprint: Fingerprint) -> Result<Self> {
+        Self::with_pin(address, device, tls::Pin::Exactly(fingerprint))
+    }
+
+    pub(crate) fn with_pin(address: &str, device: &Device, pin: tls::Pin) -> Result<Self> {
+        let base = sync_url(address)?;
+        let seen = Arc::new(Mutex::new(None));
         let client = Client::builder()
+            .tls_backend_preconfigured(tls::client_config(&device.key, pin, seen.clone())?)
+            .no_proxy()
             .connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(30))
             .redirect(Policy::none())
             .build()
             .map_err(|e| failed(&e))?;
-        Ok(Self { base, client })
+        Ok(Self { base, client, seen })
+    }
+
+    /// The device that answered the last connection, once there has been one.
+    pub fn fingerprint(&self) -> Option<Fingerprint> {
+        *self.seen.lock().expect("no panics while held")
+    }
+
+    /// Posts `body` as JSON to `path` and reads the JSON reply.
+    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+        self.json(self.client.post(self.url(path)?).json(body)).await
+    }
+
+    fn address(&self) -> String {
+        format!(
+            "{}:{}",
+            self.base.host_str().unwrap_or_default(),
+            self.base.port_or_known_default().unwrap_or(SYNC_PORT)
+        )
     }
 
     fn url(&self, path: &str) -> Result<Url> {
@@ -39,8 +79,15 @@ impl HttpPeer {
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         request.send().await.map_err(|e| {
-            if e.is_connect() {
-                Error::Sync(format!("couldn't reach {}: is `kura serve` running there? ({})", self.base, cause(&e)))
+            let why = cause(&e);
+            if why.contains(NOT_PAIRED) {
+                Error::Sync(format!("{}: {NOT_PAIRED}; pair the two devices first", self.address()))
+            } else if why.contains(NOT_THAT_DEVICE) {
+                Error::Sync(format!("{}: {NOT_THAT_DEVICE}; its address may have changed", self.address()))
+            } else if why.contains(SWAPPED) {
+                Error::Sync(format!("{}: {SWAPPED}; nothing was saved, try again", self.address()))
+            } else if e.is_connect() {
+                Error::Sync(format!("couldn't reach {}: is `kura serve --sync` running there? ({why})", self.address()))
             } else {
                 failed(&e)
             }
@@ -52,7 +99,10 @@ impl HttpPeer {
         let status = response.status();
         let body = read_capped(response).await?;
         if status == StatusCode::NOT_FOUND {
-            return Err(Error::Sync(format!("{} doesn't speak sync: is it an older Kura, or not Kura?", self.base)));
+            return Err(Error::Sync(format!(
+                "{} doesn't speak sync: is it an older Kura, or not Kura?",
+                self.address()
+            )));
         }
         if !status.is_success() {
             let json = serde_json::from_slice::<serde_json::Value>(&body).ok();
@@ -60,6 +110,7 @@ impl HttpPeer {
             let message = field("message").unwrap_or_else(|| String::from_utf8_lossy(&body).into_owned());
             let message = printable(&message);
             return Err(Error::Sync(match (field("code").as_deref(), message.as_str()) {
+                (Some("not_paired"), _) => message,
                 (Some("sync_failed"), _) => {
                     format!("the peer refused: {}", message.strip_prefix("sync failed: ").unwrap_or(&message))
                 }
@@ -70,9 +121,26 @@ impl HttpPeer {
                 _ => format!("the peer answered {status}: {message}"),
             }));
         }
-        serde_json::from_slice(&body)
-            .map_err(|e| Error::Sync(format!("{} answered with something that isn't Kura's sync data: {e}", self.base)))
+        serde_json::from_slice(&body).map_err(|e| {
+            Error::Sync(format!("{} answered with something that isn't Kura's sync data: {e}", self.address()))
+        })
     }
+}
+
+fn sync_url(address: &str) -> Result<Url> {
+    let not_an_address = || Error::Sync(format!("'{address}' is not a device address, such as 192.168.0.59"));
+    if address.contains('/') {
+        return Err(not_an_address());
+    }
+    let mut base = Url::parse(&format!("https://{address}/")).map_err(|_| not_an_address())?;
+    if base.host().is_none() || base.path() != "/" {
+        return Err(not_an_address());
+    }
+    // `Url` drops a default port, so `:443` reads as no port: look at the input.
+    if base.port().is_none() && !address.ends_with(":443") {
+        base.set_port(Some(SYNC_PORT)).map_err(|()| not_an_address())?;
+    }
+    Ok(base)
 }
 
 async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>> {
@@ -131,5 +199,18 @@ impl Peer for HttpPeer {
             status if status.is_success() => Ok(Some(Source::stream(response.bytes_stream(), None))),
             status => Err(Error::Sync(format!("the peer answered {status} for {hash}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sync_port_is_added_only_when_the_address_names_none() {
+        let port = |address| sync_url(address).unwrap().port_or_known_default();
+        assert_eq!(port("arsene"), Some(SYNC_PORT));
+        assert_eq!(port("arsene:8000"), Some(8000));
+        assert_eq!(port("arsene:443"), Some(443));
     }
 }

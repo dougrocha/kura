@@ -75,7 +75,10 @@ just run add meme.png -t funny   # any kura command
 just serve                       # HTTP API on 127.0.0.1:7878
 just doctor                      # check the library; `just doctor --fix` cleans up
 just reset-dev                   # delete the dev library (never the real one)
-just run sync pull http://host:7878   # pull from another device running `kura serve`
+just run serve --sync            # also serve sync to paired devices on port 7879
+just run sync pair               # show a code; `sync pair <address>` on the other device types it
+just run sync pull <device>      # pull from a paired device, by name or address
+just run sync devices            # this device and the devices paired with it
 just run sync status             # this library's sync ID and what it holds
 ```
 

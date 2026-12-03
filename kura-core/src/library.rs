@@ -33,6 +33,9 @@ pub struct LibraryPaths {
     pub data: PathBuf,
     pub cache: PathBuf,
     pub marks: PathBuf,
+    /// This device's own sync key and the devices it has paired with. Like
+    /// `marks`, it stays with the machine, not the library.
+    pub device: PathBuf,
 }
 
 impl LibraryPaths {
@@ -49,6 +52,7 @@ impl LibraryPaths {
             data: project.data_local_dir().to_path_buf(),
             cache: project.cache_dir().to_path_buf(),
             marks: marks_dir(&project),
+            device: device_dir(&project),
         })
     }
 
@@ -57,7 +61,7 @@ impl LibraryPaths {
     pub fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
         let project = ProjectDirs::from("com", "", APP_NAME)
             .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
-        Ok(Self { marks: marks_dir(&project), ..Self::under(root) })
+        Ok(Self { marks: marks_dir(&project), device: device_dir(&project), ..Self::under(root) })
     }
 
     pub fn under(root: impl AsRef<Path>) -> Self {
@@ -67,6 +71,7 @@ impl LibraryPaths {
             data: root.join("data"),
             cache: root.join("cache"),
             marks: root.join("sync-marks"),
+            device: root.join("device"),
         }
     }
 
@@ -88,7 +93,15 @@ impl LibraryPaths {
 // macOS has no state folder; its Preferences folder is apart from Application Support,
 // where the database lives.
 fn marks_dir(project: &ProjectDirs) -> PathBuf {
-    project.state_dir().unwrap_or_else(|| project.preference_dir()).join("sync-marks")
+    state_dir(project).join("sync-marks")
+}
+
+fn device_dir(project: &ProjectDirs) -> PathBuf {
+    state_dir(project).join("device")
+}
+
+fn state_dir(project: &ProjectDirs) -> &Path {
+    project.state_dir().unwrap_or_else(|| project.preference_dir())
 }
 
 #[derive(Debug, Clone, Copy)]
