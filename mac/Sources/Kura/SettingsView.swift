@@ -7,7 +7,7 @@ struct SettingsView: View {
     @State private var search = ""
 
     enum Pane: String, CaseIterable, Identifiable {
-        case server, general, library, updates, configFile
+        case server, general, library, devices, updates, configFile
 
         var id: Self { self }
 
@@ -16,6 +16,7 @@ struct SettingsView: View {
             case .server: "Server"
             case .general: "General"
             case .library: "Library"
+            case .devices: "Devices"
             case .updates: "Updates"
             case .configFile: "Config File"
             }
@@ -26,6 +27,7 @@ struct SettingsView: View {
             case .server: "archivebox.fill"
             case .general: "gearshape.fill"
             case .library: "photo.on.rectangle"
+            case .devices: "laptopcomputer.and.iphone"
             case .updates: "arrow.down"
             case .configFile: "terminal.fill"
             }
@@ -36,6 +38,7 @@ struct SettingsView: View {
             case .server: .indigo
             case .general: .gray
             case .library: .orange
+            case .devices: .green
             case .updates: .blue
             case .configFile: Color(white: 0.2)
             }
@@ -46,6 +49,7 @@ struct SettingsView: View {
             case .server: "restart running address port"
             case .general: "copy close hide pick return double-click"
             case .library: "folder images location finder"
+            case .devices: "sync pair devices nearby code unpair"
             case .updates: "version relaunch install check"
             case .configFile: "toml terminal cli kura config edit"
             }
@@ -102,6 +106,7 @@ struct SettingsView: View {
         switch pane {
         case .server: ServerPane()
         case .updates: UpdatesPane()
+        case .devices: DevicesDetail()
         case .general, .library, .configFile:
             if let config = library.config {
                 switch pane {
@@ -378,7 +383,7 @@ private struct ServerStatus: View {
     }
 }
 
-private struct SettingsIcon: View {
+struct SettingsIcon: View {
     let symbol: String
     let color: Color
     var size: CGFloat = 22
