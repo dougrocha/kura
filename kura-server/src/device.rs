@@ -28,7 +28,7 @@ const SOCKET_FILE: &str = "sync.sock";
 const MAX_NAME: usize = 64;
 
 /// Where a running `kura serve --sync` takes requests to open a pairing window.
-pub(crate) fn socket_path(dir: &Path) -> PathBuf {
+pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join(SOCKET_FILE)
 }
 

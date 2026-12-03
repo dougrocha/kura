@@ -29,6 +29,12 @@ pub enum Error {
     #[error("sync failed: {0}")]
     Sync(String),
 
+    /// The other device couldn't be connected to at all: nothing is listening
+    /// at its address, or the network is down. Unlike [`Error::Sync`], looking
+    /// for it elsewhere might help.
+    #[error("sync failed: {0}")]
+    Unreachable(String),
+
     /// The other device answered a sync request with a refusal, such as a wrong
     /// pairing code. `message` is its own text for a person.
     #[error("{message}")]
@@ -68,10 +74,15 @@ impl Error {
             Self::UnsupportedMedia => ErrorKind::Unsupported,
             Self::TooLarge { .. } => ErrorKind::TooLarge,
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => ErrorKind::Forbidden,
-            Self::Fetch { .. } | Self::Sync(_) => ErrorKind::Upstream,
+            Self::Fetch { .. } | Self::Sync(_) | Self::Unreachable(_) => ErrorKind::Upstream,
             Self::LibraryInUse => ErrorKind::Busy,
             Self::Setup(_) | Self::Internal(_) => ErrorKind::Internal,
         }
+    }
+
+    /// Whether the other device couldn't be connected to at all.
+    pub fn is_unreachable(&self) -> bool {
+        matches!(self, Self::Unreachable(_))
     }
 
     pub fn code(&self) -> &'static str {
@@ -84,7 +95,7 @@ impl Error {
             Self::ReadSource { .. } => "unreadable_source",
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => "fetch_forbidden",
             Self::Fetch { .. } => "fetch_failed",
-            Self::Sync(_) => "sync_failed",
+            Self::Sync(_) | Self::Unreachable(_) => "sync_failed",
             Self::Refused { .. } => "refused",
             Self::LibraryInUse => "library_in_use",
             Self::Setup(_) | Self::Internal(_) => "internal",

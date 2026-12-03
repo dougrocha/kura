@@ -35,7 +35,7 @@ impl Marks {
             std::fs::rename(&temp, &path)
         });
         if let Err(e) = result {
-            eprintln!("kura: couldn't update the sync mark in {}: {e}", self.dir.display());
+            crate::warn(format!("couldn't update the sync mark in {}: {e}", self.dir.display()));
         }
     }
 }

@@ -9,9 +9,14 @@
 //!
 //! `mdns-sd` runs its own thread and needs no async runtime, so the calls that
 //! wait run on blocking threads.
+//!
+//! A running sync shares one [`Discovery`] between announcing and browsing. The
+//! calls that browse take it as an `Option`: with `None` (the CLI, which has no
+//! server) they make a daemon of their own for the one call.
 
 use std::{
     net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -26,32 +31,33 @@ const VERSION: &str = "1";
 /// The longest a DNS label, such as an instance name, can be.
 const MAX_LABEL: usize = 63;
 
-/// This device's announcement. The device stays findable until it's dropped.
-pub struct Announcement {
+/// One mDNS daemon, for announcing this device and browsing for others.
+/// Cloning shares it.
+#[derive(Clone)]
+pub struct Discovery {
     daemon: ServiceDaemon,
+    /// The daemon keeps one listener per service type, so browses take turns.
+    browsing: Arc<Mutex<()>>,
 }
 
-impl Drop for Announcement {
-    fn drop(&mut self) {
+impl Discovery {
+    pub async fn new() -> Result<Self> {
+        spawn(|| Ok(Self { daemon: daemon()?, browsing: Arc::default() })).await
+    }
+
+    /// Announces `device` as serving sync on `port`, on every network interface
+    /// it has except loopback, until [`shutdown`](Self::shutdown).
+    pub fn announce(&self, device: &Device, port: u16) -> Result<()> {
+        for loopback in [IfKind::LoopbackV4, IfKind::LoopbackV6] {
+            self.daemon.disable_interface(loopback).map_err(why)?;
+        }
+        register(&self.daemon, device.key.name(), device.key.fingerprint(), port)
+    }
+
+    /// Takes this device off the network and stops every browse.
+    pub fn shutdown(&self) {
         let _ = self.daemon.shutdown();
     }
-}
-
-/// Announces `device` as serving sync on `port`, on every network interface it
-/// has except loopback.
-pub async fn announce(device: &Device, port: u16) -> Result<Announcement> {
-    let name = device.key.name().to_owned();
-    let fingerprint = device.key.fingerprint();
-    spawn(move || {
-        let daemon = daemon()?;
-        for loopback in [IfKind::LoopbackV4, IfKind::LoopbackV6] {
-            daemon.disable_interface(loopback).map_err(why)?;
-        }
-        let announcement = Announcement { daemon };
-        register(&announcement.daemon, &name, fingerprint, port)?;
-        Ok(announcement)
-    })
-    .await
 }
 
 fn register(daemon: &ServiceDaemon, name: &str, fingerprint: Fingerprint, port: u16) -> Result<()> {
@@ -91,31 +97,38 @@ pub struct Nearby {
 
 /// The devices announcing sync on this network after listening for `wait`,
 /// this one included when it is serving, by name.
-pub async fn nearby(wait: Duration) -> Result<Vec<Nearby>> {
-    browse(wait, None).await
+pub async fn nearby(discovery: Option<&Discovery>, wait: Duration) -> Result<Vec<Nearby>> {
+    browse(discovery, wait, None).await
 }
 
 /// How long `kura sync devices`, `kura sync pair <name>` and the app listen for devices nearby.
 pub const LOOK: Duration = Duration::from_millis(1500);
 
 /// The devices announcing sync on this network, other than `device`.
-pub async fn nearby_devices(device: &Device) -> Result<Vec<Nearby>> {
-    let mut nearby = nearby(LOOK).await?;
+pub async fn nearby_devices(discovery: Option<&Discovery>, device: &Device) -> Result<Vec<Nearby>> {
+    let mut nearby = nearby(discovery, LOOK).await?;
     nearby.retain(|n| n.fingerprint != device.key.fingerprint());
     Ok(nearby)
 }
 
 /// The device with `fingerprint`, as soon as it answers, or `None` after `wait`.
-pub async fn find(fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
-    Ok(browse(wait, Some(fingerprint)).await?.into_iter().find(|n| n.fingerprint == fingerprint))
+pub async fn find(discovery: Option<&Discovery>, fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
+    Ok(browse(discovery, wait, Some(fingerprint)).await?.into_iter().find(|n| n.fingerprint == fingerprint))
 }
 
-async fn browse(wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
-    spawn(move || {
-        let daemon = daemon()?;
-        let found = listen(&daemon, wait, wanted);
-        let _ = daemon.shutdown();
-        found
+async fn browse(discovery: Option<&Discovery>, wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
+    let shared = discovery.cloned();
+    spawn(move || match shared {
+        Some(shared) => {
+            let _turn = shared.browsing.lock().unwrap_or_else(PoisonError::into_inner);
+            listen(&shared.daemon, wait, wanted)
+        }
+        None => {
+            let daemon = daemon()?;
+            let found = listen(&daemon, wait, wanted);
+            let _ = daemon.shutdown();
+            found
+        }
     })
     .await
 }
@@ -142,6 +155,8 @@ fn listen(daemon: &ServiceDaemon, wait: Duration, wanted: Option<Fingerprint>) -
             _ => {}
         }
     }
+    // The daemon may be shared and outlive this: stop its search.
+    let _ = daemon.stop_browse(SERVICE);
     let mut found: Vec<Nearby> = found.into_iter().map(|(_, n)| n).collect();
     found.sort_by(|a, b| a.name.cmp(&b.name).then(a.fingerprint.cmp(&b.fingerprint)));
     Ok(found)

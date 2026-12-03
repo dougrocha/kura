@@ -130,7 +130,7 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
             Err(e) if is_per_connection(&e) => continue,
             Err(e) => {
                 // Out of file descriptors and the like: wait instead of spinning.
-                eprintln!("kura-server: sync accept failed: {e}");
+                kura_core::warn(format!("sync accept failed: {e}"));
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }

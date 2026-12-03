@@ -10,7 +10,7 @@
 //! | GET    | /sync/nearby                  | devices on the network, for 1.5 s              |
 //! | POST   | /sync/pairing                 | open a pairing window: `{"code","seconds"}`    |
 //! | POST   | /sync/pair                    | pair with `{"address","code"}`                 |
-//! | POST   | /sync/now                     | start a pull round at once (202)               |
+//! | POST   | /sync/now                     | run a pull round, then answer as /sync/devices |
 //!
 //! Every body is JSON, and an error is the usual `{"code", "message"}`, with
 //! `message` for a person: 400 for bad input, 404 for an unknown device, 409 for
@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     device::{Device, Fingerprint},
-    discover,
+    discover::{self, Discovery},
     error::{ApiError, ApiResult, blocking},
     extract::{self, Path},
     pair::{self, Code, OpenedWindow, Pairing},
@@ -43,9 +43,15 @@ struct Control {
     device: Arc<Device>,
     pairing: Pairing,
     status: SyncStatus,
+    discovery: Option<Discovery>,
 }
 
-pub(crate) fn router(device: Arc<Device>, pairing: Pairing, status: SyncStatus) -> Router {
+pub(crate) fn router(
+    device: Arc<Device>,
+    pairing: Pairing,
+    status: SyncStatus,
+    discovery: Option<Discovery>,
+) -> Router {
     Router::new()
         .route("/sync/device", get(this_device))
         .route("/sync/devices", get(devices))
@@ -56,7 +62,7 @@ pub(crate) fn router(device: Arc<Device>, pairing: Pairing, status: SyncStatus) 
         .route("/sync/now", post(sync_now))
         .fallback(extract::no_route)
         .method_not_allowed_fallback(extract::wrong_method)
-        .with_state(Control { device, pairing, status })
+        .with_state(Control { device, pairing, status, discovery })
 }
 
 #[derive(Serialize)]
@@ -135,7 +141,7 @@ struct NearbyList {
 }
 
 async fn nearby(State(control): State<Control>) -> ApiResult<Json<NearbyList>> {
-    let found = discover::nearby_devices(&control.device).await?;
+    let found = discover::nearby_devices(control.discovery.as_ref(), &control.device).await?;
     let paired = control.device.paired.clone();
     let paired: HashSet<Fingerprint> =
         blocking(move || paired.list()).await?.into_iter().map(|d| d.fingerprint).collect();
@@ -171,7 +177,8 @@ async fn pair_with(
     Ok(Json(Identity::new(&them.name, them.fingerprint)))
 }
 
-async fn sync_now(State(control): State<Control>) -> (StatusCode, Json<serde_json::Value>) {
-    control.status.sync_now();
-    (StatusCode::ACCEPTED, Json(serde_json::json!({})))
+/// Waits for a round (at most 30 s), then answers as `GET /sync/devices` does.
+async fn sync_now(State(control): State<Control>) -> ApiResult<Json<Paired>> {
+    control.status.sync_now().await;
+    devices(State(control)).await
 }

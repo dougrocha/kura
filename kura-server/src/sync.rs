@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs, io,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -18,17 +18,17 @@ use axum::{
     routing::{get, post},
 };
 use jiff::Timestamp;
-use kura_core::{Hello, ImageHash, Library, Peer, PullReply, PullReport, PullRequest};
+use kura_core::{Hello, ImageHash, Library, PullReply, PullReport, PullRequest};
 use tokio::{
     net::{TcpListener, UnixListener},
-    sync::{Notify, broadcast},
+    sync::{Notify, broadcast, broadcast::error::RecvError, watch},
     task::{AbortHandle, JoinHandle},
 };
 
 use crate::{
-    HttpPeer, control,
+    HttpPeer, SYNC_PORT, control,
     device::{self, Device, Fingerprint, PairedDevice, PairedDevices},
-    discover,
+    discover::{self, Discovery},
     error::{ApiError, ApiResult},
     extract::{Json as JsonBody, Path},
     file,
@@ -36,8 +36,16 @@ use crate::{
     tls::{self, Caller},
 };
 
+/// Where sync listens unless told otherwise: every address, so paired devices
+/// can reach this one.
+pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SYNC_PORT);
+/// How often the pull loop pulls from paired devices unless told otherwise.
+pub const DEFAULT_EVERY: Duration = Duration::from_secs(60);
+
 const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
+/// The longest [`SyncStatus::sync_now`] waits for its round.
+const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
 
 /// A running sync port.
 pub struct SyncServer {
@@ -56,8 +64,22 @@ pub struct SyncServer {
 /// a device that has just started failing (not each retry).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncEvent {
-    Synced { device: String, edits: u64, files: u64 },
-    Failing { device: String, why: String },
+    Synced {
+        device: String,
+        edits: u64,
+        files: u64,
+    },
+    /// `why` is the same message [`DeviceStatus::last_error`] keeps.
+    Failing {
+        device: String,
+        why: String,
+        unreachable: bool,
+    },
+    /// A device that was failing has synced again. Sent before the `Synced`
+    /// for that pull, if it applied anything.
+    Recovered {
+        device: String,
+    },
 }
 
 /// Sync running: the sync port, its control socket, the announcement on the
@@ -65,11 +87,12 @@ pub enum SyncEvent {
 /// them and removes the control socket.
 pub struct Syncing {
     server: SyncServer,
-    name: String,
-    short: String,
+    device: Arc<Device>,
+    events: broadcast::Receiver<SyncEvent>,
     pulling: JoinHandle<()>,
-    // Held so the device stays findable until this is dropped.
-    _announced: Option<discover::Announcement>,
+    /// The one mDNS daemon: it announces this device and browses for others.
+    /// `None` if there isn't one.
+    discovery: Option<Discovery>,
     not_announced: Option<String>,
 }
 
@@ -85,12 +108,17 @@ impl Syncing {
 
     /// This device's name.
     pub fn name(&self) -> &str {
-        &self.name
+        self.device.key.name()
     }
 
     /// The short form of this device's fingerprint.
-    pub fn short(&self) -> &str {
-        &self.short
+    pub fn short(&self) -> String {
+        self.device.key.fingerprint().short()
+    }
+
+    /// The device this sync runs as.
+    pub fn device(&self) -> &Arc<Device> {
+        &self.device
     }
 
     /// Why devices nearby can't find this one, if announcing it failed. They can
@@ -99,9 +127,21 @@ impl Syncing {
         self.not_announced.as_deref()
     }
 
-    /// What the pull loop reports from now on.
-    pub fn events(&self) -> broadcast::Receiver<SyncEvent> {
-        self.server.status.events()
+    /// How the last pulls from each paired device went, and a way to ask for another.
+    pub fn status(&self) -> &SyncStatus {
+        &self.server.status
+    }
+
+    /// The next thing the pull loop reports, starting from the first thing it
+    /// reported after [`start`]. `None` once the loop is gone.
+    pub async fn next_event(&mut self) -> Option<SyncEvent> {
+        loop {
+            match self.events.recv().await {
+                Ok(event) => return Some(event),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return None,
+            }
+        }
     }
 }
 
@@ -111,26 +151,44 @@ impl Drop for Syncing {
         for task in &self.server.tasks {
             task.abort();
         }
+        if let Some(discovery) = &self.discovery {
+            discovery.shutdown();
+        }
         let _ = fs::remove_file(&self.server.control);
     }
 }
 
-/// Starts everything sync needs for `library`: the sync port on `bind`, the
-/// announcement on the network (not for a loopback address, which nobody else
-/// can reach), and a loop that pulls from every paired device each `every`.
-pub async fn start(library: Library, device: Device, bind: SocketAddr, every: Duration) -> kura_core::Result<Syncing> {
-    let server = listen(bind, &device, library.clone()).await?;
-    let (mut announced, mut not_announced) = (None, None);
+/// Starts everything sync needs for `library`, as the device kept in
+/// `device_dir`: the sync port on `bind`, the announcement on the network (not
+/// for a loopback address, which nobody else can reach), and a loop that pulls
+/// from every paired device each `every`.
+pub async fn start(
+    library: Library,
+    device_dir: &std::path::Path,
+    bind: SocketAddr,
+    every: Duration,
+) -> kura_core::Result<Syncing> {
+    let device = Arc::new(Device::open(device_dir)?);
     // Discovery is a convenience: devices can still be reached by address without it.
-    if !server.address.ip().is_loopback() {
-        match discover::announce(&device, server.address.port()).await {
-            Ok(announcement) => announced = Some(announcement),
-            Err(e) => not_announced = Some(e.to_string()),
+    let announcing = !bind.ip().is_loopback();
+    let (discovery, mut not_announced) = match Discovery::new().await {
+        Ok(discovery) => (Some(discovery), None),
+        Err(e) => (None, announcing.then(|| e.to_string())),
+    };
+    let server = match listen(bind, device.clone(), library.clone(), discovery.clone()).await {
+        Ok(server) => server,
+        Err(e) => {
+            discovery.iter().for_each(Discovery::shutdown);
+            return Err(e);
         }
+    };
+    if let Some(discovery) = discovery.as_ref().filter(|_| announcing) {
+        not_announced = discovery.announce(&device, server.address.port()).err().map(|e| e.to_string());
     }
-    let (name, short) = (device.key.name().to_owned(), device.key.fingerprint().short());
-    let pulling = tokio::spawn(keep_in_sync(library, device, every, server.status.clone()));
-    Ok(Syncing { server, name, short, pulling, _announced: announced, not_announced })
+    // Subscribed before the loop starts, so its first report can't be missed.
+    let events = server.status.events();
+    let pulling = tokio::spawn(keep_in_sync(library, device.clone(), every, server.status.clone(), discovery.clone()));
+    Ok(Syncing { server, device, events, pulling, discovery, not_announced })
 }
 
 /// How the last pulls from a paired device went.
@@ -147,26 +205,58 @@ pub struct DeviceStatus {
 pub struct SyncStatus(Arc<StatusInner>);
 
 struct StatusInner {
-    devices: Mutex<HashMap<Fingerprint, DeviceStatus>>,
+    devices: Mutex<HashMap<Fingerprint, Tracked>>,
     now: Notify,
+    rounds: watch::Sender<Rounds>,
     events: broadcast::Sender<SyncEvent>,
+}
+
+/// How many rounds the pull loop has started and finished.
+#[derive(Clone, Copy, Default)]
+struct Rounds {
+    started: u64,
+    finished: u64,
+}
+
+/// What is known of one paired device: how it went, and when to try it again.
+#[derive(Default)]
+struct Tracked {
+    status: DeviceStatus,
+    backoff: Backoff,
 }
 
 impl Default for StatusInner {
     fn default() -> Self {
-        Self { devices: Mutex::default(), now: Notify::new(), events: broadcast::channel(64).0 }
+        Self {
+            devices: Mutex::default(),
+            now: Notify::new(),
+            rounds: watch::channel(Rounds::default()).0,
+            events: broadcast::channel(64).0,
+        }
     }
 }
 
 impl SyncStatus {
     pub fn of(&self, fingerprint: Fingerprint) -> DeviceStatus {
-        self.devices().get(&fingerprint).cloned().unwrap_or_default()
+        self.devices().get(&fingerprint).map(|t| t.status.clone()).unwrap_or_default()
     }
 
-    /// Asks the pull loop for a round at once, backoff or not. It doesn't wait
-    /// for the round; asking again before it starts adds nothing.
-    pub fn sync_now(&self) {
+    /// Asks the pull loop for a round at once, backoff or not, and waits for it
+    /// to finish: the next round to start, or at most 30 s. Asking again before
+    /// it starts asks for the same round.
+    pub async fn sync_now(&self) {
+        let mut rounds = self.0.rounds.subscribe();
+        let wanted = rounds.borrow().started + 1;
         self.0.now.notify_one();
+        let _ = tokio::time::timeout(MAX_ROUND_WAIT, rounds.wait_for(|r| r.finished >= wanted)).await;
+    }
+
+    fn round_started(&self) {
+        self.0.rounds.send_modify(|r| r.started += 1);
+    }
+
+    fn round_finished(&self) {
+        self.0.rounds.send_modify(|r| r.finished += 1);
     }
 
     /// What [`keep_in_sync`] reports from now on.
@@ -187,17 +277,28 @@ impl SyncStatus {
         self.devices().retain(|fingerprint, _| paired.iter().any(|d| d.fingerprint == *fingerprint));
     }
 
-    fn synced(&self, fingerprint: Fingerprint) {
-        self.devices().insert(fingerprint, DeviceStatus { last_synced: Some(Timestamp::now()), last_error: None });
+    /// Whether `fingerprint` is to be tried in a round nobody asked for.
+    fn due(&self, fingerprint: Fingerprint, now: Instant) -> bool {
+        self.devices().get(&fingerprint).is_none_or(|t| t.backoff.due(now))
     }
 
-    fn failed(&self, fingerprint: Fingerprint, error: &kura_core::Error) {
-        let message = error.to_string();
-        let message = message.strip_prefix("sync failed: ").unwrap_or(&message).to_owned();
-        self.devices().entry(fingerprint).or_default().last_error = Some(message);
+    /// Notes a pull that worked; true if the device had been failing.
+    fn synced(&self, fingerprint: Fingerprint) -> bool {
+        let mut devices = self.devices();
+        let tracked = devices.entry(fingerprint).or_default();
+        tracked.status = DeviceStatus { last_synced: Some(Timestamp::now()), last_error: None };
+        tracked.backoff.succeeded()
     }
 
-    fn devices(&self) -> std::sync::MutexGuard<'_, HashMap<Fingerprint, DeviceStatus>> {
+    /// Notes a pull that failed; true if the device wasn't failing before.
+    fn failed(&self, fingerprint: Fingerprint, why: &str, now: Instant) -> bool {
+        let mut devices = self.devices();
+        let tracked = devices.entry(fingerprint).or_default();
+        tracked.status.last_error = Some(why.to_owned());
+        tracked.backoff.starts_failing(now)
+    }
+
+    fn devices(&self) -> std::sync::MutexGuard<'_, HashMap<Fingerprint, Tracked>> {
         self.0.devices.lock().expect("no panics while held")
     }
 }
@@ -205,7 +306,12 @@ impl SyncStatus {
 /// Starts serving `library` on `address`: sync to paired devices, and pairing
 /// to anyone while a window is open. Also serves the control routes (see the
 /// `control` module) on a Unix socket in the device folder.
-pub async fn listen(address: SocketAddr, device: &Device, library: Library) -> kura_core::Result<SyncServer> {
+pub async fn listen(
+    address: SocketAddr,
+    device: Arc<Device>,
+    library: Library,
+    discovery: Option<Discovery>,
+) -> kura_core::Result<SyncServer> {
     let config = tls::server_config(&device.key)?;
     let listener = TcpListener::bind(address).await.map_err(|e| bind_error(address, e))?;
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
@@ -219,16 +325,15 @@ pub async fn listen(address: SocketAddr, device: &Device, library: Library) -> k
     }
     let control = UnixListener::bind(&socket).map_err(|e| socket_error(&socket, e))?;
 
-    let pairing = Pairing::new(device);
+    let pairing = Pairing::new(&device);
     let status = SyncStatus::default();
-    let this = Arc::new(Device::open(&device.dir)?);
     let gate = Gate { paired: device.paired.clone(), name: device.key.name().to_owned() };
     let app = router(gate).merge(pair::router(pairing.clone())).with_state(library);
     let serving = tokio::spawn(tls::serve(listener, config, app));
-    let routes = control::router(this, pairing, status.clone());
+    let routes = control::router(device, pairing, status.clone(), discovery);
     let controlling = tokio::spawn(async move {
         if let Err(e) = axum::serve(control, routes).await {
-            eprintln!("kura-server: the sync control socket stopped: {e}");
+            kura_core::warn(format!("the sync control socket stopped: {e}"));
         }
     });
     Ok(SyncServer {
@@ -279,7 +384,7 @@ async fn require_paired(
         )
         .into_response(),
         Err(e) => {
-            eprintln!("kura-server: {e}");
+            kura_core::warn(&e);
             ApiError::request(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal",
@@ -303,37 +408,41 @@ async fn file(State(lib): State<Library>, Path(hash): Path<String>, headers: Hea
     file::respond(lib.open_file(hash).await?, &headers).await
 }
 
+/// Pulls from `peer`, or repairs this library from it when `repair` is set.
+pub async fn pull_peer(library: &Library, peer: &HttpPeer, repair: bool) -> kura_core::Result<PullReport> {
+    if repair { library.repair_from(peer).await } else { library.pull_from(peer).await }
+}
+
 /// Pulls from `them`, a paired device: at the address kept for it when that
 /// answers, else wherever it is found on this network. The connection is pinned
-/// to its fingerprint, and the address that worked is kept for next time.
+/// to its fingerprint. Returns the address the pull used; when it isn't the one
+/// kept, it is kept now.
 pub async fn pull_device(
     library: &Library,
     device: &Device,
+    discovery: Option<&Discovery>,
     them: &PairedDevice,
     repair: bool,
-) -> kura_core::Result<PullReport> {
-    let (peer, address) = reach(device, them).await?;
-    let report = if repair { library.repair_from(&peer).await? } else { library.pull_from(&peer).await? };
-    device.paired.set_address(them.fingerprint, &address)?;
-    Ok(report)
-}
-
-async fn reach(device: &Device, them: &PairedDevice) -> kura_core::Result<(HttpPeer, String)> {
-    let kept = match &them.address {
+) -> kura_core::Result<(PullReport, String)> {
+    let kept_error = match &them.address {
         Some(address) => {
             let peer = HttpPeer::connect_pinned(address, device, them.fingerprint)?;
-            peer.hello().await.map(|_| (peer, address.clone()))
+            match pull_peer(library, &peer, repair).await {
+                Err(e) if e.is_unreachable() => e,
+                pulled => return Ok((pulled?, address.clone())),
+            }
         }
-        None => Err(kura_core::Error::Sync(format!(
+        None => kura_core::Error::Sync(format!(
             "{} has no address kept and wasn't found nearby: pass its address",
             them.name
-        ))),
+        )),
     };
-    let Err(kept_error) = kept else { return kept };
-    match discover::find(them.fingerprint, FIND_TIMEOUT).await {
+    match discover::find(discovery, them.fingerprint, FIND_TIMEOUT).await {
         Ok(Some(nearby)) if Some(&nearby.address) != them.address.as_ref() => {
             let peer = HttpPeer::connect_pinned(&nearby.address, device, them.fingerprint)?;
-            Ok((peer, nearby.address))
+            let report = pull_peer(library, &peer, repair).await?;
+            device.paired.set_address(them.fingerprint, &nearby.address)?;
+            Ok((report, nearby.address))
         }
         _ => Err(kept_error),
     }
@@ -346,8 +455,13 @@ async fn reach(device: &Device, them: &PairedDevice) -> kura_core::Result<(HttpP
 /// for with [`SyncStatus::sync_now`], which tries every device.
 /// A device whose history forked is reported, never repaired: that gives up
 /// one device's edits, which is for a person to decide.
-pub async fn keep_in_sync(library: Library, device: Device, every: Duration, status: SyncStatus) {
-    let mut backoffs: HashMap<Fingerprint, Backoff> = HashMap::new();
+pub async fn keep_in_sync(
+    library: Library,
+    device: Arc<Device>,
+    every: Duration,
+    status: SyncStatus,
+    discovery: Option<Discovery>,
+) {
     let mut rounds = tokio::time::interval(every);
     rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -355,37 +469,52 @@ pub async fn keep_in_sync(library: Library, device: Device, every: Duration, sta
             _ = rounds.tick() => false,
             () = status.0.now.notified() => true,
         };
-        let paired = match device.paired.list() {
-            Ok(paired) => paired,
-            Err(e) => {
-                eprintln!("kura-server: can't read the paired devices: {e}");
-                continue;
-            }
-        };
-        backoffs.retain(|fingerprint, _| paired.iter().any(|d| d.fingerprint == *fingerprint));
-        status.keep_only(&paired);
-        for them in &paired {
-            let backoff = backoffs.entry(them.fingerprint).or_default();
-            if !asked && !backoff.due(Instant::now()) {
-                continue;
-            }
-            match pull_device(&library, &device, them, false).await {
-                Ok(report) => {
-                    backoff.succeeded();
-                    status.synced(them.fingerprint);
-                    if report.applied > 0 || report.files > 0 {
-                        let (edits, files) = (report.applied as u64, report.files as u64);
-                        status.tell(SyncEvent::Synced { device: them.name.clone(), edits, files });
-                    }
+        status.round_started();
+        round(&library, &device, discovery.as_ref(), &status, asked).await;
+        status.round_finished();
+    }
+}
+
+/// One pass over the paired devices; `asked` tries even those backing off.
+async fn round(library: &Library, device: &Device, discovery: Option<&Discovery>, status: &SyncStatus, asked: bool) {
+    let paired = match device.paired.list() {
+        Ok(paired) => paired,
+        Err(e) => {
+            kura_core::warn(format!("can't read the paired devices: {e}"));
+            return;
+        }
+    };
+    status.keep_only(&paired);
+    for them in &paired {
+        if !asked && !status.due(them.fingerprint, Instant::now()) {
+            continue;
+        }
+        match pull_device(library, device, discovery, them, false).await {
+            Ok((report, _)) => {
+                if status.synced(them.fingerprint) {
+                    status.tell(SyncEvent::Recovered { device: them.name.clone() });
                 }
-                Err(e) => {
-                    status.failed(them.fingerprint, &e);
-                    if backoff.starts_failing(Instant::now()) {
-                        status.tell(SyncEvent::Failing { device: them.name.clone(), why: e.to_string() });
-                    }
+                if report.applied > 0 || report.files > 0 {
+                    let (edits, files) = (report.applied as u64, report.files as u64);
+                    status.tell(SyncEvent::Synced { device: them.name.clone(), edits, files });
+                }
+            }
+            Err(e) => {
+                let why = reason(&e);
+                if status.failed(them.fingerprint, &why, Instant::now()) {
+                    let (device, unreachable) = (them.name.clone(), e.is_unreachable());
+                    status.tell(SyncEvent::Failing { device, why, unreachable });
                 }
             }
         }
+    }
+}
+
+/// What went wrong, for a person: a sync error without the "sync failed: " all of them start with.
+fn reason(error: &kura_core::Error) -> String {
+    match error {
+        kura_core::Error::Sync(why) | kura_core::Error::Unreachable(why) => why.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -406,8 +535,11 @@ impl Backoff {
         self.failures == 1
     }
 
-    fn succeeded(&mut self) {
+    /// Forgets the failures; true if there were any.
+    fn succeeded(&mut self) -> bool {
+        let was_failing = self.failures > 0;
         *self = Self::default();
+        was_failing
     }
 }
 
@@ -432,7 +564,8 @@ mod tests {
         assert!(!backoff.starts_failing(now), "later ones are not");
         assert!(!backoff.due(now + Duration::from_secs(60)));
         assert!(backoff.due(now + Duration::from_secs(120)));
-        backoff.succeeded();
+        assert!(backoff.succeeded(), "it was failing");
+        assert!(!backoff.succeeded(), "and now it isn't");
         assert!(backoff.due(now));
         assert!(backoff.starts_failing(now), "after working again, the next failure is reported");
         assert_eq!(backoff.retry_at, Some(now + Duration::from_secs(60)));

@@ -1,5 +1,6 @@
 use std::{
-    path::Path,
+    future::Future,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -34,8 +35,10 @@ fn png(seed: u8) -> Vec<u8> {
 /// A library with its own device, serving sync on a free local port.
 struct Node {
     lib: Library,
-    device: Device,
+    device: Arc<Device>,
     address: String,
+    /// The control socket.
+    control: PathBuf,
     /// Set when the node pulls from its paired devices by itself.
     syncing: Option<Syncing>,
 }
@@ -43,24 +46,37 @@ struct Node {
 impl Node {
     async fn start(root: &Path) -> Self {
         let paths = LibraryPaths::under(root);
-        let device = Device::open(&paths.device).unwrap();
+        let device = Arc::new(Device::open(&paths.device).unwrap());
         let lib = Library::open(paths).await.unwrap();
-        let server = kura_server::sync::listen("127.0.0.1:0".parse().unwrap(), &device, lib.clone()).await.unwrap();
-        Self { lib, device, address: server.address.to_string(), syncing: None }
+        let server =
+            kura_server::sync::listen("127.0.0.1:0".parse().unwrap(), device.clone(), lib.clone(), None).await.unwrap();
+        Self { lib, device, address: server.address.to_string(), control: server.control, syncing: None }
     }
 
     /// Like [`Node::start`], but also pulling from paired devices every `every`.
     async fn start_syncing(root: &Path, every: Duration) -> Self {
         let paths = LibraryPaths::under(root);
-        let device = Device::open(&paths.device).unwrap();
+        let device_dir = paths.device.clone();
         let lib = Library::open(paths).await.unwrap();
         let local = "127.0.0.1:0".parse().unwrap();
-        let syncing = start(lib.clone(), Device::open(&device.dir).unwrap(), local, every).await.unwrap();
-        Self { lib, device, address: syncing.address().to_string(), syncing: Some(syncing) }
+        let syncing = start(lib.clone(), &device_dir, local, every).await.unwrap();
+        Self {
+            lib,
+            device: syncing.device().clone(),
+            address: syncing.address().to_string(),
+            control: syncing.control().to_owned(),
+            syncing: Some(syncing),
+        }
     }
 
     fn events(&self) -> tokio::sync::broadcast::Receiver<SyncEvent> {
-        self.syncing.as_ref().unwrap().events()
+        self.syncing.as_ref().unwrap().status().events()
+    }
+
+    /// The next event the pull loop reports, which has to come soon.
+    async fn next_event(&mut self) -> Option<SyncEvent> {
+        let syncing = self.syncing.as_mut().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), syncing.next_event()).await.expect("no event in 5 s")
     }
 
     fn fingerprint(&self) -> Fingerprint {
@@ -88,8 +104,7 @@ impl Node {
 
     /// A request on this node's control socket, the way the Mac app makes it.
     async fn control(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Control {
-        let client =
-            reqwest::Client::builder().unix_socket(self.device.dir.join("sync.sock")).no_proxy().build().unwrap();
+        let client = reqwest::Client::builder().unix_socket(self.control.as_path()).no_proxy().build().unwrap();
         let mut request = client.request(method, format!("http://kura{path}"));
         if let Some(body) = body {
             request = request.json(&body);
@@ -155,15 +170,18 @@ async fn two_paired_libraries_sync_over_tls() {
     assert!(to_mac.file(&unknown).await.unwrap().is_none());
 }
 
-async fn eventually_shows(lib: &Library, name: &str) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if names(lib).await.iter().any(|(n, _)| n == name) {
+/// Whether `check` comes true within `timeout`, asking every 20 ms.
+async fn eventually<Fut: Future<Output = bool>>(timeout: Duration, mut check: impl FnMut() -> Fut) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if check().await {
             return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    false
 }
 
 /// Waits for events from `events` until `lib` shows `name`; the first `Synced` seen is returned.
@@ -471,7 +489,6 @@ async fn a_wrong_code_over_the_control_socket_is_a_conflict() {
 
 #[tokio::test]
 async fn sync_now_pulls_at_once_and_the_status_shows_it() {
-    use reqwest::Method;
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
     let arsene = Node::start(&tmp.path().join("arsene")).await;
@@ -481,24 +498,53 @@ async fn sync_now_pulls_at_once_and_the_status_shows_it() {
     let status = SyncStatus::default();
     let looping = tokio::spawn(keep_in_sync(
         arsene.lib.clone(),
-        Device::open(&arsene.device.dir).unwrap(),
+        arsene.device.clone(),
         Duration::from_secs(3600),
         status.clone(),
+        None,
     ));
-    let synced = || status.of(mac.fingerprint()).last_synced.is_some();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !synced() && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(synced(), "the first round never finished");
+    let first = eventually(Duration::from_secs(3), || async { status.of(mac.fingerprint()).last_synced.is_some() });
+    assert!(first.await, "the first round never finished");
 
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
     assert!(arsene.lib.list(&ImageFilter::all()).await.unwrap().is_empty());
-    status.sync_now();
-    assert!(eventually_shows(&arsene.lib, "cat").await, "sync now did not start a round");
+    status.sync_now().await;
+    assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "sync now answered before its round was done");
     looping.abort();
+}
 
-    // Over the socket, it is accepted at once.
-    let server = Node::start(&tmp.path().join("server")).await;
-    assert_eq!(server.control(Method::POST, "/sync/now", None).await.status, 202);
+#[tokio::test]
+async fn sync_now_over_the_control_socket_answers_after_the_round() {
+    use reqwest::Method;
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    // A round an hour from now: only the first, and the one `/sync/now` asks for, happen in this test.
+    let arsene = Node::start_syncing(&tmp.path().join("arsene"), Duration::from_secs(3600)).await;
+    mac.trust(&arsene);
+    arsene.trust(&mac);
+    let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
+
+    let now = arsene.control(Method::POST, "/sync/now", None).await;
+    assert_eq!(now.status, 200, "{}", now.body);
+    let [one] = now.body["paired"].as_array().unwrap().as_slice() else { panic!("{}", now.body) };
+    assert_eq!(one["fingerprint"], mac.fingerprint().to_string());
+    assert!(one["last_synced"].is_string() && one["last_error"].is_null(), "{one}");
+    assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "it answered before the pull was done");
+}
+
+#[tokio::test]
+async fn a_device_that_works_again_is_reported_as_recovered() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let mut arsene = Node::start_syncing(&tmp.path().join("arsene"), Duration::from_secs(3600)).await;
+    // The mac doesn't trust arsene yet, so it refuses the pull.
+    arsene.trust(&mac);
+    let status = arsene.syncing.as_ref().unwrap().status().clone();
+    status.sync_now().await;
+    let event = arsene.next_event().await;
+    assert!(matches!(event, Some(SyncEvent::Failing { unreachable: false, .. })), "{event:?}");
+
+    mac.trust(&arsene);
+    status.sync_now().await;
+    assert_eq!(arsene.next_event().await, Some(SyncEvent::Recovered { device: mac.device.key.name().to_owned() }));
 }

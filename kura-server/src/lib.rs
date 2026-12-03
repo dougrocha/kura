@@ -25,6 +25,11 @@
 //! of what a person does with their devices go through a Unix socket in the
 //! device folder, not through this API (see the `control` module).
 //!
+//! Once it is ready for requests, the server prints one machine-readable line to
+//! stdout, `kura-server ready {"url":"http://127.0.0.1:PORT","sync":{...}}`, where
+//! `sync` is `{"control":"<socket path>"}`, `{"off":"<why>"}`, or missing when
+//! `--sync` wasn't given. The Mac app reads that line and no other.
+//!
 //! Adding bytes that are already stored answers 200 with the existing image
 //! instead of 201, so uploads are safe to retry. Every error, including a
 //! malformed request or an unknown path, is a JSON `wire::ErrorBody`.
@@ -47,14 +52,11 @@ pub mod wire;
 
 pub use peer::{HttpPeer, SYNC_PORT};
 
-use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    time::Duration,
-};
+use std::{future::IntoFuture, net::SocketAddr, time::Duration};
 
 use axum::Router;
-use kura_core::{Library, LibraryPaths};
-use tokio::sync::broadcast::error::RecvError;
+use kura_core::{Library, LibraryPaths, plural};
+use serde::Serialize;
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct ServeArgs {
@@ -69,11 +71,11 @@ pub struct ServeArgs {
 
     /// Where to listen for sync. Every address by default, so devices on your
     /// network can reach it; the sync routes refuse devices that aren't paired.
-    #[arg(long, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SYNC_PORT), requires = "sync")]
+    #[arg(long, default_value_t = sync::DEFAULT_BIND, requires = "sync")]
     pub sync_bind: SocketAddr,
 
     /// Seconds between pulls from paired devices, with `--sync`.
-    #[arg(long, hide = true, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..), requires = "sync")]
+    #[arg(long, hide = true, default_value_t = sync::DEFAULT_EVERY.as_secs(), value_parser = clap::value_parser!(u64).range(1..), requires = "sync")]
     pub sync_every: u64,
 
     #[arg(long, hide = true)]
@@ -83,6 +85,25 @@ pub struct ServeArgs {
     pub config_api: bool,
 }
 
+/// What the one machine-readable line, `kura-server ready {json}`, says once the
+/// server is ready for requests. The Mac app reads this line and no other.
+#[derive(Serialize)]
+struct Ready {
+    url: String,
+    /// Left out when `--sync` wasn't given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sync: Option<SyncReady>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SyncReady {
+    /// The control socket's path.
+    Control(String),
+    /// Why sync isn't running.
+    Off(String),
+}
+
 pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pictures = paths.pictures.clone();
     let device_dir = paths.device.clone();
@@ -90,10 +111,13 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     let health = library.sweep().await?;
     let removed = health.orphan_files.len() + health.stale_staging.len() + health.orphan_thumbnails.len();
     if removed > 0 {
-        println!("kura-server: removed {removed} leftover file(s) from earlier crashes");
+        println!("kura-server: removed {} from earlier crashes", plural(removed as u64, "leftover file"));
     }
     if !health.missing_files.is_empty() {
-        println!("kura-server: {} image(s) are missing their file; run `kura doctor`", health.missing_files.len());
+        println!(
+            "kura-server: {} missing their file; run `kura doctor`",
+            plural(health.missing_files.len() as u64, "image")
+        );
     }
     if args.exit_with_stdin {
         tokio::spawn(async {
@@ -104,16 +128,11 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     let mut app = router(library.clone());
     // Held until the server stops: dropping it takes this device off the network.
     let mut syncing = None;
+    let mut sync_ready = None;
     if args.sync {
         // Sync failing to start, say because another Kura holds the port,
         // leaves the library itself served: the app still works without it.
-        let started = match device::Device::open(&device_dir) {
-            Ok(device) => {
-                sync::start(library.clone(), device, args.sync_bind, Duration::from_secs(args.sync_every)).await
-            }
-            Err(e) => Err(e),
-        };
-        match started {
+        match sync::start(library.clone(), &device_dir, args.sync_bind, Duration::from_secs(args.sync_every)).await {
             Ok(started) => {
                 println!(
                     "kura-server: sync on {} for paired devices, as {} ({})",
@@ -125,34 +144,43 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
                 if let Some(e) = started.not_announced() {
                     eprintln!("kura-server: devices nearby can't find this one: {e}");
                 }
-                let mut events = started.events();
-                tokio::spawn(async move {
-                    loop {
-                        match events.recv().await {
-                            Ok(sync::SyncEvent::Synced { device, edits, files }) => {
-                                println!("kura-server: synced with {device}: {edits} edit(s), {files} file(s)");
-                            }
-                            Ok(sync::SyncEvent::Failing { device, why }) => {
-                                eprintln!("kura-server: can't sync with {device}: {why}");
-                            }
-                            Err(RecvError::Lagged(_)) => {}
-                            Err(RecvError::Closed) => break,
-                        }
-                    }
-                });
+                sync_ready = Some(SyncReady::Control(started.control().display().to_string()));
                 syncing = Some(started);
             }
-            Err(e) => eprintln!("kura-server: sync is off: {e}"),
+            Err(e) => {
+                eprintln!("kura-server: sync is off: {e}");
+                sync_ready = Some(SyncReady::Off(e.to_string()));
+            }
         }
     }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
-    println!("kura-server listening on http://{}", listener.local_addr()?);
+    let url = format!("http://{}", listener.local_addr()?);
+    println!("kura-server listening on {url}");
+    println!("kura-server ready {}", serde_json::to_string(&Ready { url, sync: sync_ready })?);
     if args.config_api {
         app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
     }
-    axum::serve(listener, app).await?;
+    let serving = axum::serve(listener, app).into_future();
+    let served = match &mut syncing {
+        // The loop outlives the server, so the second branch never wins.
+        Some(syncing) => tokio::select! { served = serving => served, () = report(syncing) => Ok(()) },
+        None => serving.await,
+    };
     drop(syncing);
-    Ok(())
+    Ok(served?)
+}
+
+/// Prints what the pull loop reports, for as long as it runs.
+async fn report(syncing: &mut sync::Syncing) {
+    while let Some(event) = syncing.next_event().await {
+        match event {
+            sync::SyncEvent::Synced { device, edits, files } => {
+                println!("kura-server: synced with {device}: {}, {}", plural(edits, "edit"), plural(files, "file"));
+            }
+            sync::SyncEvent::Failing { device, why, .. } => eprintln!("kura-server: can't sync with {device}: {why}"),
+            sync::SyncEvent::Recovered { device } => println!("kura-server: syncing with {device} again"),
+        }
+    }
 }
 
 pub fn router(library: Library) -> Router {

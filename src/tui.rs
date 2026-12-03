@@ -39,7 +39,9 @@ pub struct KuraApp {
     seq: ChangeSeq,
     search_error: Option<String>,
     sync_notes: Option<UnboundedReceiver<SyncNote>>,
-    sync_note: Option<SyncNote>,
+    /// The latest sync note or warning, as the footer shows it.
+    footer_note: Option<String>,
+    warnings: UnboundedReceiver<String>,
     scroll_list: ScrollList,
 
     search_input: Option<TextInput>,
@@ -72,6 +74,12 @@ impl KuraApp {
 
         let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
 
+        // The screen is ours, so a warning on stderr would be drawn over it: it goes to the footer.
+        let (warned, warnings) = unbounded_channel();
+        kura_core::set_warning_sink(Box::new(move |message| {
+            let _ = warned.send(message);
+        }));
+
         let (resize_tx, resize_rx) = unbounded_channel::<ResizeRequest>();
 
         let (proto_tx, proto_rx) = unbounded_channel::<(String, StatefulProtocol)>();
@@ -87,7 +95,8 @@ impl KuraApp {
             seq: results.seq,
             search_error: None,
             sync_notes: None,
-            sync_note: None,
+            footer_note: None,
+            warnings,
             scroll_list,
             search_input: None,
             search_query: String::new(),
@@ -352,7 +361,10 @@ impl App for KuraApp {
             Event::Tick => {
                 self.rename_error = None;
                 while let Some(note) = self.sync_notes.as_mut().and_then(|notes| notes.try_recv().ok()) {
-                    self.sync_note = Some(note);
+                    self.footer_note = note.text();
+                }
+                while let Ok(warning) = self.warnings.try_recv() {
+                    self.footer_note = Some(warning);
                 }
                 let selected_hash = self.selected().map(|img| img.hash().to_string());
                 while let Ok((hash, protocol)) = self.proto_rx.try_recv() {
@@ -447,8 +459,8 @@ impl App for KuraApp {
         if let Some(error) = &self.search_error {
             parts.push(Span::styled(error.as_str(), Style::default().fg(Color::Red)));
         }
-        if let Some(note) = &self.sync_note {
-            parts.push(Span::styled(note.text(), DIM));
+        if let Some(note) = &self.footer_note {
+            parts.push(Span::styled(note.as_str(), DIM));
         }
         if self.search_error.is_none() && self.coverage.unread > 0 {
             parts.push(Span::styled(format!("{} not read yet", self.coverage.unread), DIM));

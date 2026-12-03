@@ -18,13 +18,12 @@ final class ServerProcess {
         return Bundle.main.url(forAuxiliaryExecutable: "kura-server")
     }
 
-    /// Starts the server, and returns its address and what it printed about
-    /// sync before it started listening. With `sync`, it also serves sync to
+    /// Starts the server, and returns its address and what it said about sync
+    /// when it was ready. With `sync`, it also serves sync to
     /// paired devices on port 7879; tests leave it off so they never touch that
     /// port or this Mac's device key.
     func start(library: String?, sync: Bool = false) async throws -> (url: URL, sync: SyncStatus) {
         stop()
-        var syncStatus = SyncStatus.unknown
         guard let binary = Self.binary() else {
             throw Failure(message: "Can't find the kura server. Build the app with `just bundle`, or set KURA_BIN.")
         }
@@ -53,12 +52,8 @@ final class ServerProcess {
 
         var log: [String] = []
         for await line in lines {
-            if let status = SyncStatus.parse(line) { syncStatus = status }
-            if let range = line.range(of: "kura-server listening on "),
-                let url = URL(string: String(line[range.upperBound...]))
-            {
-                if syncStatus == .unknown { syncStatus = .off("This Kura server can't sync.") }
-                return (url, syncStatus)
+            if let ready = ServerReady.parse(line) {
+                return (ready.url, ready.sync ?? .off("This Kura server can't sync."))
             }
             log.append(line)
         }

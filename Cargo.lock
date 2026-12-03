@@ -2118,7 +2118,6 @@ dependencies = [
  "image",
  "kura-core",
  "kura-server",
- "libc",
  "miette",
  "tempfile",
  "tokio",
