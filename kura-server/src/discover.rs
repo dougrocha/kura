@@ -1,0 +1,229 @@
+//! Finding Kura devices on the local network by name, with Bonjour (mDNS).
+//!
+//! A device serving sync announces `_kura._tcp.local.`: its name as the
+//! instance, the sync port, and a TXT record with `fp` (its certificate
+//! fingerprint) and `v` (the record's version). Nothing here is trusted: mDNS
+//! is unauthenticated, every sync connection is pinned to a paired
+//! fingerprint, and pairing needs the code shown on the real device. A device
+//! that lies on the network only makes a connection fail.
+//!
+//! `mdns-sd` runs its own thread and needs no async runtime, so the calls that
+//! wait run on blocking threads.
+
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::{Duration, Instant},
+};
+
+use kura_core::{Error, Result};
+use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
+
+use crate::device::{Device, Fingerprint, clean_name};
+
+const SERVICE: &str = "_kura._tcp.local.";
+/// The TXT record's version, for a later change that older devices can tell apart.
+const VERSION: &str = "1";
+/// The longest a DNS label, such as an instance name, can be.
+const MAX_LABEL: usize = 63;
+
+/// This device's announcement. The device stays findable until it's dropped.
+pub struct Announcement {
+    daemon: ServiceDaemon,
+}
+
+impl Drop for Announcement {
+    fn drop(&mut self) {
+        let _ = self.daemon.shutdown();
+    }
+}
+
+/// Announces `device` as serving sync on `port`, on every network interface it
+/// has except loopback.
+pub async fn announce(device: &Device, port: u16) -> Result<Announcement> {
+    let name = device.key.name().to_owned();
+    let fingerprint = device.key.fingerprint();
+    spawn(move || {
+        let daemon = daemon()?;
+        for loopback in [IfKind::LoopbackV4, IfKind::LoopbackV6] {
+            daemon.disable_interface(loopback).map_err(why)?;
+        }
+        let announcement = Announcement { daemon };
+        register(&announcement.daemon, &name, fingerprint, port)?;
+        Ok(announcement)
+    })
+    .await
+}
+
+fn register(daemon: &ServiceDaemon, name: &str, fingerprint: Fingerprint, port: u16) -> Result<()> {
+    let instance = truncate(name, MAX_LABEL);
+    let host = host_name(fingerprint);
+    let txt = [("fp", fingerprint.to_string()), ("v", VERSION.to_owned())];
+    // No address: `enable_addr_auto` fills in this machine's, and follows them as they change.
+    let info = ServiceInfo::new(SERVICE, instance, &host, (), port, &txt[..]).map_err(why)?.enable_addr_auto();
+    daemon.register(info).map_err(why)
+}
+
+/// The host name the announcement claims. It must never be the machine's own
+/// `.local` name: macOS and Avahi treat a second claim on that name as another
+/// machine and rename this one (`Mac-2.local`). So it is Kura's own, made
+/// from the fingerprint.
+fn host_name(fingerprint: Fingerprint) -> String {
+    format!("kura-{}.local.", &fingerprint.to_string()[..12])
+}
+
+/// `text` cut to at most `max` bytes, at a character boundary.
+fn truncate(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// A Kura device seen on the network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nearby {
+    pub name: String,
+    pub fingerprint: Fingerprint,
+    /// `ip:port`, IPv4 when it has one.
+    pub address: String,
+}
+
+/// The devices announcing sync on this network after listening for `wait`,
+/// this one included when it is serving, by name.
+pub async fn nearby(wait: Duration) -> Result<Vec<Nearby>> {
+    browse(wait, None).await
+}
+
+/// The device with `fingerprint`, as soon as it answers, or `None` after `wait`.
+pub async fn find(fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
+    Ok(browse(wait, Some(fingerprint)).await?.into_iter().find(|n| n.fingerprint == fingerprint))
+}
+
+async fn browse(wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
+    spawn(move || {
+        let daemon = daemon()?;
+        let found = listen(&daemon, wait, wanted);
+        let _ = daemon.shutdown();
+        found
+    })
+    .await
+}
+
+/// Collects what `daemon` resolves for `wait`, or until `wanted` resolves.
+fn listen(daemon: &ServiceDaemon, wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
+    let events = daemon.browse(SERVICE).map_err(why)?;
+    let deadline = Instant::now() + wait;
+    // The instance's full name goes with each, so a removal can find it.
+    let mut found: Vec<(String, Nearby)> = Vec::new();
+    while let Ok(event) = events.recv_deadline(deadline) {
+        match event {
+            ServiceEvent::ServiceResolved(service) => {
+                let Some(device) = parse(&service) else { continue };
+                found.retain(|(_, n)| n.fingerprint != device.fingerprint);
+                // A service can resolve in steps, one address family at a time: wait for an IPv4 one.
+                let done = wanted == Some(device.fingerprint) && service.get_addresses().iter().any(|a| a.is_ipv4());
+                found.push((service.fullname, device));
+                if done {
+                    break;
+                }
+            }
+            ServiceEvent::ServiceRemoved(_, fullname) => found.retain(|(name, _)| *name != fullname),
+            _ => {}
+        }
+    }
+    let mut found: Vec<Nearby> = found.into_iter().map(|(_, n)| n).collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name).then(a.fingerprint.cmp(&b.fingerprint)));
+    Ok(found)
+}
+
+/// The device a resolved service describes, or `None` when its TXT record has
+/// no valid `fp` or it has no address to connect to. Its name came off the network.
+fn parse(service: &ResolvedService) -> Option<Nearby> {
+    let fingerprint: Fingerprint = service.get_property_val_str("fp")?.parse().ok()?;
+    // Link-local IPv6 needs an interface to connect, which an `ip:port` can't carry.
+    let mut addresses: Vec<IpAddr> =
+        service.get_addresses().iter().map(|a| a.to_ip_addr()).filter(|a| !is_link_local_v6(a)).collect();
+    addresses.sort_by_key(|a| (a.is_ipv6(), *a));
+    let address = SocketAddr::new(*addresses.first()?, service.get_port());
+    Some(Nearby {
+        name: clean_name(&mdns_sd::instance_name_unescaped(&service.fullname)),
+        fingerprint,
+        address: address.to_string(),
+    })
+}
+
+fn is_link_local_v6(address: &IpAddr) -> bool {
+    matches!(address, IpAddr::V6(v6) if v6.segments()[0] & 0xffc0 == 0xfe80)
+}
+
+fn daemon() -> Result<ServiceDaemon> {
+    ServiceDaemon::new().map_err(why)
+}
+
+fn why(e: mdns_sd::Error) -> Error {
+    Error::Sync(e.to_string())
+}
+
+async fn spawn<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| Error::Sync(format!("discovery stopped: {e}")))?
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_announced_host_is_kuras_own_never_the_machines() {
+        let fingerprint: Fingerprint = "ab".repeat(32).parse().unwrap();
+        assert_eq!(host_name(fingerprint), "kura-abababababab.local.");
+    }
+
+    use super::*;
+
+    const FP: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn service(txt: &[(&str, &str)], addresses: &str) -> ResolvedService {
+        ServiceInfo::new(SERVICE, "arsene", "arsene.local.", addresses, 7879, txt).unwrap().as_resolved_service()
+    }
+
+    #[test]
+    fn a_service_with_a_fingerprint_is_a_nearby_device() {
+        let device = parse(&service(&[("fp", FP), ("v", "1")], "fe80::1,2001:db8::7,192.168.0.59")).unwrap();
+        assert_eq!(device.name, "arsene");
+        assert_eq!(device.fingerprint, FP.parse().unwrap());
+        assert_eq!(device.address, "192.168.0.59:7879");
+    }
+
+    #[test]
+    fn a_service_without_a_valid_fingerprint_is_skipped() {
+        assert!(parse(&service(&[("v", "1")], "192.168.0.59")).is_none());
+        assert!(parse(&service(&[("fp", "not hex")], "192.168.0.59")).is_none());
+        assert!(parse(&service(&[("fp", &FP[..60])], "192.168.0.59")).is_none());
+    }
+
+    #[test]
+    fn a_name_from_the_network_is_cleaned() {
+        let service =
+            ServiceInfo::new(SERVICE, "ar\u{202E}sene", "arsene.local.", "192.168.0.59", 7879, &[("fp", FP)][..])
+                .unwrap()
+                .as_resolved_service();
+        assert_eq!(parse(&service).unwrap().name, "arsene");
+    }
+
+    /// Announces and browses over the machine's real multicast, loopback included,
+    /// so it needs a host that allows multicast: run it by hand with
+    /// `cargo test -p kura-server announced_devices -- --ignored`.
+    #[test]
+    #[ignore = "needs multicast on this machine, which CI hosts often lack"]
+    fn announced_devices_are_found() {
+        let fingerprint: Fingerprint = FP.parse().unwrap();
+        let announcing = daemon().unwrap();
+        register(&announcing, "kura-discover-test", fingerprint, 7879).unwrap();
+        let browsing = daemon().unwrap();
+        let found = listen(&browsing, Duration::from_secs(5), Some(fingerprint)).unwrap();
+        let _ = announcing.shutdown();
+        let _ = browsing.shutdown();
+        let device = found.first().expect("the announcement was found");
+        assert_eq!(device.name, "kura-discover-test");
+        assert!(device.address.ends_with(":7879"), "{}", device.address);
+    }
+}
