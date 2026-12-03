@@ -66,8 +66,11 @@ struct SyncControlTests {
     @Test func readsDatesWithAndWithoutFractions() throws {
         func synced(_ text: String) throws -> Date? {
             let json = Data(
-                "{\"name\":\"a\",\"fingerprint\":\"f\",\"short\":\"s\",\"last_synced\":\"\(text)\",\"last_error\":null}".utf8)
-            return try KuraClient.decoder.decode(PairedDevice.self, from: json).lastSynced
+                """
+                {"name":"a","fingerprint":"f","short":"s","paired_at":null,"address":null,"last_synced":"\(text)",\
+                "last_error":null,"trust":[],"blocked":false}
+                """.utf8)
+            return try KuraClient.decoder.decode(DeviceRow.self, from: json).lastSynced
         }
         #expect(try synced("2026-12-02T21:47:00Z") != nil)
         #expect(try synced("2026-12-02T21:47:00.123456789+01:00") != nil)
