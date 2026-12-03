@@ -24,6 +24,9 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <!-- Sync reaches your other Kura devices on this network. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Kura syncs your library with your other devices on this network.</string>
     <!-- The app talks to its own server over plain HTTP on 127.0.0.1. -->
     <key>NSAppTransportSecurity</key>
     <dict>
