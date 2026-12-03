@@ -154,6 +154,25 @@ impl Layout {
         Ok(scan)
     }
 
+    /// Hard-link every stored picture into `dir`, so a backup of the database
+    /// keeps the files its rows point at after a sync removes them.
+    pub(crate) async fn link_images_into(&self, dir: &Path) -> Result<()> {
+        tokio::fs::create_dir_all(dir).await.internal("backing up the pictures")?;
+        for (hash, extension) in self.scan().await?.stored {
+            let name = format!("{hash}.{extension}");
+            let (from, to) = (self.pictures.join(&name), dir.join(&name));
+            match tokio::fs::hard_link(&from, &to).await {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                // Another filesystem can't hard-link: copy instead.
+                Err(_) => {
+                    tokio::fs::copy(&from, &to).await.internal("backing up the pictures")?;
+                }
+                Ok(()) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Make a rename durable.
     async fn sync_pictures_dir(&self) {
         #[cfg(unix)]
@@ -222,6 +241,21 @@ impl LockGuard {
             Err(TryLockError::WouldBlock) => Err(Error::LibraryInUse),
             Err(TryLockError::Error(e)) => Err(e).internal("locking library"),
         }
+    }
+}
+
+impl LockGuard {
+    /// Waits for its turn, then holds the lock alone. Opening a library takes it, so
+    /// processes opening one together migrate it one at a time: SQLite has no
+    /// migration lock of its own for sqlx to use.
+    pub(crate) async fn serialize(path: PathBuf) -> Result<Self> {
+        tokio::task::spawn_blocking(move || {
+            let file = open_lock_file(&path)?;
+            file.lock().internal("locking library")?;
+            Ok(Self { _file: file })
+        })
+        .await
+        .internal("locking library")?
     }
 }
 

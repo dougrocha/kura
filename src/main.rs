@@ -39,7 +39,7 @@ async fn main() -> Result<()> {
     let paths = LibraryPaths::resolve(cli.library.as_deref(), cli.state.as_deref(), &config).into_diagnostic()?;
 
     match command {
-        Commands::Nuke => paths.destroy().into_diagnostic()?,
+        Commands::Nuke => paths.destroy().await.into_diagnostic()?,
         Commands::Serve(args) => kura_server::run(paths, args).await.map_err(|e| miette!("{e}"))?,
         command => {
             let device = paths.device.clone();

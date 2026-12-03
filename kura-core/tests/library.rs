@@ -144,11 +144,41 @@ async fn destroy_refuses_while_open() {
     let paths = LibraryPaths::under(tmp.path().join("library"));
     let lib = Library::open(paths.clone()).await.unwrap();
 
-    assert!(matches!(paths.clone().destroy(), Err(Error::LibraryInUse)));
+    assert!(matches!(paths.clone().destroy().await, Err(Error::LibraryInUse)));
 
     lib.close().await;
-    paths.clone().destroy().unwrap();
+    paths.clone().destroy().await.unwrap();
     assert!(!paths.data.exists() && !paths.pictures.exists());
+}
+
+#[tokio::test]
+async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Like a real user's, the marks folder is shared by every library on the machine.
+    let marks = tmp.path().join("marks");
+    let paths = |root: &str| LibraryPaths { marks: marks.clone(), ..LibraryPaths::under(tmp.path().join(root)) };
+    let marks_held = || std::fs::read_dir(&marks).map_or(0, Iterator::count);
+
+    let other = Library::open(paths("other")).await.unwrap();
+    let _ = other.add(Source::bytes(png_bytes(1, false), None), name("keep"), &[], None).await.unwrap();
+    let doomed = Library::open(paths("doomed")).await.unwrap();
+    let _ = doomed.add(Source::bytes(png_bytes(2, false), None), name("gone"), &[], None).await.unwrap();
+    assert_eq!(marks_held(), 2);
+    doomed.close().await;
+
+    let device = paths("doomed").device;
+    std::fs::create_dir_all(&device).unwrap();
+    std::fs::write(device.join("key"), "x").unwrap();
+
+    paths("doomed").destroy().await.unwrap();
+    assert_eq!(marks_held(), 1, "only the other library's mark is left");
+    assert!(device.join("key").exists(), "the device identity outlives the library");
+
+    let fresh = Library::open(paths("doomed")).await.unwrap();
+    assert!(fresh.list(&ImageFilter::all()).await.unwrap().is_empty());
+    let _ = fresh.add(Source::bytes(png_bytes(2, false), None), name("gone"), &[], None).await.unwrap();
+    assert_eq!(marks_held(), 2);
+    other.close().await;
 }
 
 #[tokio::test]
@@ -550,4 +580,14 @@ async fn search_sees_writes_from_another_handle() {
     assert_eq!(results.coverage.unread, 0);
     assert_eq!(results.seq, tui.head().await.unwrap());
     assert!(results.hits[0].snippet().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_opens_of_a_fresh_library_all_succeed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = LibraryPaths::under(tmp.path().join("library"));
+    let opens: Vec<_> = (0..8).map(|_| tokio::spawn(Library::open(paths.clone()))).collect();
+    for open in opens {
+        open.await.unwrap().unwrap().close().await;
+    }
 }
