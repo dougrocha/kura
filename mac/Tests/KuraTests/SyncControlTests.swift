@@ -26,6 +26,13 @@ struct SyncControlTests {
         #expect(throws: KuraError.self) { try KuraClient.check(failed.body, status: failed.status) }
     }
 
+    @Test func aSyncRoundStillRunningIsAMessageNotAnAnswer() throws {
+        let body = #"{"code":"sync_round_running","message":"the sync round is still running; try again in a moment"}"#
+        let slow = try #require(try parse(answer("504 Gateway Timeout", body)))
+        let error = #expect(throws: KuraError.self) { try KuraClient.check(slow.body, status: slow.status) }
+        #expect(error?.localizedDescription == "the sync round is still running; try again in a moment")
+    }
+
     @Test func waitsForTheWholeBody() throws {
         let whole = answer("200 OK", "{\"a\":\"0123456\"}")
         #expect(try parse("") == nil)

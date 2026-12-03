@@ -28,7 +28,7 @@ pub use search::{Coverage, Hit, SearchQuery, SearchResults, Segment, Snippet};
 pub use source::{FetchPolicy, HttpUrl, Source};
 pub use sync::{Hello, PROTOCOL, Peer, PullReply, PullReport, PullRequest, RawEdit, Snapshot, SyncStatus};
 pub use thumbs::{ThumbSize, Thumbnail};
-pub use warn::{set_warning_sink, warn};
+pub use warn::{WarningSink, set_warning_sink, warn};
 
 pub use scuttle_sync::{Op, ReplicaId, VersionVector};
 

@@ -508,7 +508,7 @@ async fn sync_now_pulls_at_once_and_the_status_shows_it() {
 
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
     assert!(arsene.lib.list(&ImageFilter::all()).await.unwrap().is_empty());
-    status.sync_now().await;
+    status.sync_now().await.unwrap();
     assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "sync now answered before its round was done");
     looping.abort();
 }
@@ -533,6 +533,18 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
 }
 
 #[tokio::test]
+async fn sync_now_with_no_pull_loop_fails_at_once() {
+    use reqwest::Method;
+    let tmp = tempfile::tempdir().unwrap();
+    let arsene = Node::start(&tmp.path().join("arsene")).await;
+
+    let started = Instant::now();
+    let now = arsene.control(Method::POST, "/sync/now", None).await;
+    assert_eq!((now.status, now.body["code"].as_str()), (503, Some("sync_not_running")), "{}", now.body);
+    assert!(started.elapsed() < Duration::from_secs(5), "it waited for a round nobody runs");
+}
+
+#[tokio::test]
 async fn a_device_that_works_again_is_reported_as_recovered() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
@@ -540,11 +552,11 @@ async fn a_device_that_works_again_is_reported_as_recovered() {
     // The mac doesn't trust arsene yet, so it refuses the pull.
     arsene.trust(&mac);
     let status = arsene.syncing.as_ref().unwrap().status().clone();
-    status.sync_now().await;
+    status.sync_now().await.unwrap();
     let event = arsene.next_event().await;
     assert!(matches!(event, Some(SyncEvent::Failing { unreachable: false, .. })), "{event:?}");
 
     mac.trust(&arsene);
-    status.sync_now().await;
+    status.sync_now().await.unwrap();
     assert_eq!(arsene.next_event().await, Some(SyncEvent::Recovered { device: mac.device.key.name().to_owned() }));
 }

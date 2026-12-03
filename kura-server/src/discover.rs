@@ -32,31 +32,50 @@ const VERSION: &str = "1";
 const MAX_LABEL: usize = 63;
 
 /// One mDNS daemon, for announcing this device and browsing for others.
-/// Cloning shares it.
+/// Cloning shares it; when the last clone drops, the daemon stops and this
+/// device is off the network.
 #[derive(Clone)]
 pub struct Discovery {
-    daemon: ServiceDaemon,
+    daemon: Arc<Daemon>,
     /// The daemon keeps one listener per service type, so browses take turns.
     browsing: Arc<Mutex<()>>,
 }
 
 impl Discovery {
     pub async fn new() -> Result<Self> {
-        spawn(|| Ok(Self { daemon: daemon()?, browsing: Arc::default() })).await
+        spawn(|| Ok(Self { daemon: Arc::new(Daemon::new()?), browsing: Arc::default() })).await
     }
 
     /// Announces `device` as serving sync on `port`, on every network interface
-    /// it has except loopback, until [`shutdown`](Self::shutdown).
+    /// it has except loopback, until the last clone of this drops.
     pub fn announce(&self, device: &Device, port: u16) -> Result<()> {
         for loopback in [IfKind::LoopbackV4, IfKind::LoopbackV6] {
             self.daemon.disable_interface(loopback).map_err(why)?;
         }
         register(&self.daemon, device.key.name(), device.key.fingerprint(), port)
     }
+}
 
-    /// Takes this device off the network and stops every browse.
-    pub fn shutdown(&self) {
-        let _ = self.daemon.shutdown();
+/// A daemon that shuts down when dropped.
+struct Daemon(ServiceDaemon);
+
+impl Daemon {
+    fn new() -> Result<Self> {
+        ServiceDaemon::new().map(Self).map_err(why)
+    }
+}
+
+impl std::ops::Deref for Daemon {
+    type Target = ServiceDaemon;
+
+    fn deref(&self) -> &ServiceDaemon {
+        &self.0
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown();
     }
 }
 
@@ -124,10 +143,8 @@ async fn browse(discovery: Option<&Discovery>, wait: Duration, wanted: Option<Fi
             listen(&shared.daemon, wait, wanted)
         }
         None => {
-            let daemon = daemon()?;
-            let found = listen(&daemon, wait, wanted);
-            let _ = daemon.shutdown();
-            found
+            let daemon = Daemon::new()?;
+            listen(&daemon, wait, wanted)
         }
     })
     .await
@@ -180,10 +197,6 @@ fn parse(service: &ResolvedService) -> Option<Nearby> {
 
 fn is_link_local_v6(address: &IpAddr) -> bool {
     matches!(address, IpAddr::V6(v6) if v6.segments()[0] & 0xffc0 == 0xfe80)
-}
-
-fn daemon() -> Result<ServiceDaemon> {
-    ServiceDaemon::new().map_err(why)
 }
 
 fn why(e: mdns_sd::Error) -> Error {
@@ -241,12 +254,10 @@ mod tests {
     #[ignore = "needs multicast on this machine, which CI hosts often lack"]
     fn announced_devices_are_found() {
         let fingerprint: Fingerprint = FP.parse().unwrap();
-        let announcing = daemon().unwrap();
+        let announcing = Daemon::new().unwrap();
         register(&announcing, "kura-discover-test", fingerprint, 7879).unwrap();
-        let browsing = daemon().unwrap();
+        let browsing = Daemon::new().unwrap();
         let found = listen(&browsing, Duration::from_secs(5), Some(fingerprint)).unwrap();
-        let _ = announcing.shutdown();
-        let _ = browsing.shutdown();
         let device = found.first().expect("the announcement was found");
         assert_eq!(device.name, "kura-discover-test");
         assert!(device.address.ends_with(":7879"), "{}", device.address);

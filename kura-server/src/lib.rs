@@ -105,6 +105,8 @@ enum SyncReady {
 }
 
 pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Whoever runs the server, `kura serve` or `kura-server`, sees its warnings as the server's.
+    let _warnings = kura_core::set_warning_sink(Box::new(|message| eprintln!("kura-server: {message}")));
     let pictures = paths.pictures.clone();
     let device_dir = paths.device.clone();
     let library = Library::open(paths).await?;
@@ -119,13 +121,11 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
             plural(health.missing_files.len() as u64, "image")
         );
     }
-    if args.exit_with_stdin {
-        tokio::spawn(async {
-            let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
-            std::process::exit(0);
-        });
-    }
     let mut app = router(library.clone());
+    // The config routes can fail to set up, which must happen before anything says ready.
+    if args.config_api {
+        app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
+    }
     // Held until the server stops: dropping it takes this device off the network.
     let mut syncing = None;
     let mut sync_ready = None;
@@ -157,10 +157,13 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     let url = format!("http://{}", listener.local_addr()?);
     println!("kura-server listening on {url}");
     println!("kura-server ready {}", serde_json::to_string(&Ready { url, sync: sync_ready })?);
-    if args.config_api {
-        app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
-    }
-    let serving = axum::serve(listener, app).into_future();
+    // Stopping through here, not `process::exit`, lets `syncing` drop: the goodbye on the network, and the socket removed.
+    let serving = async {
+        tokio::select! {
+            served = axum::serve(listener, app).into_future() => served,
+            () = stdin_closed(args.exit_with_stdin) => Ok(()),
+        }
+    };
     let served = match &mut syncing {
         // The loop outlives the server, so the second branch never wins.
         Some(syncing) => tokio::select! { served = serving => served, () = report(syncing) => Ok(()) },
@@ -168,6 +171,15 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     };
     drop(syncing);
     Ok(served?)
+}
+
+/// Resolves when stdin closes, which is how the Mac app says to stop. Never, when `watch` is off.
+async fn stdin_closed(watch: bool) {
+    if watch {
+        let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
+    } else {
+        std::future::pending().await
+    }
 }
 
 /// Prints what the pull loop reports, for as long as it runs.
