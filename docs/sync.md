@@ -317,17 +317,16 @@ removes a picture leaves its file there.
 
 ## Protocol
 
-Plain HTTP and JSON. In phase 2 the routes are on the normal API that
-`kura serve` runs, on `127.0.0.1:7878` unless told otherwise. Phase 3 moves
-them to a **separate sync listener** on port `7879` that checks who's calling,
-so the API itself stays on localhost with no login.
+HTTP and JSON on a **separate sync listener**, port `7879`, which speaks TLS
+1.3 and answers paired devices only (see [Trust](#trust)). The library's own API,
+on `127.0.0.1:7878` unless told otherwise, has no sync routes and no login.
 
 | Method | Path | Does |
 |---|---|---|
 | GET | `/sync/hello` | Returns `{protocol, replica, vector}`. A restored replica learns it was restored from the vector, which carries each head's stamp |
 | POST | `/sync/pull` | Takes `{have, limit?}` and returns `{"ops": {ops, complete}}`, in `seq` order per origin, at most 2000 a page. Returns `{"snapshot": {vector, docs}}` instead when a floor is above what `have` holds |
 | GET | `/sync/files/{hash}` | Returns an image's bytes, by hash only, since names differ between devices |
-| POST | `/sync/poke` | Phase 3. Tells the peer "I have something new", so it pulls soon. Carries no data |
+| POST | `/sync/poke` | Later, not built. Would tell the peer "I have something new", so it pulls soon. Carries no data |
 
 **Pull only.** A device writes its own database only from data it asked for.
 Kura fetches the files for added images, once per image, and checks them
@@ -428,11 +427,22 @@ Up to eight devices can be partway through pairing at once, and each one's
 exchange is its own: another device's messages never cancel it. Only a wrong
 proof costs a try.
 
-**The opener.** The window is opened through a Unix socket, `sync.sock` in the
-device folder, not through a port. Only this user can connect to it, and no web
-page can reach it, so nothing but the person at this machine can start a
-pairing. `kura sync pair` says to start `kura serve --sync` when the socket is
-missing. The same socket is how it reaches a server the Mac app started.
+**The control socket.** The window is opened through a Unix socket,
+`sync.sock` in the device folder, not through a port. Only this user can
+connect to it, and no web page can reach it, so nothing but the person at this
+machine can start a pairing. `kura sync pair` says to start `kura serve --sync`
+when the socket is missing. The same socket is how it reaches a server the Mac
+app or the TUI started.
+
+The socket also serves everything the Mac app's Devices pane does:
+`GET /sync/device` and `GET /sync/devices` (each paired device with its last
+sync and last error), `DELETE /sync/devices/{fingerprint}`, `GET /sync/nearby`,
+`POST /sync/pairing` (open a window and get the code), `POST /sync/pair`
+(`{address, code}`), and `POST /sync/now`, which runs a round, waits for it to
+finish and returns the devices. Errors use the same `{code, message}` body as
+the rest of the API. When it's ready, the server prints one line for the app to
+read, `kura-server ready {"url": ..., "sync": {"control": <socket>}}`, or
+`{"off": <why>}` in place of `control`.
 
 **Unpaired devices** get nothing from the sync port but `/pair/hello` and
 `/pair/confirm`, and those answer only while a window is open. Everything under
@@ -444,24 +454,33 @@ missing. The same socket is how it reaches a server the Mac app started.
 |---|---|
 | `kura sync pair` | Opens a pairing window on this device and shows the code |
 | `kura sync pair <address>` | Pairs with the device at `address`, asking for its code |
-| `kura sync devices` | Shows this device and the ones it's paired with |
+| `kura sync pair <name>` | Pairs with a nearby device by the name it announces |
+| `kura sync devices` | Shows this device, the ones it's paired with, and Kura devices nearby |
 | `kura sync unpair <device>` | Stops trusting a device, named by its name or the start of its fingerprint (4 hex digits or more) |
 | `kura sync pull <device or address>` | Pulls from a paired device. A name or fingerprint prefix connects to the address kept for that device, and only that device may answer. An address connects to any paired device |
+| `kura sync repair <device>` | Gives up this library's copy of a device's history for the other device's, then pulls. For a library restored from a backup or copied |
+| `kura sync status` | Shows this library's sync ID and what it holds from each device |
 
 **Tailscale.** Trusting a peer because `tailscale whois` names the same login
 as this device is later work. Until then Tailscale peers pair like any other.
 
 ## Who runs sync
 
-- **Mac.** The app's `kura-server` child gets `--sync`. Settings lists peers
-  and shows when each one last synced.
-- **Linux.** Run `kura serve --sync`. A service file for it comes later.
+- **Mac.** The app's `kura-server` child gets `--sync`, so the Mac syncs while
+  the app is open. Settings has a **Devices** pane: this Mac's name and
+  fingerprint, each paired device with when it last synced or why it can't,
+  Sync Now, Unpair, the devices nearby with Pair…, and Show a Code.
+- **Linux.** `kura tui` syncs while it's open and shows how sync is going in
+  its footer. `kura pick` never syncs. `kura serve --sync` does the same
+  without the TUI. Nothing runs sync in the background on Linux, by choice: no
+  service and no daemon. If another Kura already holds the sync port, the TUI
+  says sync is off and works as usual.
 - **The loop.** With `--sync`, the server pulls from every paired device when
   it starts and then every minute, one device at a time. It reads `paired.json`
   each round, so pairing and unpairing take effect without a restart. A device
   that fails is tried again after 1, 2, 4 and 8 minutes, then every 15, and a
   success resets that. The server prints a line when a pull applied something,
-  and one when a device starts failing. It never runs `kura sync repair`: when
+  when a device starts failing, and when it works again. It never runs `kura sync repair`: when
   a device needs it, the line says so, and the server keeps backing off.
 - **By hand.** `kura sync pull <device>` pulls once, and `kura sync status`
   shows this library's ID and what it holds from each device. `kura serve`
@@ -540,26 +559,25 @@ After the review, ops became hash-chained (scuttle-sync's `hash` module), so
 two copies of one replica that stamp different edits identically are caught.
 Ed25519 signatures were tried and removed: among the user's own devices they
 protected against nothing the model could find, and they made debug test runs
-150 times slower. Two
-pulls that start at once no longer race to write the backup before the first
+150 times slower. Two pulls that start at once no longer race to write the
+backup before the first sync.
+
+### Phase 3: Pairing, discovery and syncing by itself on one Wi-Fi
+
+**Done.** Device keys and TLS with pinned certificates, the 6-digit pairing
+flow, mDNS announcing and browsing, the pull loop with backoff, the control
+socket, the Mac app's Devices pane, and the TUI syncing while it's open.
+
+Checked between the Mac and arsene on throwaway libraries: they found each
+other with Tailscale off, paired from the Devices pane's API with the code,
+and each side's edits reached the other within a minute with no command run.
+The real libraries haven't been paired yet; each side backs up before its first
 sync.
 
-### Phase 3: Tailscale sync between the Mac and arsene
+### Phase 4: Tailscale
 
-The sync listener with `whois` auth, Tailscale discovery and
-pokes. The Mac app passes `--sync` and lists peers in Settings.
-
-**Done when:** a meme added on arsene shows up in the Mac app within seconds,
-and a tag changed on the Mac shows up when arsene runs `kura list`. Both real
-libraries are merged, 17 images and 14, with backups taken first.
-
-### Phase 4: LAN discovery and pairing
-
-mDNS advertising and browsing, the 6-digit pairing flow, and TLS with pinned
-certificates.
-
-**Done when:** with Tailscale off on both, the two devices find each other,
-pair once, and sync.
+Trusting a device because `tailscale whois` names the same login, finding peers
+through `tailscale status`, and pokes, so devices on different networks sync.
 
 ### Phase 5: Send to a device, like LocalSend
 
