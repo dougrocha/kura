@@ -46,6 +46,10 @@ mac:
 bundle:
     mac/bundle.sh
 
+# Make a local signing certificate once, so macOS keeps Kura's firewall and Local Network permissions across builds
+signing-identity:
+    mac/signing-identity.sh
+
 # Build and open Kura.app on this environment's library
 app: bundle
     open -n {{ if env == "dev" { "--env KURA_LIBRARY='" + dev_library + "' --env KURA_CONFIG='" + dev_library / "config.toml" + "' " } else { "" } }}mac/build/Kura.app

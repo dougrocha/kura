@@ -15,8 +15,14 @@ cp target/release/kura-server "$app/Contents/MacOS/kura-server"
 build=$(date +%Y%m%d%H%M%S)
 sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" mac/Info.plist > "$app/Contents/Info.plist"
 
+# A stable identity keeps the firewall and Local Network permissions across
+# builds; `just signing-identity` makes one. Without it, sign ad hoc.
+identity=-
+if security find-certificate -c "Kura Local Signing" >/dev/null 2>&1; then
+    identity="Kura Local Signing"
+fi
 # Inside out: the nested binary first, then the app.
-codesign --force --options runtime --timestamp=none --sign - "$app/Contents/MacOS/kura-server"
-codesign --force --options runtime --timestamp=none --sign - "$app"
+codesign --force --options runtime --timestamp=none --sign "$identity" "$app/Contents/MacOS/kura-server"
+codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
 codesign --verify --strict --verbose=1 "$app"
 echo "built $app ($version)"
