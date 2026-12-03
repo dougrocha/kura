@@ -94,6 +94,11 @@ just install    # build Kura.app and install it into /Applications
 The installed app uses your real library and runs its own server, so you
 don't need `just serve`. Run `just install` again after changing the code.
 
+Run `just signing-identity` once on a Mac. It puts a local signing
+certificate in your login keychain, and builds sign with it. Then macOS keeps
+the firewall and Local Network permissions across builds. Without it, each
+build is signed ad hoc and macOS asks again.
+
 While working on the app:
 
 - `just mac` runs it from source on the current environment's library.
