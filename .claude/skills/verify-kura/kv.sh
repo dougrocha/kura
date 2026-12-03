@@ -143,14 +143,29 @@ PY
   echo "$path"
 }
 
-cmd_tui() { # tui <name>: run `kura tui` on an instance's library in a private tmux server and network namespace
-  need_run; local name="${1:-a}" d; d="$(dir_of "$name")"; load "$d"
+cmd_tui() { # tui <name>: run `kura tui` on an instance's library in a new Rex tab, in its own network namespace
+  need_run; local name="${1:-a}" d block; d="$(dir_of "$name")"; load "$d"
   # The TUI always starts sync on 0.0.0.0:7879 (the user's real port) and, with the config's default, may use
-  # Tailscale. An unshared network namespace has only its own loopback, so it cannot reach either.
-  # A private tmux server (-L, no user config) keeps the user's tmux sessions, hooks and keys out of it.
-  tmux -L "kv-$KV_RUN" -f /dev/null new-session -d -s "$name" -x 120 -y 40 \
-    "exec unshare -Un --map-user=$(id -u) --map-group=$(id -g) sh -c 'ip link set lo up; exec env KURA_CONFIG=\"$KV_CONFIG\" KURA_STATE=\"$KV_STATE\" \"$KURA\" --library \"$KV_LIBRARY\" tui'"
-  echo "TUI up. Drive it: tmux -L kv-$KV_RUN send-keys -t $name <keys>   Read it: tmux -L kv-$KV_RUN capture-pane -p -t $name"
+  # Tailscale. An unshared network namespace has only its own loopback, so it can reach neither.
+  block="$(rex run --focus=false --shell=none -- unshare -Un --map-user="$(id -u)" --map-group="$(id -g)" \
+    sh -c "ip link set lo up; exec env KURA_CONFIG='$KV_CONFIG' KURA_STATE='$KV_STATE' '$KURA' --library '$KV_LIBRARY' tui")"
+  echo "$block" > "$d/tui-block"
+  echo "TUI up in Rex $block. Keys: kv.sh keys $name <key>...   Screen: kv.sh screen $name"
+}
+
+cmd_keys() { # keys <name> <key>...: press keys in an instance's TUI (rex send-key names: down, enter, esc, ctrl+c, /, q)
+  need_run; local name="${1:-a}" d; d="$(dir_of "$name")"; shift
+  rex send-key -b "$(<"$d/tui-block")" "$@"
+}
+
+cmd_type() { # type <name> <text>: type text into an instance's TUI
+  need_run; local name="${1:-a}" d; d="$(dir_of "$name")"; shift
+  rex send -b "$(<"$d/tui-block")" "$*"
+}
+
+cmd_screen() { # screen <name>: print an instance's TUI screen
+  need_run; local name="${1:-a}" d; d="$(dir_of "$name")"
+  rex capture -b "$(<"$d/tui-block")" --trim
 }
 
 cmd_down() { # down: stop every instance of this run, remove scratch, keep evidence
@@ -169,7 +184,11 @@ cmd_down() { # down: stop every instance of this run, remove scratch, keep evide
       echo "kv: pid $(<"$d/pid") in $d is not this run's server; leaving it alone" >&2
     fi
   done
-  tmux -L "kv-$KV_RUN" kill-server 2>/dev/null && echo "stopped tmux server kv-$KV_RUN" || true
+  local blk
+  for blk in "$(scratch)"/*/tui-block; do
+    [[ -f "$blk" ]] || continue
+    rex block close "$(<"$blk")" >/dev/null 2>&1 && echo "closed Rex tab $(<"$blk")" || true
+  done
   case "$(scratch)" in /tmp/kv-?*) rm -rf "$(scratch)" ;; *) die "refusing to remove $(scratch)" ;; esac
   echo "removed $(scratch); evidence kept in $(evidence)"
 }
@@ -181,7 +200,10 @@ case "${1:-}" in
   cli) shift; cmd_cli "$@" ;;
   ctl) shift; cmd_ctl "$@" ;;
   tui) shift; cmd_tui "$@" ;;
+  keys) shift; cmd_keys "$@" ;;
+  type) shift; cmd_type "$@" ;;
+  screen) shift; cmd_screen "$@" ;;
   png) shift; cmd_png "$@" ;;
   down) cmd_down ;;
-  *) sed -n '2,4p' "$0"; echo "usage: kv.sh build | up [name] [--sync] | doctor [name] | cli <name> <kura args> | ctl <name> <METHOD> <path> [json] | tui <name> | png <path> <seed> | down"; exit 2 ;;
+  *) sed -n '2,4p' "$0"; echo "usage: kv.sh build | up [name] [--sync] | doctor [name] | cli <name> <kura args> | ctl <name> <METHOD> <path> [json] | tui <name> | keys <name> <key>... | type <name> <text> | screen <name> | png <path> <seed> | down"; exit 2 ;;
 esac

@@ -54,7 +54,7 @@ It checks: the pid is the server this run started, the HTTP port is not the user
 - CLI: `$KV cli <name> <kura args>`, for example `$KV cli a add pic.png -n alpha -t cat`, `$KV cli a list`, `$KV cli a sync pull <addr>`.
 - HTTP: `curl -s "$KV_URL/images"` after `source /tmp/kv-$KV_RUN/<name>/env`. Routes: `/health`, `/images`, `/images/{id}`, `/search?q=`, `/tags`, `/events` (see `kura-server/src/routes.rs`).
 - Control socket: `$KV ctl <name> <METHOD> <path> [json]`, for example `$KV ctl a POST /sync/pairing`. Routes are in `kura-server/src/control.rs`.
-- TUI: `$KV tui <name>`, then `tmux -L kv-$KV_RUN send-keys -t <name> ...` and `capture-pane -p`. It runs in a private tmux server, so the user's tmux is not involved.
+- TUI: `$KV tui <name>` opens it in a new Rex tab without taking focus. Then `$KV keys <name> down`, `$KV type <name> cat` and `$KV screen <name>`. See features/tui.md.
 
 The per-feature recipes, with real commands and expected output, are in `features/`:
 
@@ -77,14 +77,14 @@ A proof is the action and the resulting state, from the real user path:
 - Save each command with its output and exit code, for example `{ echo '$ kura list'; $KV cli a list; echo "exit=$?"; } | tee -a "$E/transcript.txt"`.
 - For an effect, add a second, read-only view of the stored result: the same data over HTTP (`curl "$KV_URL/images"`), the library's file on disk (`ls "$KV_LIBRARY"/pictures`), or `kura sync status`.
 - For sync, show both sides before, after the pull, and equal at the end.
-- For the TUI, save `tmux capture-pane -p` output (text), not only the last screen.
+- For the TUI, save `$KV screen <name>` output (text) after each step, not only the last screen.
 - Do not use test-only endpoints or write the database directly. Mocks are not needed: nothing here talks to an outside service, except `kura add <url>` and `POST /imports`, which fetch from the network (use file paths instead).
 - A recipe that cannot reach its precondition is reported as failed with the reason. Never weaken it to pass.
 
 ## Cleanup
 
 ```sh
-$KV down      # stops this run's servers and tmux server, removes /tmp/kv-<run>/, keeps /tmp/kura-verify/<run>/
+$KV down      # stops this run's servers, closes its Rex TUI tabs, removes /tmp/kv-<run>/, keeps /tmp/kura-verify/<run>/
 ```
 
 Run it after every attempt, including failed ones, so no instance or port is stranded. Afterwards confirm: the evidence folder still exists (`eza -la /tmp/kura-verify/$KV_RUN`), `/tmp/kv-$KV_RUN` is gone, and `ss -ltnp` shows no listener owned by a pid from your run. `down` leaves a pid alone, with a message, if its command line is not this run's server.
@@ -100,7 +100,8 @@ Run it after every attempt, including failed ones, so no instance or port is str
 | `doctor [name]` | read-only health and isolation check, exit 0 only when OK |
 | `cli <name> <args>` | run `kura` against that instance's library, state and config |
 | `ctl <name> <METHOD> <path> [json]` | call that instance's sync control socket |
-| `tui <name>` | `kura tui` in tmux, in an isolated network namespace |
+| `tui <name>` | `kura tui` in a new Rex tab, in an isolated network namespace |
+| `keys <name> <key>...` / `type <name> <text>` / `screen <name>` | press keys in, type into, or read that TUI |
 | `png <path> <seed>` | write a unique test PNG |
 | `down` | stop what this run started, remove scratch, keep evidence |
 
