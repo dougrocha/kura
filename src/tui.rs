@@ -14,7 +14,7 @@ use kura_core::{
     ThumbSize,
 };
 
-use crate::image_protocol_cache::ImageProtocolCache;
+use crate::{image_protocol_cache::ImageProtocolCache, live_sync::SyncNote};
 
 pub enum Action {
     Rename { hash: ImageHash, new_name: String },
@@ -38,6 +38,8 @@ pub struct KuraApp {
     coverage: Coverage,
     seq: ChangeSeq,
     search_error: Option<String>,
+    sync_notes: Option<UnboundedReceiver<SyncNote>>,
+    sync_note: Option<SyncNote>,
     scroll_list: ScrollList,
 
     search_input: Option<TextInput>,
@@ -84,6 +86,8 @@ impl KuraApp {
             coverage: results.coverage,
             seq: results.seq,
             search_error: None,
+            sync_notes: None,
+            sync_note: None,
             scroll_list,
             search_input: None,
             search_query: String::new(),
@@ -104,6 +108,13 @@ impl KuraApp {
 
         app.load_selected_image();
         Ok(app)
+    }
+
+    /// Shows what sync reports in the footer. Synced images reach the list
+    /// through the refresh every tick already does.
+    pub fn with_sync(mut self, notes: Option<UnboundedReceiver<SyncNote>>) -> Self {
+        self.sync_notes = notes;
+        self
     }
 
     fn load_selected_image(&mut self) {
@@ -340,6 +351,9 @@ impl App for KuraApp {
             }
             Event::Tick => {
                 self.rename_error = None;
+                while let Some(note) = self.sync_notes.as_mut().and_then(|notes| notes.try_recv().ok()) {
+                    self.sync_note = Some(note);
+                }
                 let selected_hash = self.selected().map(|img| img.hash().to_string());
                 while let Ok((hash, protocol)) = self.proto_rx.try_recv() {
                     if selected_hash.as_deref() == Some(hash.as_str()) {
@@ -428,13 +442,18 @@ impl App for KuraApp {
             format!("Images {}/{}  /{}  [Esc] clear", self.hits.len(), self.coverage.images, self.search_query)
         };
 
-        let footer = if let Some(error) = &self.search_error {
-            Line::from(Span::styled(error.as_str(), Style::default().fg(Color::Red)))
-        } else if self.coverage.unread > 0 {
-            Line::from(Span::styled(format!("{} not read yet", self.coverage.unread), DIM))
-        } else {
-            Line::from("")
-        };
+        // The pane is narrow, so what is cut off last comes first: a search error, then sync, then the unread count.
+        let mut parts = Vec::new();
+        if let Some(error) = &self.search_error {
+            parts.push(Span::styled(error.as_str(), Style::default().fg(Color::Red)));
+        }
+        if let Some(note) = &self.sync_note {
+            parts.push(Span::styled(note.text(), DIM));
+        }
+        if self.search_error.is_none() && self.coverage.unread > 0 {
+            parts.push(Span::styled(format!("{} not read yet", self.coverage.unread), DIM));
+        }
+        let footer = Line::from(parts.into_iter().flat_map(|part| [Span::raw("  "), part]).skip(1).collect::<Vec<_>>());
 
         let list = List::new(items)
             .block(Block::default().borders(Borders::ALL).title(list_title).title_bottom(footer))

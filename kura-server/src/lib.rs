@@ -54,6 +54,7 @@ use std::{
 
 use axum::Router;
 use kura_core::{Library, LibraryPaths};
+use tokio::sync::broadcast::error::RecvError;
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct ServeArgs {
@@ -102,38 +103,44 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     }
     let mut app = router(library.clone());
     // Held until the server stops: dropping it takes this device off the network.
-    let mut announced = None;
     let mut syncing = None;
     if args.sync {
         // Sync failing to start, say because another Kura holds the port,
         // leaves the library itself served: the app still works without it.
         let started = match device::Device::open(&device_dir) {
-            Ok(device) => sync::listen(args.sync_bind, &device, library.clone()).await.map(|server| (device, server)),
+            Ok(device) => {
+                sync::start(library.clone(), device, args.sync_bind, Duration::from_secs(args.sync_every)).await
+            }
             Err(e) => Err(e),
         };
         match started {
-            Ok((device, server)) => {
+            Ok(started) => {
                 println!(
                     "kura-server: sync on {} for paired devices, as {} ({})",
-                    server.address,
-                    device.key.name(),
-                    device.key.fingerprint().short()
+                    started.address(),
+                    started.name(),
+                    started.short()
                 );
-                println!("kura-server: sync control at {}", server.control.display());
-                // Nobody else can reach a loopback address, so there is no one to tell.
-                // Discovery is a convenience: devices can still be reached by address without it.
-                if !server.address.ip().is_loopback() {
-                    match discover::announce(&device, server.address.port()).await {
-                        Ok(announcement) => announced = Some(announcement),
-                        Err(e) => eprintln!("kura-server: devices nearby can't find this one: {e}"),
-                    }
+                println!("kura-server: sync control at {}", started.control().display());
+                if let Some(e) = started.not_announced() {
+                    eprintln!("kura-server: devices nearby can't find this one: {e}");
                 }
-                syncing = Some(tokio::spawn(sync::keep_in_sync(
-                    library,
-                    device,
-                    Duration::from_secs(args.sync_every),
-                    server.status,
-                )));
+                let mut events = started.events();
+                tokio::spawn(async move {
+                    loop {
+                        match events.recv().await {
+                            Ok(sync::SyncEvent::Synced { device, edits, files }) => {
+                                println!("kura-server: synced with {device}: {edits} edit(s), {files} file(s)");
+                            }
+                            Ok(sync::SyncEvent::Failing { device, why }) => {
+                                eprintln!("kura-server: can't sync with {device}: {why}");
+                            }
+                            Err(RecvError::Lagged(_)) => {}
+                            Err(RecvError::Closed) => break,
+                        }
+                    }
+                });
+                syncing = Some(started);
             }
             Err(e) => eprintln!("kura-server: sync is off: {e}"),
         }
@@ -144,10 +151,7 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
         app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
     }
     axum::serve(listener, app).await?;
-    if let Some(syncing) = syncing {
-        syncing.abort();
-    }
-    drop(announced);
+    drop(syncing);
     Ok(())
 }
 
