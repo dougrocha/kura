@@ -27,6 +27,7 @@ final class LibraryModel {
     private(set) var config: KuraConfig?
     private(set) var configError: String?
     private(set) var serverStartedAt: Date?
+    private(set) var sync = SyncStatus.unknown
 
     @ObservationIgnored private let server = ServerProcess()
     @ObservationIgnored private var copyGeneration = 0
@@ -46,6 +47,7 @@ final class LibraryModel {
         server.onUnexpectedExit = { [weak self] message in
             self?.client = nil
             self?.serverStartedAt = nil
+            self?.sync = .unknown
             self?.isLive = false
             self?.error = message
         }
@@ -292,10 +294,12 @@ final class LibraryModel {
         do {
             if let raw = environment["KURA_URL"], let url = URL(string: raw) {
                 client = KuraClient(baseURL: url)
+                sync = .off("Kura is connected to a server it didn't start.")
             } else {
                 let library = environment["KURA_LIBRARY"].flatMap { $0.isEmpty ? nil : $0 }
                 client = KuraClient(baseURL: try await server.start(library: library, sync: true))
                 serverStartedAt = .now
+                sync = server.syncStatus
             }
             await load()
             await refreshConfig()
@@ -325,6 +329,7 @@ final class LibraryModel {
         server.stop()
         client = nil
         serverStartedAt = nil
+        sync = .unknown
         isLive = false
         error = nil
         replaceImages([])
