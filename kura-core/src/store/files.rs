@@ -157,20 +157,26 @@ impl Layout {
     /// Hard-link every stored picture into `dir`, so a backup of the database
     /// keeps the files its rows point at after a sync removes them.
     pub(crate) async fn link_images_into(&self, dir: &Path) -> Result<()> {
-        tokio::fs::create_dir_all(dir).await.internal("backing up the pictures")?;
-        for (hash, extension) in self.scan().await?.stored {
-            let name = format!("{hash}.{extension}");
-            let (from, to) = (self.pictures.join(&name), dir.join(&name));
-            match tokio::fs::hard_link(&from, &to).await {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                // Another filesystem can't hard-link: copy instead.
-                Err(_) => {
-                    tokio::fs::copy(&from, &to).await.internal("backing up the pictures")?;
+        let stored = self.scan().await?.stored;
+        let dir = dir.to_owned();
+        let from: Vec<PathBuf> = stored.iter().map(|(hash, extension)| self.image_path(hash, extension)).collect();
+        tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&dir).internal("backing up the pictures")?;
+            for from in from {
+                let to = dir.join(from.file_name().expect("a picture path ends in its file name"));
+                match std::fs::hard_link(&from, &to) {
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    // Another filesystem can't hard-link: copy instead.
+                    Err(_) => {
+                        std::fs::copy(&from, &to).internal("backing up the pictures")?;
+                    }
+                    Ok(()) => {}
                 }
-                Ok(()) => {}
             }
-        }
-        Ok(())
+            Ok(())
+        })
+        .await
+        .internal("backing up the pictures")?
     }
 
     /// Make a rename durable.
@@ -242,9 +248,7 @@ impl LockGuard {
             Err(TryLockError::Error(e)) => Err(e).internal("locking library"),
         }
     }
-}
 
-impl LockGuard {
     /// Waits for its turn, then holds the lock alone. Opening a library takes it, so
     /// processes opening one together migrate it one at a time: SQLite has no
     /// migration lock of its own for sqlx to use.

@@ -9,8 +9,6 @@ final class ServerProcess {
 
     private var process: Process?
     private var stdin: Pipe?
-    /// What the server printed about sync before it started listening.
-    private(set) var syncStatus = SyncStatus.unknown
     var onUnexpectedExit: ((String) -> Void)?
 
     static func binary() -> URL? {
@@ -20,12 +18,13 @@ final class ServerProcess {
         return Bundle.main.url(forAuxiliaryExecutable: "kura-server")
     }
 
-    /// Starts the server. With `sync`, it also serves sync to paired devices
-    /// on port 7879; tests leave it off so they never touch that port or this
-    /// Mac's device key.
-    func start(library: String?, sync: Bool = false) async throws -> URL {
+    /// Starts the server, and returns its address and what it printed about
+    /// sync before it started listening. With `sync`, it also serves sync to
+    /// paired devices on port 7879; tests leave it off so they never touch that
+    /// port or this Mac's device key.
+    func start(library: String?, sync: Bool = false) async throws -> (url: URL, sync: SyncStatus) {
         stop()
-        syncStatus = .unknown
+        var syncStatus = SyncStatus.unknown
         guard let binary = Self.binary() else {
             throw Failure(message: "Can't find the kura server. Build the app with `just bundle`, or set KURA_BIN.")
         }
@@ -59,7 +58,7 @@ final class ServerProcess {
                 let url = URL(string: String(line[range.upperBound...]))
             {
                 if syncStatus == .unknown { syncStatus = .off("This Kura server can't sync.") }
-                return url
+                return (url, syncStatus)
             }
             log.append(line)
         }

@@ -134,6 +134,13 @@ async fn select_images(executor: impl SqliteExecutor<'_>, q: Query<'_>) -> Resul
     .collect()
 }
 
+/// `path` with `suffix` appended to its last component, as text.
+fn with_suffix(path: &Path, suffix: impl AsRef<std::ffi::OsStr>) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
 fn is_unique_violation(err: &sqlx::Error) -> bool {
     err.as_database_error().is_some_and(|e| e.is_unique_violation())
 }
@@ -153,20 +160,14 @@ impl Store {
     /// Back up the database, and link the pictures beside it, once. The
     /// pictures go first: the database copy is what marks the backup done.
     pub(crate) async fn backup_once(&self, suffix: &str, layout: &files::Layout) -> Result<()> {
-        let mut target = self.path.clone().into_os_string();
-        target.push(format!(".{suffix}"));
-        let target = std::path::PathBuf::from(target);
+        let target = with_suffix(&self.path, format!(".{suffix}"));
         if target.exists() {
             return Ok(());
         }
-        let mut pictures = target.clone().into_os_string();
-        pictures.push(".pictures");
-        layout.link_images_into(std::path::Path::new(&pictures)).await?;
-        let mut partial = target.clone().into_os_string();
+        layout.link_images_into(&with_suffix(&target, ".pictures")).await?;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        partial.push(format!(".{}-{n}.partial", std::process::id()));
-        let partial = std::path::PathBuf::from(partial);
+        let partial = with_suffix(&target, format!(".{}-{n}.partial", std::process::id()));
         let text = partial.to_str().ok_or_else(|| internal("backing up", "the database path isn't UTF-8"))?.to_owned();
         let made =
             sqlx::query("VACUUM INTO ?").bind(text).execute(&self.pool).await.internal("backing up the database");

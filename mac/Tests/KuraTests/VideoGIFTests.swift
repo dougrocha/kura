@@ -86,7 +86,7 @@ struct VideoGIFTests {
             server.stop()
             try? FileManager.default.removeItem(at: folder)
         }
-        let client = KuraClient(baseURL: try await server.start(library: folder.appending(path: "lib").path))
+        let client = KuraClient(baseURL: try await server.start(library: folder.appending(path: "lib").path).url)
         let video = try await Self.mp4(seconds: 1, width: 160, height: 120)
         let clip = folder.appending(path: "dancing cat.mp4")
         try FileManager.default.moveItem(at: video, to: clip)

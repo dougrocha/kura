@@ -25,28 +25,21 @@ struct PairedDevice: Decodable, Equatable, Identifiable, Sendable {
     let name: String
     let fingerprint: String
     let short: String
-    let pairedAt: String
-    let address: String?
-    let lastSynced: String?
+    let lastSynced: Date?
     let lastError: String?
 
     var id: String { fingerprint }
-    var syncedAt: Date? { lastSynced.flatMap(Self.date) }
 
-    /// RFC 3339, with or without a fractional second.
-    static func date(_ text: String) -> Date? {
-        let plain = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: text) ?? plain.date(from: text)
-    }
-
-    /// "Synced 2 minutes ago", for a row's detail line.
-    static func synced(_ date: Date, now: Date = .now) -> String {
-        if abs(now.timeIntervalSince(date)) < 10 { return "Synced just now" }
+    @MainActor private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return "Synced " + formatter.localizedString(for: date, relativeTo: now)
+        return formatter
+    }()
+
+    /// "Synced 2 minutes ago", for a row's detail line.
+    @MainActor static func synced(_ date: Date, now: Date = .now) -> String {
+        if abs(now.timeIntervalSince(date)) < 10 { return "Synced just now" }
+        return "Synced " + relative.localizedString(for: date, relativeTo: now)
     }
 }
 
@@ -65,54 +58,32 @@ struct PairingCode: Decodable, Equatable, Sendable {
     let seconds: Int
 }
 
-struct SyncControlError: LocalizedError, Equatable, Sendable {
-    let message: String
-    var status: Int?
-    var errorDescription: String? { message }
-}
-
 struct HTTPResponse: Equatable, Sendable {
     let status: Int
     let body: Data
 
-    /// Splits a whole HTTP/1.1 response, read until the connection closed,
-    /// into its status and body. A chunked body is joined back together.
-    static func parse(_ raw: Data) throws -> HTTPResponse {
+    /// The status and body in `raw`, or nil while `raw` is short of the whole
+    /// answer: the head, then as many body bytes as its `Content-Length` says.
+    /// The server sends one with every body.
+    static func parse(_ raw: Data) throws -> HTTPResponse? {
         let bytes = [UInt8](raw)
-        let separator: [UInt8] = [13, 10, 13, 10]
-        guard let end = bytes.firstRange(of: separator) else {
-            throw SyncControlError(message: "The sync server sent an incomplete answer.")
-        }
+        guard let end = bytes.firstRange(of: [13, 10, 13, 10]) else { return nil }
         let head = String(decoding: bytes[..<end.lowerBound], as: UTF8.self)
         var lines = head.components(separatedBy: "\r\n")
         let statusLine = lines.removeFirst().split(separator: " ")
         guard statusLine.count >= 2, statusLine[0].hasPrefix("HTTP/"), let status = Int(statusLine[1]) else {
-            throw SyncControlError(message: "The sync server sent something that isn't HTTP.")
+            throw KuraError(code: "bad_response", message: "The sync server sent something that isn't HTTP.")
         }
-        let chunked = lines.contains {
-            let header = $0.lowercased()
-            return header.hasPrefix("transfer-encoding:") && header.contains("chunked")
+        let length = lines.lazy.compactMap { line -> Int? in
+            guard let value = line.lowercased().after("content-length:") else { return nil }
+            return Int(value)
+        }.first
+        if length == nil, status == 204 { return HTTPResponse(status: status, body: Data()) }
+        guard let length else {
+            throw KuraError(code: "bad_response", message: "The sync server sent an answer the app can't read.")
         }
-        let rest = Array(bytes[end.upperBound...])
-        return HTTPResponse(status: status, body: Data(chunked ? try unchunk(rest) : rest))
-    }
-
-    private static func unchunk(_ bytes: [UInt8]) throws -> [UInt8] {
-        let crlf: [UInt8] = [13, 10]
-        let broken = SyncControlError(message: "The sync server sent a damaged answer.")
-        var body: [UInt8] = []
-        var position = 0
-        while true {
-            guard let eol = bytes[position...].firstRange(of: crlf) else { throw broken }
-            let sizeText = String(decoding: bytes[position..<eol.lowerBound], as: UTF8.self)
-                .split(separator: ";").first.map(String.init) ?? ""
-            guard let size = Int(sizeText.trimmingCharacters(in: .whitespaces), radix: 16) else { throw broken }
-            position = eol.upperBound
-            if size == 0 { return body }
-            guard position + size <= bytes.count else { throw broken }
-            body += bytes[position..<position + size]
-            position += size + crlf.count
-        }
+        let body = bytes[end.upperBound...]
+        return body.count < length ? nil : HTTPResponse(status: status, body: Data(body.prefix(length)))
     }
 }
 
@@ -142,8 +113,10 @@ struct SyncControl: Sendable {
         try await send("POST", "/sync/pair", body: ["address": address, "code": code])
     }
 
+    /// A device that is already gone counts as unpaired.
     func unpair(_ fingerprint: String) async throws {
-        _ = try await request("DELETE", "/sync/devices/\(fingerprint)")
+        let response = try await exchange("DELETE", "/sync/devices/\(fingerprint)")
+        if response.status != 404 { try KuraClient.check(response.body, status: response.status) }
     }
 
     func syncNow() async throws {
@@ -152,34 +125,30 @@ struct SyncControl: Sendable {
 
     private struct Paired: Decodable { let paired: [PairedDevice] }
     private struct Found: Decodable { let nearby: [NearbyDevice] }
-    private struct Failure: Decodable { let error: String }
 
     private func send<T: Decodable>(
         _ method: String, _ path: String, as type: T.Type = T.self, body: [String: String]? = nil
     ) async throws -> T {
         let response = try await request(method, path, body: body)
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
         do {
-            return try decoder.decode(T.self, from: response.body)
+            return try KuraClient.decoder.decode(T.self, from: response.body)
         } catch {
-            throw SyncControlError(message: "The sync server sent an answer the app doesn't understand.")
+            throw KuraError(code: "bad_response", message: "The sync server sent an answer the app doesn't understand.")
         }
     }
 
     private func request(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> HTTPResponse {
+        let response = try await exchange(method, path, body: body)
+        try KuraClient.check(response.body, status: response.status)
+        return response
+    }
+
+    private func exchange(_ method: String, _ path: String, body: [String: String]? = nil) async throws -> HTTPResponse {
         let payload = try body.map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
         var head = "\(method) \(path) HTTP/1.1\r\nHost: kura\r\nConnection: close\r\nAccept: application/json\r\n"
         if body != nil { head += "Content-Type: application/json\r\n" }
         head += "Content-Length: \(payload.count)\r\n\r\n"
-
-        let raw = try await Exchange(socket: socket, timeout: timeout).run(Data(head.utf8) + payload)
-        let response = try HTTPResponse.parse(raw)
-        guard response.status < 400 else {
-            let message = (try? JSONDecoder().decode(Failure.self, from: response.body))?.error
-            throw SyncControlError(message: message ?? "The sync server answered with status \(response.status).", status: response.status)
-        }
-        return response
+        return try await Exchange(socket: socket, timeout: timeout).run(Data(head.utf8) + payload)
     }
 }
 
@@ -190,14 +159,14 @@ private final class Exchange: @unchecked Sendable {
     private let queue = DispatchQueue(label: "kura.sync-control")
     private let timeout: TimeInterval
     private var received = Data()
-    private var continuation: CheckedContinuation<Data, Error>?
+    private var continuation: CheckedContinuation<HTTPResponse, Error>?
 
     init(socket: String, timeout: TimeInterval) {
         connection = NWConnection(to: .unix(path: socket), using: .tcp)
         self.timeout = timeout
     }
 
-    func run(_ request: Data) async throws -> Data {
+    func run(_ request: Data) async throws -> HTTPResponse {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async {
@@ -205,7 +174,7 @@ private final class Exchange: @unchecked Sendable {
                     self.connection.stateUpdateHandler = { state in self.changed(to: state, request: request) }
                     self.connection.start(queue: self.queue)
                     self.queue.asyncAfter(deadline: .now() + self.timeout) {
-                        self.finish(.failure(SyncControlError(message: "The sync server didn't answer.")))
+                        self.finish(.failure(KuraError(code: "no_answer", message: "The sync server didn't answer.")))
                     }
                 }
             }
@@ -223,13 +192,7 @@ private final class Exchange: @unchecked Sendable {
             receive()
         case .waiting(let error), .failed(let error):
             // A socket nobody listens on waits for someone to, and the app wants an answer now.
-            // Closing the connection also fails it, sometimes before the last bytes are
-            // delivered, so whatever arrived by then is the answer.
-            if received.isEmpty {
-                finish(.failure(SyncControlError(message: "Can't reach the sync server (\(error.localizedDescription)).")))
-            } else {
-                finish(.success(received))
-            }
+            finish(.failure(KuraError(code: "unreachable", message: "Can't reach the sync server (\(error.localizedDescription)).")))
         default:
             break
         }
@@ -240,15 +203,23 @@ private final class Exchange: @unchecked Sendable {
             if let data { self.received.append(data) }
             if let error {
                 self.finish(.failure(error))
-            } else if complete {
-                self.finish(.success(self.received))
-            } else {
-                self.receive()
+                return
+            }
+            do {
+                if let response = try HTTPResponse.parse(self.received) {
+                    self.finish(.success(response))
+                } else if complete {
+                    self.finish(.failure(KuraError(code: "bad_response", message: "The sync server hung up before it finished answering.")))
+                } else {
+                    self.receive()
+                }
+            } catch {
+                self.finish(.failure(error))
             }
         }
     }
 
-    private func finish(_ result: Result<Data, Error>) {
+    private func finish(_ result: Result<HTTPResponse, Error>) {
         guard let continuation else { return }
         self.continuation = nil
         connection.cancel()

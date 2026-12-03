@@ -31,7 +31,6 @@ final class DevicesModel {
     private(set) var paired: [PairedDevice] = []
     private(set) var nearby: [NearbyDevice] = []
     private(set) var isBrowsing = false
-    private(set) var hasBrowsed = false
     private(set) var isSyncing = false
     private(set) var error: String?
 
@@ -56,7 +55,6 @@ final class DevicesModel {
         defer { isBrowsing = false }
         do {
             nearby = try await control.nearby().filter { !$0.paired }
-            hasBrowsed = true
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription
@@ -80,13 +78,12 @@ final class DevicesModel {
     func unpair(_ device: PairedDevice) async {
         do {
             try await control.unpair(device.fingerprint)
-        } catch let failure as SyncControlError where failure.status == 404 {
-            // Already gone; the refresh below shows that.
         } catch {
             self.error = error.localizedDescription
         }
-        await refresh()
-        await browse()
+        async let refreshed: Void = refresh()
+        async let browsed: Void = browse()
+        _ = await (refreshed, browsed)
     }
 
     func pair(_ device: NearbyDevice, code: String) async throws {
@@ -94,10 +91,6 @@ final class DevicesModel {
         _ = try await control.pair(address: device.address, code: digits)
         nearby.removeAll { $0.fingerprint == device.fingerprint }
         await refresh()
-    }
-
-    func pairing() async throws -> PairingCode {
-        try await control.pairing()
     }
 }
 
@@ -134,9 +127,7 @@ private struct DevicesPane: View {
             }
 
             if let message = model.error {
-                Section {
-                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                }
+                Section { ErrorLabel(message: message) }
             }
 
             Section("Paired") {
@@ -155,10 +146,7 @@ private struct DevicesPane: View {
                 }
                 ForEach(model.nearby) { device in
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(device.name)
-                            Text(device.short).font(.callout.monospaced()).foregroundStyle(.secondary)
-                        }
+                        DeviceLabel(name: device.name, short: device.short)
                         Spacer()
                         Button("Pair…") { pairing = device }
                     }
@@ -218,16 +206,34 @@ private struct DevicesPane: View {
     }
 }
 
+private struct DeviceLabel: View {
+    let name: String
+    let short: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+            Text(short).font(.callout.monospaced()).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A red warning line, for something that went wrong.
+struct ErrorLabel: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+    }
+}
+
 private struct PairedRow: View {
     let device: PairedDevice
     let unpair: () -> Void
 
     var body: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name)
-                Text(device.short).font(.callout.monospaced()).foregroundStyle(.secondary)
-            }
+            DeviceLabel(name: device.name, short: device.short)
             Spacer()
             detail
             Button("Unpair", action: unpair)
@@ -242,7 +248,7 @@ private struct PairedRow: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.trailing)
                 .help(error)
-        } else if let date = device.syncedAt {
+        } else if let date = device.lastSynced {
             TimelineView(.periodic(from: .now, by: 15)) { context in
                 Text(PairedDevice.synced(date, now: context.date))
                     .font(.callout)
@@ -281,7 +287,7 @@ private struct PairSheet: View {
                 .font(.callout.monospaced())
                 .foregroundStyle(.secondary)
             if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                ErrorLabel(message: failure)
             }
             HStack {
                 if working { ProgressView().controlSize(.small) }
@@ -339,7 +345,7 @@ private struct CodeSheet: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             } else if let failure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                ErrorLabel(message: failure)
             } else {
                 ProgressView().padding(.vertical, 30)
             }
@@ -362,7 +368,7 @@ private struct CodeSheet: View {
         code = nil
         let known = Set(model.paired.map(\.fingerprint))
         do {
-            let issued = try await model.pairing()
+            let issued = try await model.control.pairing()
             code = issued
             let deadline = Date.now.addingTimeInterval(TimeInterval(issued.seconds))
             var tick = 0

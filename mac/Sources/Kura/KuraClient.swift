@@ -310,16 +310,31 @@ struct KuraClient: Sendable {
         return data
     }
 
-    private static func check(_ data: Data, _ response: URLResponse) throws {
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+    static func check(_ data: Data, _ response: URLResponse) throws {
+        if let http = response as? HTTPURLResponse { try check(data, status: http.statusCode) }
+    }
+
+    /// Throws the server's own `KuraError` for a status outside 2xx.
+    static func check(_ data: Data, status: Int) throws {
+        if !(200..<300).contains(status) {
             throw (try? decoder.decode(KuraError.self, from: data))
-                ?? KuraError(code: "http_\(http.statusCode)", message: "Server answered \(http.statusCode)")
+                ?? KuraError(code: "http_\(status)", message: "Server answered \(status)")
         }
     }
 
-    private static var decoder: JSONDecoder {
+    /// Snake-case keys, and RFC 3339 dates with or without a fractional second.
+    static var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            for fractions in [true, false] {
+                let style = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: fractions)
+                if let date = try? style.parse(text) { return date }
+            }
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "'\(text)' is not an RFC 3339 date"))
+        }
         return decoder
     }
 }

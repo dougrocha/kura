@@ -405,10 +405,7 @@ private struct ConfigErrorSection: View {
 
     var body: some View {
         if let message = library.configError {
-            Section {
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-            }
+            Section { ErrorLabel(message: message) }
         }
     }
 }
