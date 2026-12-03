@@ -6,8 +6,11 @@ mod tui;
 use std::path::{Path, PathBuf};
 
 use kura_server::{
-    device::Device,
+    SYNC_PORT,
+    control::{Row, TailscaleState, ThisDevice},
+    device::{Device, Fingerprint},
     discover::{Nearby, nearby_devices},
+    tailnet::Link,
 };
 
 use clap::{CommandFactory, Parser};
@@ -52,14 +55,15 @@ async fn main() -> Result<()> {
                 Commands::Tui | Commands::Pick => {
                     let mode = if let Commands::Pick = command { Mode::Pick } else { Mode::Browse };
                     let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
-                    let (live, notes) = sync_for(mode, lib, device).unzip();
+                    let link = Link::real(config_file);
+                    let (live, notes) = sync_for(mode, lib, device, link).unzip();
                     let ran = hako::run(app.with_sync(notes)).await;
                     if let Some(live) = live {
                         live.stop().await;
                     }
                     ran.into_diagnostic()?;
                 }
-                command => run(&lib, &device, command).await.into_diagnostic()?,
+                command => run(&lib, &device, &config_file, command).await.into_diagnostic()?,
             }
         }
     }
@@ -73,11 +77,12 @@ fn sync_for(
     mode: Mode,
     lib: Library,
     device: PathBuf,
+    link: Link,
 ) -> Option<(live_sync::Live, tokio::sync::mpsc::UnboundedReceiver<live_sync::SyncNote>)> {
-    (mode == Mode::Browse).then(|| live_sync::open(lib, device, kura_server::sync::DEFAULT_BIND))
+    (mode == Mode::Browse).then(|| live_sync::open(lib, device, kura_server::sync::DEFAULT_BIND, link))
 }
 
-async fn run(lib: &Library, device: &Path, command: Commands) -> kura_core::Result<()> {
+async fn run(lib: &Library, device: &Path, config_file: &ConfigFile, command: Commands) -> kura_core::Result<()> {
     match command {
         Commands::Add { source, name, tags, created_at } => {
             let source = match HttpUrl::parse(&source) {
@@ -174,7 +179,7 @@ async fn run(lib: &Library, device: &Path, command: Commands) -> kura_core::Resu
             );
         }
         Commands::Doctor { fix } => doctor(lib, fix).await?,
-        Commands::Sync { action } => sync(lib, device, action).await?,
+        Commands::Sync { action } => sync(lib, device, config_file, action).await?,
         Commands::Tui | Commands::Pick | Commands::Nuke | Commands::Serve(_) | Commands::Config { .. } => {
             unreachable!("handled in main")
         }
@@ -182,7 +187,7 @@ async fn run(lib: &Library, device: &Path, command: Commands) -> kura_core::Resu
     Ok(())
 }
 
-async fn sync(lib: &Library, dir: &Path, action: SyncAction) -> kura_core::Result<()> {
+async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncAction) -> kura_core::Result<()> {
     match action {
         SyncAction::Status => {
             let status = lib.sync_status().await?;
@@ -201,6 +206,20 @@ async fn sync(lib: &Library, dir: &Path, action: SyncAction) -> kura_core::Resul
         }
         SyncAction::Pair { address: Some(address), code, .. } => {
             let device = Device::open(dir)?;
+            // A device of yours on Tailscale needs no code. It is dialed on the port this
+            // device's own server listens on, which a running server can say.
+            if code.is_none() {
+                let port = running_port(dir).await;
+                let link = Link::real(config_file.clone());
+                if let Some(found) = kura_server::pair::pair_over_tailnet(&address, &device, &link, port).await? {
+                    println!(
+                        "Syncing with {} ({}) over Tailscale, no code needed.",
+                        found.name,
+                        found.fingerprint.short()
+                    );
+                    return Ok(());
+                }
+            }
             let (name, address) = match address_of(&device, &address).await? {
                 Some(nearby) => {
                     println!("Found {} at {}.", nearby.name, nearby.address);
@@ -218,17 +237,27 @@ async fn sync(lib: &Library, dir: &Path, action: SyncAction) -> kura_core::Resul
         SyncAction::Devices => {
             let device = Device::open(dir)?;
             println!("This device: {} ({})", device.key.name(), device.key.fingerprint().short());
-            let paired = device.paired.list()?;
-            if paired.is_empty() {
+            // A running server alone knows which devices Tailscale showed it.
+            let running = kura_server::control::running_device(dir).await?;
+            let rows = match &running {
+                Some(_) => kura_server::control::running_devices(dir).await?.map(|rows| rows.paired),
+                None => None,
+            };
+            print_tailscale(running.as_ref(), config_file).await;
+            let rows = match rows {
+                Some(rows) => rows,
+                None => {
+                    println!(
+                        "Sync isn't running here (`kura tui` or `kura serve --sync` runs it), so these are only the devices paired with a code."
+                    );
+                    stopped_rows(&device)?
+                }
+            };
+            if rows.is_empty() {
                 println!("No paired devices. Pair one with `kura sync pair`.");
             }
-            for them in paired {
-                println!(
-                    "  {}  ({}), paired {}",
-                    them.name,
-                    them.fingerprint.short(),
-                    them.paired_at.strftime("%Y-%m-%d")
-                );
+            for row in &rows {
+                println!("  {}  ({})  {}", row.who.name, row.who.short, describe(row));
             }
             println!("Nearby:");
             match nearby_devices(None, &device).await {
@@ -243,17 +272,131 @@ async fn sync(lib: &Library, dir: &Path, action: SyncAction) -> kura_core::Resul
             }
         }
         SyncAction::Unpair { device: which } => {
-            let paired = Device::open(dir)?.paired;
-            let Some(one) = paired.find(&which)? else {
+            // A running server also knows the devices only Tailscale vouches for.
+            if let Some(rows) = kura_server::control::running_devices(dir).await? {
+                let (name, fingerprint) = pick(&rows.paired, &which)?;
+                kura_server::control::running_remove(dir, fingerprint).await?;
+                println!("Removed {name} ({}). It stays out until you pair it again.", fingerprint.short());
+                return Ok(());
+            }
+            let device = Device::open(dir)?;
+            let Some(one) = device.paired.find(&which)? else {
                 return Err(kura_core::Error::Sync(format!("no paired device is called '{which}'")));
             };
-            paired.remove(one.fingerprint)?;
-            println!("Unpaired {} ({}).", one.name, one.fingerprint.short());
+            device.remove(one.fingerprint, None, &one.name)?;
+            println!("Removed {} ({}). It stays out until you pair it again.", one.name, one.fingerprint.short());
         }
         SyncAction::Pull { device } => pull(lib, dir, &device, false).await?,
         SyncAction::Repair { device } => pull(lib, dir, &device, true).await?,
     }
     Ok(())
+}
+
+/// The sync port a running server on this device listens on, or the usual one.
+async fn running_port(dir: &Path) -> u16 {
+    let running = kura_server::control::running_device(dir).await.ok().flatten();
+    running.map_or(SYNC_PORT, |r| r.port)
+}
+
+/// Says how this device stands with Tailscale: from the running server if there
+/// is one, else from Tailscale directly.
+async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile) {
+    let (enabled, state) = match running {
+        Some(running) => (running.tailscale.enabled, None),
+        None => {
+            let link = Link::real(config_file.clone());
+            (link.enabled(), Some(link.status().await))
+        }
+    };
+    let signed_in = match (running.map(|r| &r.tailscale.state), &state) {
+        (Some(TailscaleState::SignedIn { login, .. }), _) => Ok(login.clone()),
+        (Some(TailscaleState::Off { off }), _) => Err(off.clone()),
+        (None, Some(kura_server::tailnet::Tailnet::Running { login, .. })) => Ok(login.clone()),
+        (None, Some(kura_server::tailnet::Tailnet::Off { why, .. })) => Err(why.clone()),
+        (None, None) => unreachable!("without a running server, Tailscale was asked"),
+    };
+    match (signed_in, enabled) {
+        (Ok(login), true) => println!("Tailscale: signed in as {login}"),
+        (Ok(login), false) => {
+            println!(
+                "Tailscale: signed in as {login}, but syncing over it is off (`kura config set sync.tailscale true`)"
+            );
+        }
+        (Err(why), _) => println!("Tailscale: {why}"),
+    }
+}
+
+/// The devices paired with a code, and the removed ones, for when no server runs.
+fn stopped_rows(device: &Device) -> kura_core::Result<Vec<Row>> {
+    let paired = device.paired.list()?.into_iter().map(|d| Row {
+        who: kura_server::control::Identity::new(&d.name, d.fingerprint),
+        paired_at: Some(d.paired_at),
+        address: d.address,
+        last_synced: None,
+        last_error: None,
+        trust: vec!["code".to_owned()],
+        blocked: false,
+    });
+    let blocked = device.blocked.list()?.into_iter().map(|b| Row {
+        who: kura_server::control::Identity::new(&b.name, b.fingerprint),
+        paired_at: None,
+        address: None,
+        last_synced: None,
+        last_error: None,
+        trust: Vec::new(),
+        blocked: true,
+    });
+    Ok(paired.chain(blocked).collect())
+}
+
+/// How a device is trusted and how it is going, in a few words.
+fn describe(row: &Row) -> String {
+    if row.blocked {
+        return format!("removed, not syncing (`kura sync pair {}` brings it back)", row.who.name);
+    }
+    let trust = match (row.trust.iter().any(|t| t == "tailnet"), row.trust.iter().any(|t| t == "code")) {
+        (true, true) => "Tailscale, code",
+        (true, false) => "Tailscale",
+        (false, true) => "code",
+        (false, false) => "not trusted",
+    };
+    let state = match (&row.last_error, &row.last_synced) {
+        (Some(why), _) => format!("can't sync: {why}"),
+        (None, Some(at)) => format!("synced {}", ago(at)),
+        (None, None) => "not synced yet".to_owned(),
+    };
+    format!("{trust}  {state}")
+}
+
+fn ago(at: &jiff::Timestamp) -> String {
+    let seconds = jiff::Timestamp::now().as_second() - at.as_second();
+    match seconds {
+        ..60 => "just now".to_owned(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} d ago", seconds / 86400),
+    }
+}
+
+/// The one device in `rows` that `which` names: its exact name, or at least 4 hex
+/// digits of its fingerprint. Removed devices aren't picked: they are already out.
+fn pick(rows: &[Row], which: &str) -> kura_core::Result<(String, Fingerprint)> {
+    let digits: String = which.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    let mut found: Vec<&Row> = rows
+        .iter()
+        .filter(|r| !r.blocked)
+        .filter(|r| r.who.name == which || digits.len() >= 4 && r.who.fingerprint.to_string().starts_with(&digits))
+        .collect();
+    match found.len() {
+        0 => Err(kura_core::Error::Sync(format!("no device is called '{which}'"))),
+        1 => Ok((found[0].who.name.clone(), found[0].who.fingerprint)),
+        n => {
+            found.sort_by_key(|r| r.who.fingerprint);
+            Err(kura_core::Error::Sync(format!(
+                "'{which}' matches {n} devices; use more of the fingerprint from `kura sync devices`"
+            )))
+        }
+    }
 }
 
 fn ask(prompt: &str) -> kura_core::Result<String> {
@@ -423,7 +566,8 @@ mod tests {
         let socket = kura_server::device::socket_path(&paths.device);
         let lib = Library::open(paths.clone()).await.unwrap();
 
-        assert!(sync_for(Mode::Pick, lib, paths.device).is_none());
+        let link = Link::real(ConfigFile::at(tmp.path().join("config.toml")));
+        assert!(sync_for(Mode::Pick, lib, paths.device, link).is_none());
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(!socket.exists(), "pick started sync");
     }

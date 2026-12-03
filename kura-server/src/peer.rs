@@ -1,5 +1,6 @@
 use std::{
     error::Error as _,
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -11,7 +12,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     device::{Device, Fingerprint},
-    tls::{self, NOT_PAIRED, NOT_THAT_DEVICE, SWAPPED},
+    tls::{self, NOT_PAIRED, NOT_THAT_DEVICE, REMOVED, SWAPPED},
 };
 
 /// The sync port `kura serve --sync` listens on when an address names none.
@@ -41,11 +42,30 @@ impl HttpPeer {
         Self::with_pin(address, device, tls::Pin::Exactly(fingerprint))
     }
 
+    /// Whichever device answers `address`, a Tailscale address, unless it was
+    /// removed. The connection leaves from `local`, this device's own Tailscale
+    /// address: if Tailscale stops, it fails, rather than reaching whoever
+    /// answers that address on a local network. WireGuard fixes which node
+    /// answers a tailnet address, and the device checks, on its side, that the
+    /// caller is signed in as the same user.
+    pub(crate) fn connect_tailnet(address: &str, device: &Device, local: IpAddr) -> Result<Self> {
+        Self::build(address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local))
+    }
+
     pub(crate) fn with_pin(address: &str, device: &Device, pin: tls::Pin) -> Result<Self> {
+        Self::build(address, device, pin, None)
+    }
+
+    pub(crate) fn with_pin_from(address: &str, device: &Device, pin: tls::Pin, local: IpAddr) -> Result<Self> {
+        Self::build(address, device, pin, Some(local))
+    }
+
+    fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
         let base = sync_url(address)?;
         let seen = Arc::new(Mutex::new(None));
         let client = Client::builder()
             .tls_backend_preconfigured(tls::client_config(&device.key, pin, seen.clone())?)
+            .local_address(local)
             .no_proxy()
             .connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(30))
@@ -85,6 +105,8 @@ impl HttpPeer {
             } else if why.contains(NOT_THAT_DEVICE) {
                 // The device we want isn't at this address any more, so look for it elsewhere.
                 Error::Unreachable(format!("{}: {NOT_THAT_DEVICE}; its address may have changed", self.address()))
+            } else if why.contains(REMOVED) {
+                Error::Sync(format!("{}: {REMOVED}; sync it again to bring it back", self.address()))
             } else if why.contains(SWAPPED) {
                 Error::Sync(format!("{}: {SWAPPED}; nothing was saved, try again", self.address()))
             } else if e.is_connect() {
@@ -140,24 +162,39 @@ impl HttpPeer {
 }
 
 fn sync_url(address: &str) -> Result<Url> {
-    let not_an_address = || {
-        Error::Invalid(InvalidInput {
-            field: "address",
-            reason: format!("'{address}' is not a device address, such as 192.168.0.59"),
-        })
-    };
-    if address.contains('/') {
-        return Err(not_an_address());
-    }
-    let mut base = Url::parse(&format!("https://{address}/")).map_err(|_| not_an_address())?;
-    if base.host().is_none() || base.path() != "/" {
-        return Err(not_an_address());
-    }
-    // `Url` drops a default port, so `:443` reads as no port: look at the input.
-    if base.port().is_none() && !address.ends_with(":443") {
-        base.set_port(Some(SYNC_PORT)).map_err(|()| not_an_address())?;
+    let (mut base, port_named) = parse_address(address)?;
+    if !port_named {
+        base.set_port(Some(SYNC_PORT)).map_err(|()| not_an_address(address))?;
     }
     Ok(base)
+}
+
+fn not_an_address(address: &str) -> Error {
+    Error::Invalid(InvalidInput {
+        field: "address",
+        reason: format!("'{address}' is not a device address, such as 192.168.0.59"),
+    })
+}
+
+/// `address` as a URL, and whether it names a port.
+fn parse_address(address: &str) -> Result<(Url, bool)> {
+    if address.contains('/') {
+        return Err(not_an_address(address));
+    }
+    let base = Url::parse(&format!("https://{address}/")).map_err(|_| not_an_address(address))?;
+    if base.host().is_none() || base.path() != "/" {
+        return Err(not_an_address(address));
+    }
+    // `Url` drops a default port, so `:443` reads as no port: look at the input.
+    let port_named = base.port().is_some() || address.ends_with(":443");
+    Ok((base, port_named))
+}
+
+/// The host of `address` and the port it names, if it names one.
+pub(crate) fn host_and_port(address: &str) -> Result<(String, Option<u16>)> {
+    let (base, port_named) = parse_address(address)?;
+    let host = base.host_str().unwrap_or_default().to_owned();
+    Ok((host, port_named.then(|| base.port_or_known_default().unwrap_or(443))))
 }
 
 async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>> {

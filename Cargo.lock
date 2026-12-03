@@ -2116,6 +2116,7 @@ dependencies = [
  "clap",
  "hako",
  "image",
+ "jiff",
  "kura-core",
  "kura-server",
  "miette",

@@ -42,8 +42,10 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::{
     HttpPeer, SYNC_PORT,
-    device::{self, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
+    device::{self, BlockedDevices, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
     error::{ApiError, ApiResult, blocking},
+    peer::host_and_port,
+    tailnet::{self, Link, NodeId, Tailnet},
     tls::{Caller, Pin},
 };
 
@@ -159,6 +161,7 @@ struct Inner {
     me: Fingerprint,
     name: String,
     paired: PairedDevices,
+    blocked: BlockedDevices,
     window: Mutex<Option<Window>>,
 }
 
@@ -181,6 +184,7 @@ impl Pairing {
             me: device.key.fingerprint(),
             name: device.key.name().to_owned(),
             paired: device.paired.clone(),
+            blocked: device.blocked.clone(),
             window: Mutex::new(None),
         }))
     }
@@ -247,6 +251,8 @@ impl Pairing {
             paired_at: Timestamp::now(),
             address: Some(SocketAddr::new(caller.address.ip(), SYNC_PORT).to_string()),
         };
+        // A code is the user's say-so: it brings back a device that was removed.
+        self.0.blocked.lift_certificate(caller.fingerprint)?;
         self.0.paired.add(device)?;
         Ok(Confirm { proof: proof(&pending.key, Side::Server, &seen) })
     }
@@ -345,9 +351,49 @@ pub async fn pair_with(address: &str, device: &Device, code: Code) -> Result<Pai
     }
     let found =
         PairedDevice { fingerprint: them, name, paired_at: Timestamp::now(), address: Some(address.to_owned()) };
-    let (paired, saved) = (device.paired.clone(), found.clone());
-    blocking(move || paired.add(saved)).await?;
+    let (paired, blocked, saved) = (device.paired.clone(), device.blocked.clone(), found.clone());
+    blocking(move || {
+        blocked.lift_certificate(saved.fingerprint)?;
+        paired.add(saved)
+    })
+    .await?;
     Ok(found)
+}
+
+/// A device of the user's that [`pair_over_tailnet`] found.
+#[derive(Debug, Clone)]
+pub struct Found {
+    pub name: String,
+    pub fingerprint: Fingerprint,
+    pub node: NodeId,
+    /// Where it answered, such as `100.103.130.84:7879`.
+    pub address: String,
+}
+
+/// Brings in the device `address` names with no code, when Tailscale says it
+/// is another of this user's devices: it is taken off the block list if it was
+/// removed, and then asked for its identity to make sure it answers. `Ok(None)`
+/// means it isn't one of them (or Tailscale is off), so it needs a code.
+/// `port` is the one to dial when the address names none.
+pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<Option<Found>> {
+    let (host, named_port) = host_and_port(address)?;
+    if !link.enabled() {
+        return Ok(None);
+    }
+    let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(None) };
+    let Some(node) = tailnet::find_peer(&peers, &host).filter(|n| tailnet::is_mine(&me, n)) else { return Ok(None) };
+    let Some((remote, local)) = tailnet::route(&me, node, named_port.unwrap_or(port)) else { return Ok(None) };
+
+    let (blocked, id) = (device.blocked.clone(), node.id.clone());
+    blocking(move || blocked.lift_node(&id)).await?;
+    let remote = remote.to_string();
+    let peer = HttpPeer::with_pin_from(&remote, device, Pin::FirstSeen, local)?;
+    kura_core::Peer::hello(&peer).await?;
+    let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
+    // It may be a reinstall that was removed under its old certificate too.
+    let blocked = device.blocked.clone();
+    blocking(move || blocked.lift_certificate(fingerprint)).await?;
+    Ok(Some(Found { name: node.name.clone(), fingerprint, node: node.id.clone(), address: remote }))
 }
 
 #[cfg(test)]
@@ -383,6 +429,7 @@ mod tests {
         let caller = |n: u8| Caller {
             fingerprint: format!("{n:02x}").repeat(32).parse().unwrap(),
             address: "10.0.0.2:5000".parse().unwrap(),
+            node: None,
         };
         let (real, other) = (caller(1), caller(2));
 

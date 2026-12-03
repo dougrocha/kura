@@ -1,0 +1,190 @@
+{
+  "Version": "1.104.7",
+  "TUN": true,
+  "BackendState": "Running",
+  "HaveNodeKey": true,
+  "AuthURL": "",
+  "TailscaleIPs": [
+    "100.122.236.77",
+    "fd7a:115c:a1e0::112f:ec4f"
+  ],
+  "Self": {
+    "ID": "nnk9C9U6jc11CNTRL",
+    "NodeID": 4575151352970851,
+    "PublicKey": "nodekey:98731f3f3b661dbc76b07dd6f23147095d5b7e74ac1498aaf35c74a711faec4d",
+    "HostName": "arsene",
+    "DNSName": "arsene.tail828c71.ts.net.",
+    "OS": "linux",
+    "UserID": 1340213473388163,
+    "TailscaleIPs": [
+      "100.122.236.77",
+      "fd7a:115c:a1e0::112f:ec4f"
+    ],
+    "Relay": "lax",
+    "RxBytes": 0,
+    "TxBytes": 0,
+    "Created": "2026-10-29T04:47:30.74446615Z",
+    "LastWrite": "0001-01-01T00:00:00Z",
+    "LastSeen": "0001-01-01T00:00:00Z",
+    "LastHandshake": "0001-01-01T00:00:00Z",
+    "Online": true,
+    "ExitNode": false,
+    "ExitNodeOption": false,
+    "Active": false,
+    "PeerAPIURL": [
+      "http://100.122.236.77:46425",
+      "http://[fd7a:115c:a1e0::112f:ec4f]:47150"
+    ],
+    "TaildropTarget": 0,
+    "NoFileSharingReason": "",
+    "Capabilities": [
+      "HTTPS://TAILSCALE.COM/s/DEPRECATED-NODE-CAPS#see-https://github.com/tailscale/tailscale/issues/11508",
+      "default-auto-update",
+      "https",
+      "https://tailscale.com/cap/file-sharing",
+      "https://tailscale.com/cap/is-admin",
+      "https://tailscale.com/cap/is-owner",
+      "https://tailscale.com/cap/ssh",
+      "https://tailscale.com/cap/tailnet-lock",
+      "probe-udp-lifetime",
+      "ssh-behavior-v1",
+      "ssh-env-vars",
+      "store-appc-routes",
+      "tailnet-display-name"
+    ],
+    "CapMap": {
+      "default-auto-update": [
+        true
+      ],
+      "https": null,
+      "https://tailscale.com/cap/file-sharing": null,
+      "https://tailscale.com/cap/is-admin": null,
+      "https://tailscale.com/cap/is-owner": null,
+      "https://tailscale.com/cap/ssh": null,
+      "https://tailscale.com/cap/tailnet-lock": null,
+      "probe-udp-lifetime": null,
+      "ssh-behavior-v1": null,
+      "ssh-env-vars": null,
+      "store-appc-routes": null,
+      "tailnet-display-name": [
+        "me@example.com"
+      ]
+    },
+    "InNetworkMap": true,
+    "InMagicSock": false,
+    "InEngine": false,
+    "KeyExpiry": "2027-04-27T04:47:30Z"
+  },
+  "ExtraRecords": null,
+  "Peer": {
+    "nodekey:1e61b0087e5e42f51744feeebceb8eb701f748d9204a499ff0a182c29c93a504": {
+      "ID": "nBE8XKsF9w11CNTRL",
+      "NodeID": 6933636275221896,
+      "PublicKey": "nodekey:1e61b0087e5e42f51744feeebceb8eb701f748d9204a499ff0a182c29c93a504",
+      "HostName": "localhost",
+      "DNSName": "iphone-15-pro-max.tail828c71.ts.net.",
+      "OS": "iOS",
+      "UserID": 1340213473388163,
+      "TailscaleIPs": [
+        "100.83.165.4",
+        "fd7a:115c:a1e0::9c2f:a505"
+      ],
+      "Relay": "lax",
+      "PeerRelay": "",
+      "RxBytes": 0,
+      "TxBytes": 0,
+      "Created": "2026-10-29T04:34:52.134389844Z",
+      "LastWrite": "2026-12-02T22:42:49.058762446-07:00",
+      "LastSeen": "0001-01-01T00:00:00Z",
+      "LastHandshake": "0001-01-01T00:00:00Z",
+      "Online": true,
+      "ExitNode": false,
+      "ExitNodeOption": false,
+      "Active": false,
+      "PeerAPIURL": [
+        "http://100.83.165.4:50510",
+        "http://[fd7a:115c:a1e0::9c2f:a505]:58604"
+      ],
+      "TaildropTarget": 1,
+      "NoFileSharingReason": "",
+      "InNetworkMap": true,
+      "InMagicSock": true,
+      "InEngine": false,
+      "KeyExpiry": "2027-04-27T04:34:52Z"
+    },
+    "nodekey:22a47adf281339e9cacc36567c195ea5defb960db9e6eb643485656d01312b77": {
+      "ID": "nRkmGbzBUN11CNTRL",
+      "NodeID": 2749358775701534,
+      "PublicKey": "nodekey:22a47adf281339e9cacc36567c195ea5defb960db9e6eb643485656d01312b77",
+      "HostName": "macbook-rex",
+      "DNSName": "macbook-rex.tail828c71.ts.net.",
+      "OS": "macOS",
+      "UserID": 1340213473388163,
+      "TailscaleIPs": [
+        "100.113.43.119",
+        "fd7a:115c:a1e0::12f:2b78"
+      ],
+      "Relay": "lax",
+      "PeerRelay": "",
+      "RxBytes": 0,
+      "TxBytes": 0,
+      "Created": "2026-11-29T20:49:15.293499742Z",
+      "LastWrite": "2026-12-02T23:38:11.324777307-07:00",
+      "LastSeen": "2026-12-03T05:30:00.1Z",
+      "LastHandshake": "0001-01-01T00:00:00Z",
+      "Online": true,
+      "ExitNode": false,
+      "ExitNodeOption": false,
+      "Active": false,
+      "PeerAPIURL": null,
+      "TaildropTarget": 8,
+      "NoFileSharingReason": "",
+      "InNetworkMap": true,
+      "InMagicSock": true,
+      "InEngine": false,
+      "KeyExpiry": "2027-05-28T20:49:15Z"
+    },
+    "nodekey:c414662abcbdcf5c861686bb908e8635b98ad19fbbc3f2730813d57e38678254": {
+      "ID": "nk6NYDjzHj11CNTRL",
+      "NodeID": 5416174803214169,
+      "PublicKey": "nodekey:c414662abcbdcf5c861686bb908e8635b98ad19fbbc3f2730813d57e38678254",
+      "HostName": "douglass-macbook-pro",
+      "DNSName": "douglass-macbook-pro.tail828c71.ts.net.",
+      "OS": "macOS",
+      "UserID": 1340213473388163,
+      "TailscaleIPs": [
+        "100.103.130.84",
+        "fd7a:115c:a1e0::382f:8255"
+      ],
+      "Relay": "lax",
+      "PeerRelay": "",
+      "RxBytes": 18546488,
+      "TxBytes": 24777856,
+      "Created": "2026-10-29T04:39:32.056943353Z",
+      "LastWrite": "2026-12-02T23:49:05.558832258-07:00",
+      "LastSeen": "2026-12-03T05:30:00.1Z",
+      "LastHandshake": "2026-12-02T23:48:22.694525772-07:00",
+      "Online": true,
+      "ExitNode": false,
+      "ExitNodeOption": false,
+      "Active": true,
+      "PeerAPIURL": [
+        "http://100.103.130.84:60307",
+        "http://[fd7a:115c:a1e0::382f:8255]:34685"
+      ],
+      "TaildropTarget": 1,
+      "NoFileSharingReason": "",
+      "InNetworkMap": true,
+      "InMagicSock": true,
+      "InEngine": true,
+      "KeyExpiry": "2027-04-27T04:39:32Z"
+    }
+  },
+  "User": {
+    "1340213473388163": {
+      "ID": 1340213473388163,
+      "LoginName": "me@example.com",
+      "DisplayName": "Me"
+    }
+  }
+}
