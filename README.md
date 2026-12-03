@@ -40,6 +40,7 @@ clipboard.
 | Images | `~/Pictures/kura/` | `~/Pictures/kura/` |
 | Database | `~/Library/Application Support/com.kura/kura.db` | `~/.local/share/kura/kura.db` |
 | Preview cache | `~/Library/Caches/com.kura/` | `~/.cache/kura/` |
+| Sync identity and restore marks | `~/Library/Preferences/com.kura/` | `~/.local/state/kura/` |
 
 Images are stored as `<hash>.<ext>`, and their names and tags live in the
 database. Add, rename and remove images through Kura rather than in a file
@@ -160,7 +161,8 @@ OCR text so the Mac app reads the image again. With no argument it prints the
 caption, `(no text)`, or `(not read yet)`.
 
 An image is named by its name or its hash. Without `-n`, the name comes from
-the file name. `--library <folder>` uses another library, `--clear-cache`
+the file name. `--library <folder>` uses another library, `--state <folder>`
+(or `KURA_STATE`) keeps this device's sync identity somewhere else, `--clear-cache`
 clears the preview cache, and `kura nuke` deletes every stored image and the
 database.
 

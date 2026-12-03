@@ -11,6 +11,11 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub library: Option<PathBuf>,
 
+    /// Keep this device's sync state (its key, paired devices and restore
+    /// marks) in this folder instead of your user's state folder
+    #[arg(long, global = true, env = "KURA_STATE")]
+    pub state: Option<PathBuf>,
+
     /// Delete cached thumbnails before running the command
     #[arg(long, global = true)]
     pub clear_cache: bool,

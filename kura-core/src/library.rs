@@ -75,8 +75,17 @@ impl LibraryPaths {
         }
     }
 
-    pub fn resolve(library: Option<&Path>, config: &crate::Config) -> Result<Self> {
-        library.or(config.library.as_deref()).map_or_else(Self::for_current_user, Self::for_current_user_under)
+    /// The library to open: `library`, else the config's, else the default.
+    /// `state`, when given, holds this device's own sync state (its key, the
+    /// devices it paired with, and its restore marks) in place of the user's
+    /// state folder, so one machine can act as two devices.
+    pub fn resolve(library: Option<&Path>, state: Option<&Path>, config: &crate::Config) -> Result<Self> {
+        let paths =
+            library.or(config.library.as_deref()).map_or_else(Self::for_current_user, Self::for_current_user_under)?;
+        Ok(match state {
+            Some(state) => Self { marks: state.join("sync-marks"), device: state.join("device"), ..paths },
+            None => paths,
+        })
     }
 
     pub fn destroy(self) -> Result<()> {
