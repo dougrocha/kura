@@ -357,18 +357,82 @@ that don't check out, but doesn't apply them, and counts them in
 
 | Source | How | Gives |
 |---|---|---|
-| **Tailscale** | `tailscale status --json`, then `GET /sync/hello` on each online peer's port 7879 with a 1 s timeout. Linux reaches Tailscale through `tailscaled.sock`, the Mac through `/usr/local/bin/tailscale` | Peers anywhere, already encrypted by WireGuard |
+| **Tailscale** | `tailscale status --json`, then connect to each online peer's port 7879 with a 1 s timeout. A peer that is paired answers `GET /sync/hello` and the rest refuse, so a device that isn't paired never answers. Linux reaches Tailscale through `tailscaled.sock`, the Mac through `/usr/local/bin/tailscale` | Peers anywhere, already encrypted by WireGuard |
 | **mDNS** | Advertise and browse `_kura._tcp` with the `mdns-sd` crate. The TXT record has `replica`, `label`, `port` and `fp`, the TLS fingerprint | Devices on the same Wi-Fi without Tailscale, like LocalSend |
 
 If a device shows up both ways, Kura uses the Tailscale route.
 
 ## Trust
 
-| Peer | Accepted when | Transport |
-|---|---|---|
-| **Tailnet** | `tailscale whois --json <ip:port>` of the incoming connection names the **same login** as this device. Tagged nodes and shared-in nodes are refused. | HTTP over WireGuard |
-| **LAN** | Paired once. One device shows a 6-digit code and the other types it. Both then pin each other's self-signed certificate fingerprint. | HTTPS with the pinned certificate |
-| **Anything else** | Refused. `/sync/hello` answers so the device can be discovered, but nothing else does. | None |
+Sync is between **paired devices** only. Pairing is done once per pair of
+devices, by hand, and each side keeps the other's identity.
+
+**Identity.** The first time a device syncs it makes a key and a self-signed
+certificate, and keeps them in its device folder (`device.pem`, readable by this
+user only). A device is known by its **fingerprint**, the sha256 of its
+certificate, which `kura sync devices` shows in short form. The folder stays with
+the machine: a library copied or restored somewhere else gets that machine's own
+key, so it pairs again.
+
+**Who is paired.** `paired.json` in the device folder lists each paired device's
+fingerprint, name, the time it was paired and the address it was last reached at.
+It is read on every connection, so `kura sync unpair` takes effect on a running
+server at once. Key creation and every edit to the file run under an exclusive
+lock on `lock` in the same folder.
+
+**Transport.** The sync port, `7879`, speaks TLS 1.3 and both sides send their
+certificate. Neither side uses a certificate authority: a certificate is trusted
+when its fingerprint is in `paired.json`. A client checks the server's
+certificate during the handshake, so it never sends a request to a device it
+didn't pair with. The server takes any client certificate, checks that the
+client holds the key behind it, and then the `/sync/*` routes refuse any caller
+that isn't paired. A connection that goes quiet after the handshake is dropped
+after 10 seconds, and the server holds at most 64 connections at once.
+
+**Pairing.** One device shows a 6-digit code and the other types it.
+
+1. On device S, `kura sync pair` asks the running `kura serve --sync` to open a
+   window and prints the code. The window lasts two minutes, takes one code and
+   allows three wrong proofs.
+2. On device C, `kura sync pair <address of S>` asks for the code and connects
+   to S's sync port. Neither side trusts the other's certificate yet.
+3. C and S run SPAKE2 over `POST /pair/hello`, using the code as the password.
+   They end up with the same key only if the codes match, and someone watching
+   the exchange can't test codes against what they saw.
+4. Each side sends a proof over `POST /pair/confirm`: an HMAC under that key of
+   both fingerprints and both names, as that side saw them on its own TLS
+   connection. The two proofs carry different labels, so one can't be sent back
+   as the other. A device passing messages between C and S, with its own
+   certificate on each side, fails the check.
+5. S saves C when C's proof checks, C saves S when S's proof checks. Nothing is
+   saved on either side otherwise.
+
+Up to eight devices can be partway through pairing at once, and each one's
+exchange is its own: another device's messages never cancel it. Only a wrong
+proof costs a try.
+
+**The opener.** The window is opened through a Unix socket, `sync.sock` in the
+device folder, not through a port. Only this user can connect to it, and no web
+page can reach it, so nothing but the person at this machine can start a
+pairing. `kura sync pair` says to start `kura serve --sync` when the socket is
+missing. The same socket is how it reaches a server the Mac app started.
+
+**Unpaired devices** get nothing from the sync port but `/pair/hello` and
+`/pair/confirm`, and those answer only while a window is open. Everything under
+`/sync/*` answers 403, naming both devices.
+
+**Commands.**
+
+| Command | Does |
+|---|---|
+| `kura sync pair` | Opens a pairing window on this device and shows the code |
+| `kura sync pair <address>` | Pairs with the device at `address`, asking for its code |
+| `kura sync devices` | Shows this device and the ones it's paired with |
+| `kura sync unpair <device>` | Stops trusting a device, named by its name or the start of its fingerprint (4 hex digits or more) |
+| `kura sync pull <device or address>` | Pulls from a paired device. A name or fingerprint prefix connects to the address kept for that device, and only that device may answer. An address connects to any paired device |
+
+**Tailscale.** Trusting a peer because `tailscale whois` names the same login
+as this device is later work. Until then Tailscale peers pair like any other.
 
 ## Who runs sync
 
@@ -376,13 +440,11 @@ If a device shows up both ways, Kura uses the Tailscale route.
   and shows when each one last synced.
 - **Linux.** `kura serve --sync` runs as a systemd user service, and
   `just install-sync` writes the unit.
-- **By hand, built now.** `kura sync pull <url>` pulls from a device running
-  `kura serve`. `kura serve` listens on `127.0.0.1` unless given `--bind`, so
-  until phase 3 the other device binds to its Tailscale address. Until phase 3
-  checks who is calling, anyone who can reach that address can read and edit
-  the library. `kura sync status` shows this library's ID and what it holds
-  from each device. Linux has no GUI for Kura and gets none for sync. It has
-  the CLI and the service.
+- **By hand, built now.** Pair once, run `kura serve --sync` on the other
+  device, then `kura sync pull <device>` on this one. `kura serve` itself
+  listens on `127.0.0.1` and has no sync routes without `--sync`. `kura sync
+  status` shows this library's ID and what it holds from each device. Linux has
+  no GUI for Kura and gets none for sync. It has the CLI and the service.
 
 The loop pulls from each peer when it appears, when the peer pokes, and every
 60 seconds otherwise. It waits longer between tries for a peer that fails.

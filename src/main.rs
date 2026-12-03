@@ -2,6 +2,10 @@ mod cli;
 mod image_protocol_cache;
 mod tui;
 
+use std::path::Path;
+
+use kura_server::device::Device;
+
 use clap::{CommandFactory, Parser};
 use kura_core::{
     Added, CaptionEdit, CaptionSource, CaptionText, ConfigFile, FetchPolicy, HttpUrl, ImageFilter, ImageHash, ImageRef,
@@ -35,6 +39,7 @@ async fn main() -> Result<()> {
         Commands::Nuke => paths.destroy().into_diagnostic()?,
         Commands::Serve(args) => kura_server::run(paths, args).await.map_err(|e| miette!("{e}"))?,
         command => {
+            let device = paths.device.clone();
             let lib = Library::open(paths).await.into_diagnostic()?;
             if cli.clear_cache {
                 lib.clear_thumbnails().await.into_diagnostic()?;
@@ -45,7 +50,7 @@ async fn main() -> Result<()> {
                     let app = KuraApp::new(lib, mode, config.close_after_copy).await.into_diagnostic()?;
                     hako::run(app).await.into_diagnostic()?;
                 }
-                command => run(&lib, command).await.into_diagnostic()?,
+                command => run(&lib, &device, command).await.into_diagnostic()?,
             }
         }
     }
@@ -53,7 +58,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn run(lib: &Library, command: Commands) -> kura_core::Result<()> {
+async fn run(lib: &Library, device: &Path, command: Commands) -> kura_core::Result<()> {
     match command {
         Commands::Add { source, name, tags, created_at } => {
             let source = match HttpUrl::parse(&source) {
@@ -150,7 +155,7 @@ async fn run(lib: &Library, command: Commands) -> kura_core::Result<()> {
             );
         }
         Commands::Doctor { fix } => doctor(lib, fix).await?,
-        Commands::Sync { action } => sync(lib, action).await?,
+        Commands::Sync { action } => sync(lib, device, action).await?,
         Commands::Tui | Commands::Pick | Commands::Nuke | Commands::Serve(_) | Commands::Config { .. } => {
             unreachable!("handled in main")
         }
@@ -158,7 +163,7 @@ async fn run(lib: &Library, command: Commands) -> kura_core::Result<()> {
     Ok(())
 }
 
-async fn sync(lib: &Library, action: SyncAction) -> kura_core::Result<()> {
+async fn sync(lib: &Library, dir: &Path, action: SyncAction) -> kura_core::Result<()> {
     match action {
         SyncAction::Status => {
             let status = lib.sync_status().await?;
@@ -170,29 +175,91 @@ async fn sync(lib: &Library, action: SyncAction) -> kura_core::Result<()> {
             }
             println!("{} edit(s) kept to pass on, {} device(s) known", status.ops_held, status.peers);
         }
-        SyncAction::Pull { url } => pull(lib, &url, false).await?,
-        SyncAction::Repair { url } => pull(lib, &url, true).await?,
+        SyncAction::Pair { address: None, .. } => {
+            let window = kura_server::pair::open_window(dir).await?;
+            println!("Type this code on the other device: {}", window.code);
+            println!("It works once, for {} minutes.", window.seconds / 60);
+        }
+        SyncAction::Pair { address: Some(address), code, .. } => {
+            let code = match code {
+                Some(code) => code,
+                None => ask(&format!("Code shown on {address}: "))?,
+            };
+            let them = kura_server::pair::pair_with(&address, &Device::open(dir)?, code.parse()?).await?;
+            println!("Paired with {} ({}).", them.name, them.fingerprint.short());
+        }
+        SyncAction::Devices => {
+            let device = Device::open(dir)?;
+            println!("This device: {} ({})", device.key.name(), device.key.fingerprint().short());
+            let paired = device.paired.list()?;
+            if paired.is_empty() {
+                println!("No paired devices. Pair one with `kura sync pair`.");
+            }
+            for them in paired {
+                println!(
+                    "  {}  ({}), paired {}",
+                    them.name,
+                    them.fingerprint.short(),
+                    them.paired_at.strftime("%Y-%m-%d")
+                );
+            }
+        }
+        SyncAction::Unpair { device: which } => {
+            let paired = Device::open(dir)?.paired;
+            let Some(one) = paired.find(&which)? else {
+                return Err(kura_core::Error::Sync(format!("no paired device is called '{which}'")));
+            };
+            paired.remove(one.fingerprint)?;
+            println!("Unpaired {} ({}).", one.name, one.fingerprint.short());
+        }
+        SyncAction::Pull { device } => pull(lib, dir, &device, false).await?,
+        SyncAction::Repair { device } => pull(lib, dir, &device, true).await?,
     }
     Ok(())
 }
 
-async fn pull(lib: &Library, url: &str, repair: bool) -> kura_core::Result<()> {
-    let peer = kura_server::HttpPeer::new(url)?;
+fn ask(prompt: &str) -> kura_core::Result<String> {
+    use std::io::Write;
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| kura_core::Error::Sync(format!("couldn't read the code: {e}")))?;
+    Ok(line.trim().to_owned())
+}
+
+/// Pulls from `which`: a paired device, reached at the address kept for it, or
+/// else an address, which any paired device may answer.
+async fn pull(lib: &Library, dir: &Path, which: &str, repair: bool) -> kura_core::Result<()> {
+    let device = Device::open(dir)?;
+    let (peer, address) = match device.paired.find(which)? {
+        Some(found) => {
+            let Some(address) = found.address else {
+                return Err(kura_core::Error::Sync(format!("{} has no address kept: pass its address", found.name)));
+            };
+            (kura_server::HttpPeer::connect_pinned(&address, &device, found.fingerprint)?, address)
+        }
+        None => (kura_server::HttpPeer::connect(which, &device)?, which.to_owned()),
+    };
     let report = if repair { lib.repair_from(&peer).await? } else { lib.pull_from(&peer).await? };
+    if let Some(fingerprint) = peer.fingerprint() {
+        device.paired.set_address(fingerprint, &address)?;
+    }
     if report.reborn {
         println!("This library was restored from a backup or copied. It now syncs as a new device.");
     }
     for origin in &report.repaired {
-        println!("Took {url}'s history of device {origin} in place of this library's.");
+        println!("Took {which}'s history of device {origin} in place of this library's.");
     }
     if repair && report.repaired.is_empty() && !report.reborn {
-        println!("Nothing to repair: this library and {url} agree on every device's history.");
+        println!("Nothing to repair: this library and {which} agree on every device's history.");
     }
     if report.reasserted > 0 {
         println!("Kept {} change(s) only this library's copy had, and sent them on.", report.reasserted);
     }
     let how = if report.snapshot { " (the whole library, its log didn't reach back far enough)" } else { "" };
-    println!("Pulled from {url}{how}: {} edit(s) applied, {} file(s) fetched", report.applied, report.files);
+    println!("Pulled from {which}{how}: {} edit(s) applied, {} file(s) fetched", report.applied, report.files);
     if report.skipped > 0 {
         println!(
             "{} edit(s) couldn't be applied: they're from a newer Kura (update this one) or invalid. \

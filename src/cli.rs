@@ -104,16 +104,34 @@ pub enum Commands {
 pub enum SyncAction {
     /// Show this library's sync ID and how much it holds from each device
     Status,
-    /// Pull everything another device's Kura has that this one doesn't.
+    /// Pull everything a paired device's Kura has that this one doesn't.
     ///
     /// Only this library changes; run it on the other device too for a two-way sync.
-    /// The other device has to serve its library where this one can reach it, for
-    /// example on its Tailscale address: `kura serve --bind "$(tailscale ip -4):7878"`.
-    /// Until sync checks who is asking, anyone who can reach that address can read
-    /// and edit the library, so don't bind to a public or shared network.
+    /// The other device has to run `kura serve --sync`, and the two have to be paired.
     Pull {
-        /// The other device's Kura, such as `http://arsene:7878` or `100.64.0.2:7878`
-        url: String,
+        /// A paired device's name or the start of its fingerprint, or an address
+        /// such as `192.168.0.59` or `arsene:7879`
+        device: String,
+    },
+    /// Pair this device with another one, so the two can sync.
+    ///
+    /// On the device to pair with, run `kura sync pair` to show a 6-digit code;
+    /// it needs `kura serve --sync` running there. Then, on this one, run
+    /// `kura sync pair <its address>` and type the code. Each code works once,
+    /// for two minutes and three tries.
+    Pair {
+        /// The other device's address. Leave it out to show a code on this device.
+        address: Option<String>,
+        /// The code the other device shows, instead of typing it when asked
+        #[arg(long, requires = "address")]
+        code: Option<String>,
+    },
+    /// Show this device and the devices it's paired with
+    Devices,
+    /// Stop trusting a paired device: it can't sync with this one until you pair again
+    Unpair {
+        /// The device's name, or the start of its fingerprint
+        device: String,
     },
     /// Give up this library's copy of a device's history for another device's, then pull.
     ///
@@ -123,8 +141,9 @@ pub enum SyncAction {
     /// only its copy had, and that still show, are kept and sent on as this
     /// library's own.
     Repair {
-        /// The other device's Kura, such as `http://arsene:7878` or `100.64.0.2:7878`
-        url: String,
+        /// A paired device's name or the start of its fingerprint, or an address
+        /// such as `192.168.0.59` or `arsene:7879`
+        device: String,
     },
 }
 

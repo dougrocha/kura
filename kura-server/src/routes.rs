@@ -13,9 +13,8 @@ use axum::{
 };
 use futures::{Stream, StreamExt};
 use kura_core::{
-    Added, CaptionEdit, CaptionSource, CaptionText, ChangeSeq, Engine, FetchPolicy, Hello, HttpUrl, ImageFilter,
-    ImageHash, ImageName, ImageRef, InvalidInput, Library, NewName, PullReply, PullRequest, SearchQuery, Source, Tag,
-    ThumbSize, WatchEvent, parse_created_at,
+    Added, CaptionEdit, CaptionSource, CaptionText, ChangeSeq, Engine, FetchPolicy, HttpUrl, ImageFilter, ImageName,
+    ImageRef, InvalidInput, Library, NewName, SearchQuery, Source, Tag, ThumbSize, WatchEvent, parse_created_at,
 };
 use tokio_util::io::ReaderStream;
 
@@ -39,9 +38,6 @@ pub(crate) fn router() -> Router<Library> {
         .route("/search", get(search))
         .route("/tags", get(list_tags))
         .route("/events", get(events))
-        .route("/sync/hello", get(sync_hello))
-        .route("/sync/pull", post(sync_pull))
-        .route("/sync/files/{hash}", get(sync_file))
         .fallback(extract::no_route)
         .method_not_allowed_fallback(extract::wrong_method)
 }
@@ -225,19 +221,6 @@ async fn events(
         })
         .filter_map(|event| futures::future::ready(event.ok().map(|event| Ok(sse_event(&event)))));
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
-}
-
-async fn sync_hello(State(lib): State<Library>) -> ApiResult<Json<Hello>> {
-    Ok(Json(lib.sync_hello().await?))
-}
-
-async fn sync_pull(State(lib): State<Library>, JsonBody(body): JsonBody<PullRequest>) -> ApiResult<Json<PullReply>> {
-    Ok(Json(lib.sync_pull(&body.have, body.limit.unwrap_or(500)).await?))
-}
-
-async fn sync_file(State(lib): State<Library>, Path(hash): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
-    let hash: ImageHash = hash.parse()?;
-    file::respond(lib.open_file(hash).await?, &headers).await
 }
 
 fn sse_event(event: &WatchEvent) -> Event {

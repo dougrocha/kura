@@ -12,9 +12,11 @@ kura-server = { path = "kura-server" }
 # Replication core: clocks, op logs, merge types. Lives in the scuttle-db repo.
 scuttle-sync = { path = "../scuttle-db/scuttle-sync" }
 
+aws-lc-rs = "1.19.0"
 axum = "0.8"
 bytes = "1"
 http-body-util = "0.1"
+hyper-util = { version = "0.1.20", features = ["server-auto", "service", "tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tempfile = "3"
@@ -30,12 +32,17 @@ miette = { version = "7.6.0", features = ["fancy"] }
 nucleo-matcher = "0.3.1"
 ratatui = "0.30.0"
 ratatui-image = { version = "11.0.2", features = ["tokio"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 reqwest = { version = "0.13.3", features = ["stream"] }
+rustls = { version = "0.23.40", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls-pki-types = "1.14.1"
 sha2 = "0.11.0"
+spake2 = "=0.4.0"
 sqlx = { version = "0.8.6", features = ["sqlite", "runtime-tokio", "macros"] }
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.18"
 tokio = { version = "1.52.3", features = ["full"] }
+tokio-rustls = { version = "0.26.4", default-features = false }
 tokio-util = { version = "0.7.18", features = ["rt", "io"] }
 toml_edit = "0.25.19"
 
