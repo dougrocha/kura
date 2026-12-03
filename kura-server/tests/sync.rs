@@ -10,7 +10,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::{SyncStatus, keep_in_sync},
+    sync::{SyncEvent, SyncStatus, Syncing, keep_in_sync, start},
 };
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
@@ -36,6 +36,8 @@ struct Node {
     lib: Library,
     device: Device,
     address: String,
+    /// Set when the node pulls from its paired devices by itself.
+    syncing: Option<Syncing>,
 }
 
 impl Node {
@@ -44,7 +46,21 @@ impl Node {
         let device = Device::open(&paths.device).unwrap();
         let lib = Library::open(paths).await.unwrap();
         let server = kura_server::sync::listen("127.0.0.1:0".parse().unwrap(), &device, lib.clone()).await.unwrap();
-        Self { lib, device, address: server.address.to_string() }
+        Self { lib, device, address: server.address.to_string(), syncing: None }
+    }
+
+    /// Like [`Node::start`], but also pulling from paired devices every `every`.
+    async fn start_syncing(root: &Path, every: Duration) -> Self {
+        let paths = LibraryPaths::under(root);
+        let device = Device::open(&paths.device).unwrap();
+        let lib = Library::open(paths).await.unwrap();
+        let local = "127.0.0.1:0".parse().unwrap();
+        let syncing = start(lib.clone(), Device::open(&device.dir).unwrap(), local, every).await.unwrap();
+        Self { lib, device, address: syncing.address().to_string(), syncing: Some(syncing) }
+    }
+
+    fn events(&self) -> tokio::sync::broadcast::Receiver<SyncEvent> {
+        self.syncing.as_ref().unwrap().events()
     }
 
     fn fingerprint(&self) -> Fingerprint {
@@ -150,28 +166,33 @@ async fn eventually_shows(lib: &Library, name: &str) -> bool {
     false
 }
 
+/// Waits for events from `events` until `lib` shows `name`; the first `Synced` seen is returned.
+async fn synced_until_it_shows(
+    events: &mut tokio::sync::broadcast::Receiver<SyncEvent>,
+    lib: &Library,
+    name: &str,
+) -> Option<SyncEvent> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut first = None;
+    while !names(lib).await.iter().any(|(n, _)| n == name) {
+        match tokio::time::timeout_at(deadline, events.recv()).await {
+            Ok(Ok(event @ SyncEvent::Synced { .. })) => first = first.or(Some(event)),
+            Ok(Ok(_) | Err(_)) => {}
+            Err(_) => return None,
+        }
+    }
+    first
+}
+
 #[tokio::test]
 async fn paired_devices_keep_each_other_in_sync_by_themselves() {
     let tmp = tempfile::tempdir().unwrap();
-    let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
+    let every = Duration::from_millis(100);
+    let mac = Node::start_syncing(&tmp.path().join("mac"), every).await;
+    let arsene = Node::start_syncing(&tmp.path().join("arsene"), every).await;
     mac.trust(&arsene);
     arsene.trust(&mac);
-    let every = Duration::from_millis(100);
-    let loops = [
-        tokio::spawn(keep_in_sync(
-            mac.lib.clone(),
-            Device::open(&mac.device.dir).unwrap(),
-            every,
-            SyncStatus::default(),
-        )),
-        tokio::spawn(keep_in_sync(
-            arsene.lib.clone(),
-            Device::open(&arsene.device.dir).unwrap(),
-            every,
-            SyncStatus::default(),
-        )),
-    ];
+    let (mut to_mac, mut to_arsene) = (mac.events(), arsene.events());
 
     let cat = mac
         .lib
@@ -179,13 +200,17 @@ async fn paired_devices_keep_each_other_in_sync_by_themselves() {
         .await
         .unwrap()
         .into_image();
-    assert!(eventually_shows(&arsene.lib, "cat").await, "arsene never got the cat");
+    let event = synced_until_it_shows(&mut to_arsene, &arsene.lib, "cat").await;
+    let Some(SyncEvent::Synced { device, edits, files }) = event else { panic!("arsene never got the cat: {event:?}") };
+    assert_eq!(device, mac.device.key.name());
+    assert!(edits > 0 && files == 1, "{edits} edit(s), {files} file(s)");
 
     let _ = arsene.lib.rename(cat.hash(), ImageName::parse("grumpy").unwrap()).await.unwrap();
-    assert!(eventually_shows(&mac.lib, "grumpy").await, "the mac never got the new name");
-    for each in loops {
-        each.abort();
-    }
+    let event = synced_until_it_shows(&mut to_mac, &mac.lib, "grumpy").await;
+    assert!(
+        matches!(&event, Some(SyncEvent::Synced { device, .. }) if device == arsene.device.key.name()),
+        "the mac never got the new name: {event:?}"
+    );
 }
 
 #[tokio::test]

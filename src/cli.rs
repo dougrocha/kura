@@ -79,7 +79,7 @@ pub enum Commands {
         #[arg(long, group = "edit")]
         reread: bool,
     },
-    /// Browse the library in the terminal
+    /// Browse the library in the terminal, keeping it in sync with paired devices while open
     Tui,
     /// Fuzzy pick an image, copy it, and exit
     Pick,

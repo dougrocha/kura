@@ -1,5 +1,7 @@
 mod cli;
 mod image_protocol_cache;
+mod live_sync;
+mod quiet;
 mod tui;
 
 use std::path::Path;
@@ -50,8 +52,19 @@ async fn main() -> Result<()> {
             match command {
                 Commands::Tui | Commands::Pick => {
                     let mode = if let Commands::Pick = command { Mode::Pick } else { Mode::Browse };
+                    let (live, notes) =
+                        match live_sync::open(mode, lib.clone(), device, live_sync::BIND, live_sync::EVERY) {
+                            Some((live, notes)) => (Some(live), Some(notes)),
+                            None => (None, None),
+                        };
+                    // Anything written to stderr would be drawn over the screen.
+                    let _quiet = live.as_ref().map(|_| quiet::stderr());
                     let app = KuraApp::new(lib, mode, config.close_after_copy).await.into_diagnostic()?;
-                    hako::run(app).await.into_diagnostic()?;
+                    let ran = hako::run(app.with_sync(notes)).await;
+                    if let Some(live) = live {
+                        live.stop().await;
+                    }
+                    ran.into_diagnostic()?;
                 }
                 command => run(&lib, &device, command).await.into_diagnostic()?,
             }

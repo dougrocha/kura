@@ -21,7 +21,8 @@ use jiff::Timestamp;
 use kura_core::{Hello, ImageHash, Library, Peer, PullReply, PullReport, PullRequest};
 use tokio::{
     net::{TcpListener, UnixListener},
-    sync::Notify,
+    sync::{Notify, broadcast},
+    task::{AbortHandle, JoinHandle},
 };
 
 use crate::{
@@ -46,6 +47,90 @@ pub struct SyncServer {
     /// Hand this to [`keep_in_sync`], so the control socket can show how it is
     /// going and start a round.
     pub status: SyncStatus,
+    /// The tasks serving the sync port and the control socket.
+    tasks: [AbortHandle; 2],
+}
+
+/// Something worth telling a person about the pulls [`keep_in_sync`] makes.
+/// It sends an event only when there is news: a pull that applied something, or
+/// a device that has just started failing (not each retry).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncEvent {
+    Synced { device: String, edits: u64, files: u64 },
+    Failing { device: String, why: String },
+}
+
+/// Sync running: the sync port, its control socket, the announcement on the
+/// network and the loop pulling from paired devices. Dropping it stops all of
+/// them and removes the control socket.
+pub struct Syncing {
+    server: SyncServer,
+    name: String,
+    short: String,
+    pulling: JoinHandle<()>,
+    // Held so the device stays findable until this is dropped.
+    _announced: Option<discover::Announcement>,
+    not_announced: Option<String>,
+}
+
+impl Syncing {
+    pub fn address(&self) -> SocketAddr {
+        self.server.address
+    }
+
+    /// The control socket in the device folder.
+    pub fn control(&self) -> &std::path::Path {
+        &self.server.control
+    }
+
+    /// This device's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The short form of this device's fingerprint.
+    pub fn short(&self) -> &str {
+        &self.short
+    }
+
+    /// Why devices nearby can't find this one, if announcing it failed. They can
+    /// still be reached by address.
+    pub fn not_announced(&self) -> Option<&str> {
+        self.not_announced.as_deref()
+    }
+
+    /// What the pull loop reports from now on.
+    pub fn events(&self) -> broadcast::Receiver<SyncEvent> {
+        self.server.status.events()
+    }
+}
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        self.pulling.abort();
+        for task in &self.server.tasks {
+            task.abort();
+        }
+        let _ = fs::remove_file(&self.server.control);
+    }
+}
+
+/// Starts everything sync needs for `library`: the sync port on `bind`, the
+/// announcement on the network (not for a loopback address, which nobody else
+/// can reach), and a loop that pulls from every paired device each `every`.
+pub async fn start(library: Library, device: Device, bind: SocketAddr, every: Duration) -> kura_core::Result<Syncing> {
+    let server = listen(bind, &device, library.clone()).await?;
+    let (mut announced, mut not_announced) = (None, None);
+    // Discovery is a convenience: devices can still be reached by address without it.
+    if !server.address.ip().is_loopback() {
+        match discover::announce(&device, server.address.port()).await {
+            Ok(announcement) => announced = Some(announcement),
+            Err(e) => not_announced = Some(e.to_string()),
+        }
+    }
+    let (name, short) = (device.key.name().to_owned(), device.key.fingerprint().short());
+    let pulling = tokio::spawn(keep_in_sync(library, device, every, server.status.clone()));
+    Ok(Syncing { server, name, short, pulling, _announced: announced, not_announced })
 }
 
 /// How the last pulls from a paired device went.
@@ -61,10 +146,16 @@ pub struct DeviceStatus {
 #[derive(Clone, Default)]
 pub struct SyncStatus(Arc<StatusInner>);
 
-#[derive(Default)]
 struct StatusInner {
     devices: Mutex<HashMap<Fingerprint, DeviceStatus>>,
     now: Notify,
+    events: broadcast::Sender<SyncEvent>,
+}
+
+impl Default for StatusInner {
+    fn default() -> Self {
+        Self { devices: Mutex::default(), now: Notify::new(), events: broadcast::channel(64).0 }
+    }
 }
 
 impl SyncStatus {
@@ -78,8 +169,18 @@ impl SyncStatus {
         self.0.now.notify_one();
     }
 
+    /// What [`keep_in_sync`] reports from now on.
+    pub fn events(&self) -> broadcast::Receiver<SyncEvent> {
+        self.0.events.subscribe()
+    }
+
     pub(crate) fn forget(&self, fingerprint: Fingerprint) {
         self.devices().remove(&fingerprint);
+    }
+
+    /// Nobody listening is fine: the news is for whoever is watching.
+    fn tell(&self, event: SyncEvent) {
+        let _ = self.0.events.send(event);
     }
 
     fn keep_only(&self, paired: &[PairedDevice]) {
@@ -123,14 +224,19 @@ pub async fn listen(address: SocketAddr, device: &Device, library: Library) -> k
     let this = Arc::new(Device::open(&device.dir)?);
     let gate = Gate { paired: device.paired.clone(), name: device.key.name().to_owned() };
     let app = router(gate).merge(pair::router(pairing.clone())).with_state(library);
-    tokio::spawn(tls::serve(listener, config, app));
+    let serving = tokio::spawn(tls::serve(listener, config, app));
     let routes = control::router(this, pairing, status.clone());
-    tokio::spawn(async move {
+    let controlling = tokio::spawn(async move {
         if let Err(e) = axum::serve(control, routes).await {
             eprintln!("kura-server: the sync control socket stopped: {e}");
         }
     });
-    Ok(SyncServer { address: local, control: socket, status })
+    Ok(SyncServer {
+        address: local,
+        control: socket,
+        status,
+        tasks: [serving.abort_handle(), controlling.abort_handle()],
+    })
 }
 
 fn bind_error(address: SocketAddr, e: io::Error) -> kura_core::Error {
@@ -268,16 +374,14 @@ pub async fn keep_in_sync(library: Library, device: Device, every: Duration, sta
                     backoff.succeeded();
                     status.synced(them.fingerprint);
                     if report.applied > 0 || report.files > 0 {
-                        println!(
-                            "kura-server: synced with {}: {} edit(s), {} file(s)",
-                            them.name, report.applied, report.files
-                        );
+                        let (edits, files) = (report.applied as u64, report.files as u64);
+                        status.tell(SyncEvent::Synced { device: them.name.clone(), edits, files });
                     }
                 }
                 Err(e) => {
                     status.failed(them.fingerprint, &e);
                     if backoff.starts_failing(Instant::now()) {
-                        eprintln!("kura-server: can't sync with {}: {e}", them.name);
+                        status.tell(SyncEvent::Failing { device: them.name.clone(), why: e.to_string() });
                     }
                 }
             }
