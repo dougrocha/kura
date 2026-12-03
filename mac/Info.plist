@@ -27,6 +27,11 @@
     <!-- Sync reaches your other Kura devices on this network. -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>Kura syncs your library with your other devices on this network.</string>
+    <!-- Sync finds your other Kura devices by name with Bonjour. -->
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_kura._tcp</string>
+    </array>
     <!-- The app talks to its own server over plain HTTP on 127.0.0.1. -->
     <key>NSAppTransportSecurity</key>
     <dict>

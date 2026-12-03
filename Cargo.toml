@@ -9,6 +9,7 @@ edition = "2024"
 hako = { path = "hako", default-features = false }
 kura-core = { path = "kura-core" }
 kura-server = { path = "kura-server" }
+mdns-sd = "0.22.1"
 # Replication core: clocks, op logs, merge types. Lives in the scuttle-db repo.
 scuttle-sync = { path = "../scuttle-db/scuttle-sync" }
 

@@ -33,6 +33,7 @@
 
 mod config;
 pub mod device;
+pub mod discover;
 mod error;
 mod extract;
 mod file;
@@ -92,6 +93,8 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
         });
     }
     let mut app = router(library.clone());
+    // Held until the server stops: dropping it takes this device off the network.
+    let mut announced = None;
     if args.sync {
         // Sync failing to start, say because another Kura holds the port,
         // leaves the library itself served: the app still works without it.
@@ -100,12 +103,19 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
             Err(e) => Err(e),
         };
         match started {
-            Ok((device, server)) => println!(
-                "kura-server: sync on {} for paired devices, as {} ({})",
-                server.address,
-                device.key.name(),
-                device.key.fingerprint().short()
-            ),
+            Ok((device, server)) => {
+                println!(
+                    "kura-server: sync on {} for paired devices, as {} ({})",
+                    server.address,
+                    device.key.name(),
+                    device.key.fingerprint().short()
+                );
+                // Discovery is a convenience: devices can still be reached by address without it.
+                match discover::announce(&device, server.address.port()).await {
+                    Ok(announcement) => announced = Some(announcement),
+                    Err(e) => eprintln!("kura-server: devices nearby can't find this one: {e}"),
+                }
+            }
             Err(e) => eprintln!("kura-server: sync is off: {e}"),
         }
     }
@@ -115,6 +125,7 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
         app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
     }
     axum::serve(listener, app).await?;
+    drop(announced);
     Ok(())
 }
 

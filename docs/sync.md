@@ -357,10 +357,18 @@ that don't check out, but doesn't apply them, and counts them in
 
 | Source | How | Gives |
 |---|---|---|
-| **Tailscale** | `tailscale status --json`, then connect to each online peer's port 7879 with a 1 s timeout. A peer that is paired answers `GET /sync/hello` and the rest refuse, so a device that isn't paired never answers. Linux reaches Tailscale through `tailscaled.sock`, the Mac through `/usr/local/bin/tailscale` | Peers anywhere, already encrypted by WireGuard |
-| **mDNS** | Advertise and browse `_kura._tcp` with the `mdns-sd` crate. The TXT record has `replica`, `label`, `port` and `fp`, the TLS fingerprint | Devices on the same Wi-Fi without Tailscale, like LocalSend |
+| **mDNS** (built) | A device serving sync announces `_kura._tcp.local.` with the `mdns-sd` crate: its name as the instance, the sync port, and a TXT record with `fp`, the full 64-digit TLS fingerprint, and `v`, the record's version (`1`). Loopback is skipped. `kura sync devices` lists what answers, and `kura sync pair <name>` pairs with a nearby device by its name | Devices on the same Wi-Fi without Tailscale, like LocalSend, so nobody types an address |
+| **Tailscale** (later) | `tailscale status --json`, then connect to each online peer's port 7879 with a 1 s timeout. A peer that is paired answers `GET /sync/hello` and the rest refuse, so a device that isn't paired never answers. Linux reaches Tailscale through `tailscaled.sock`, the Mac through `/usr/local/bin/tailscale` | Peers anywhere, already encrypted by WireGuard |
 
-If a device shows up both ways, Kura uses the Tailscale route.
+`kura sync pull` and `repair` try the address kept for a paired device first. If
+that doesn't answer, or none is kept, they look the device up by its `fp` for
+3 s and retry at the address it answers from, which is then kept. Every
+connection is pinned to that fingerprint, and mDNS is unauthenticated, so a
+device that lies about itself only makes the connection fail. The TXT record
+holds the certificate fingerprint and nothing else private, and pairing still
+needs the code shown on the real device.
+
+Once both exist, a device that shows up both ways is reached over the Tailscale route.
 
 ## Trust
 

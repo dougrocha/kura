@@ -120,7 +120,7 @@ pub enum SyncAction {
     /// `kura sync pair <its address>` and type the code. Each code works once,
     /// for two minutes and three tries.
     Pair {
-        /// The other device's address. Leave it out to show a code on this device.
+        /// The other device's name, as `kura sync devices` shows it nearby, or its address. Leave it out to show a code on this device.
         address: Option<String>,
         /// The code the other device shows, instead of typing it when asked
         #[arg(long, requires = "address")]
