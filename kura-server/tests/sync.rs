@@ -419,11 +419,14 @@ async fn pairing_with_the_code_lets_both_devices_sync() {
     let arsene = Node::start(&tmp.path().join("arsene")).await;
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
 
+    // arsene listens on a port of its own and says so, so the mac records where it really is.
     let code = mac.window().await;
-    let them = pair_with(&mac.address, &arsene.device, code).await.unwrap();
+    let port = arsene.address.parse::<std::net::SocketAddr>().unwrap().port();
+    assert_ne!(port, 7879);
+    let them = pair_with(&mac.address, &arsene.device, code, Some(port)).await.unwrap();
     assert_eq!(them.fingerprint, mac.fingerprint());
     let kept = mac.device.paired.find(&arsene.fingerprint().to_string()[..8]).unwrap().unwrap();
-    assert_eq!(kept.address.as_deref(), Some("127.0.0.1:7879"));
+    assert_eq!(kept.address.as_deref(), Some(arsene.address.as_str()));
 
     arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap();
     mac.lib.pull_from(&mac.to(&arsene)).await.unwrap();
@@ -439,10 +442,10 @@ async fn wrong_codes_fail_and_the_third_closes_the_window() {
     let wrong = if code.to_string() == "000 000" { "111111" } else { "000000" }.parse().unwrap();
 
     for last in [false, false, true] {
-        let err = pair_with(&mac.address, &arsene.device, wrong).await.unwrap_err().to_string();
+        let err = pair_with(&mac.address, &arsene.device, wrong, None).await.unwrap_err().to_string();
         assert!(err.contains("didn't match") && err.contains("last try") == last, "{err}");
     }
-    let err = pair_with(&mac.address, &arsene.device, code).await.unwrap_err().to_string();
+    let err = pair_with(&mac.address, &arsene.device, code, None).await.unwrap_err().to_string();
     assert!(err.contains("isn't waiting to pair"), "{err}");
     assert!(mac.device.paired.list().unwrap().is_empty() && arsene.device.paired.list().unwrap().is_empty());
 }
@@ -1141,7 +1144,7 @@ async fn removing_a_code_pair_blocks_it_until_it_is_paired_with_a_code_again() {
     let mac = Node::start(&tmp.path().join("mac")).await;
     let arsene = Node::start(&tmp.path().join("arsene")).await;
     let code = mac.window().await;
-    pair_with(&mac.address, &arsene.device, code).await.unwrap();
+    pair_with(&mac.address, &arsene.device, code, None).await.unwrap();
     assert!(arsene.device.paired.trusts(mac.fingerprint()).unwrap());
 
     let gone = format!("/sync/devices/{}", mac.fingerprint());
@@ -1154,7 +1157,7 @@ async fn removing_a_code_pair_blocks_it_until_it_is_paired_with_a_code_again() {
 
     // A code is the user's say-so: the block goes, and the pairing is back.
     let code = mac.window().await;
-    pair_with(&mac.address, &arsene.device, code).await.unwrap();
+    pair_with(&mac.address, &arsene.device, code, None).await.unwrap();
     assert!(arsene.device.blocked.list().unwrap().is_empty());
     assert!(arsene.device.paired.trusts(mac.fingerprint()).unwrap());
 }

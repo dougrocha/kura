@@ -278,7 +278,7 @@ async fn pair_with(
     let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
     let address = body.address.trim();
     if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
-        let them = pair::pair_with(address, &control.device, code.parse::<Code>()?).await?;
+        let them = pair::pair_with(address, &control.device, code.parse::<Code>()?, Some(control.status.port())).await?;
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
     let found = pair::pair_over_tailnet(address, &control.device, &control.link, control.status.port()).await?;

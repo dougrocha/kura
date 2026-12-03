@@ -235,7 +235,7 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                 Some(code) => code,
                 None => ask(&format!("Code shown on {name}: "))?,
             };
-            let them = kura_server::pair::pair_with(&address, &device, code.parse()?).await?;
+            let them = kura_server::pair::pair_with(&address, &device, code.parse()?, Some(running_port(dir).await)).await?;
             println!("Paired with {} ({}).", them.name, them.fingerprint.short());
         }
         SyncAction::Devices => {

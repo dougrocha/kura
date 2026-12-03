@@ -35,7 +35,7 @@ Preconditions: `$KV up a --sync` and `$KV up b --sync` have run (a prints `KV_RU
 
 - Tailscale trust (no code, `sync.tailscale`) is not shown here. Two instances on one machine are one tailnet node, and the throwaway config turns it off on purpose so they cannot touch the user's real devices. Only code pairing and sync between two local instances are verified.
 - Both instances report the same device name (`arsene`, the hostname), so `sync pull <name>` is ambiguous. Always pull by address (`$A`, `$B`).
-- The device that shows the code records the other side at the default port (`127.0.0.1:7879`), because the pairing client does not send its own port. `up --sync` passes a long `--sync-every` so the background loop never dials it. Never run `kura sync pull b` by name on `a`, or `POST /sync/now` on `a`: both would dial 7879, which is the user's port. Pull `b` by address, and run `/sync/now` on `b`, which recorded `a` correctly.
+- The device that types the code sends its own sync port, so the device that shows the code records it at the right address. `kura sync pair` reads that port from the running instance on the same `--state`. Pair with `b`'s server running, or `a` records `b` at the default 7879, the user's port. Check `GET /sync/devices` on `a` before any pull or `/sync/now` on `a`.
 - The sync port is random (`127.0.0.1:0`), and only the ready line's control socket or `KV_SYNC` tell you what it is.
 - The control socket path is `/tmp/kv-<run>/<name>/state/device/sync.sock`. A long run id or name breaks the Unix path limit (about 100 characters).
 - `kura sync pair` with no address needs `kura serve --sync` already running on that library, and prints its own code. `kv.sh ctl ... POST /sync/pairing` is the same thing without a terminal.
