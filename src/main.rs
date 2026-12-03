@@ -36,7 +36,7 @@ async fn main() -> Result<()> {
         return config(&config_file, action);
     }
     let config = config_file.load().into_diagnostic()?;
-    let paths = LibraryPaths::resolve(cli.library.as_deref(), &config).into_diagnostic()?;
+    let paths = LibraryPaths::resolve(cli.library.as_deref(), cli.state.as_deref(), &config).into_diagnostic()?;
 
     match command {
         Commands::Nuke => paths.destroy().into_diagnostic()?,

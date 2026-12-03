@@ -12,6 +12,11 @@ struct Args {
     #[arg(long)]
     library: Option<PathBuf>,
 
+    /// Keep this device's sync state (its key, paired devices and restore
+    /// marks) in this folder instead of your user's state folder.
+    #[arg(long, env = "KURA_STATE")]
+    state: Option<PathBuf>,
+
     #[command(flatten)]
     serve: ServeArgs,
 }
@@ -20,5 +25,5 @@ struct Args {
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
     let config = ConfigFile::locate()?.load()?;
-    kura_server::run(LibraryPaths::resolve(args.library.as_deref(), &config)?, args.serve).await
+    kura_server::run(LibraryPaths::resolve(args.library.as_deref(), args.state.as_deref(), &config)?, args.serve).await
 }

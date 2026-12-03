@@ -382,6 +382,13 @@ certificate, which `kura sync devices` shows in short form. The folder stays wit
 the machine: a library copied or restored somewhere else gets that machine's own
 key, so it pairs again.
 
+The device folder and the restore marks live in the user's state folder
+(`~/.local/state/kura` on Linux, `~/Library/Preferences/com.kura` on macOS).
+`--state <folder>`, or `KURA_STATE` for the Mac app, puts both in another
+folder instead. With it, one machine can run a second device, as tests do.
+`--library` never moves them, so a copied library can't bring a device's
+identity along.
+
 **Who is paired.** `paired.json` in the device folder lists each paired device's
 fingerprint, name, the time it was paired and the address it was last reached at.
 It is read on every connection, so `kura sync unpair` takes effect on a running
