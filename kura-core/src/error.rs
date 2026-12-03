@@ -29,6 +29,11 @@ pub enum Error {
     #[error("sync failed: {0}")]
     Sync(String),
 
+    /// The other device answered a sync request with a refusal, such as a wrong
+    /// pairing code. `message` is its own text for a person.
+    #[error("{message}")]
+    Refused { status: u16, code: String, message: String },
+
     #[error("the library is open in another process")]
     LibraryInUse,
 
@@ -58,7 +63,7 @@ impl Error {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::NotFound(_) => ErrorKind::NotFound,
-            Self::NameTaken(_) => ErrorKind::Conflict,
+            Self::NameTaken(_) | Self::Refused { .. } => ErrorKind::Conflict,
             Self::Invalid(_) | Self::ReadSource { .. } => ErrorKind::Invalid,
             Self::UnsupportedMedia => ErrorKind::Unsupported,
             Self::TooLarge { .. } => ErrorKind::TooLarge,
@@ -80,6 +85,7 @@ impl Error {
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => "fetch_forbidden",
             Self::Fetch { .. } => "fetch_failed",
             Self::Sync(_) => "sync_failed",
+            Self::Refused { .. } => "refused",
             Self::LibraryInUse => "library_in_use",
             Self::Setup(_) | Self::Internal(_) => "internal",
         }

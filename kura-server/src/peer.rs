@@ -5,7 +5,7 @@ use std::{
 };
 
 use futures::StreamExt;
-use kura_core::{Error, Hello, ImageHash, Peer, PullReply, PullRequest, Result, Source, VersionVector};
+use kura_core::{Error, Hello, ImageHash, InvalidInput, Peer, PullReply, PullRequest, Result, Source, VersionVector};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -60,18 +60,9 @@ impl HttpPeer {
         *self.seen.lock().expect("no panics while held")
     }
 
-    /// Posts `body` as JSON to `path` and reads the JSON reply. A failure says whether
-    /// it was the other device refusing (it answered 403) rather than anything going wrong getting there.
-    pub(crate) async fn post_refusable<B: Serialize, T: DeserializeOwned>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> std::result::Result<T, Refusable> {
-        let request = self.client.post(self.url(path).map_err(Refusable::Failed)?).json(body);
-        self.json_status(request).await.map_err(|(error, status)| match status {
-            Some(StatusCode::FORBIDDEN) => Refusable::Refused(error),
-            _ => Refusable::Failed(error),
-        })
+    /// Posts `body` as JSON to `path` and reads the JSON reply.
+    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+        self.json(self.client.post(self.url(path)?).json(body)).await
     }
 
     fn address(&self) -> String {
@@ -103,20 +94,12 @@ impl HttpPeer {
         })
     }
 
+    /// Sends `request` and reads the JSON reply.
     async fn json<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T> {
-        self.json_status(request).await.map_err(|(error, _)| error)
-    }
-
-    /// Sends `request` and reads the JSON reply. A failure carries the status
-    /// the other device answered with, when it answered.
-    async fn json_status<T: DeserializeOwned>(
-        &self,
-        request: reqwest::RequestBuilder,
-    ) -> std::result::Result<T, (Error, Option<StatusCode>)> {
-        let response = self.send(request).await.map_err(|e| (e, None))?;
+        let response = self.send(request).await?;
         let status = response.status();
-        let body = read_capped(response).await.map_err(|e| (e, None))?;
-        self.read_reply(status, &body).map_err(|e| (e, Some(status)))
+        let body = read_capped(response).await?;
+        self.read_reply(status, &body)
     }
 
     fn read_reply<T: DeserializeOwned>(&self, status: StatusCode, body: &[u8]) -> Result<T> {
@@ -131,10 +114,11 @@ impl HttpPeer {
             let field = |name: &str| json.as_ref().and_then(|v| v.get(name)?.as_str().map(str::to_owned));
             let message = field("message").unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
             let message = printable(&message);
+            if status == StatusCode::FORBIDDEN && !message.is_empty() {
+                let code = field("code").map_or_else(String::new, |code| printable(&code));
+                return Err(Error::Refused { status: status.as_u16(), code, message });
+            }
             return Err(Error::Sync(match (field("code").as_deref(), message.as_str()) {
-                (Some("not_paired" | "wrong_code" | "no_pairing_window" | "bad_pairing" | "too_many_pairings"), _) => {
-                    message
-                }
                 (Some("sync_failed"), _) => {
                     format!("the peer refused: {}", message.strip_prefix("sync failed: ").unwrap_or(&message))
                 }
@@ -151,14 +135,13 @@ impl HttpPeer {
     }
 }
 
-/// Why a request that the other device may refuse failed.
-pub(crate) enum Refusable {
-    Refused(Error),
-    Failed(Error),
-}
-
 fn sync_url(address: &str) -> Result<Url> {
-    let not_an_address = || Error::Sync(format!("'{address}' is not a device address, such as 192.168.0.59"));
+    let not_an_address = || {
+        Error::Invalid(InvalidInput {
+            field: "address",
+            reason: format!("'{address}' is not a device address, such as 192.168.0.59"),
+        })
+    };
     if address.contains('/') {
         return Err(not_an_address());
     }

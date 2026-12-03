@@ -416,7 +416,7 @@ async fn the_control_socket_says_which_device_this_is() {
     assert_eq!(this.body["short"], mac.fingerprint().short());
 
     let unknown = mac.control(reqwest::Method::GET, "/sync/nothing", None).await;
-    assert_eq!((unknown.status, unknown.body["error"].is_string()), (404, true));
+    assert_eq!((unknown.status, unknown.body["message"].is_string()), (404, true));
 }
 
 #[tokio::test]
@@ -462,7 +462,7 @@ async fn a_wrong_code_over_the_control_socket_is_a_conflict() {
     let pair = |address: &str, code: &str| Some(serde_json::json!({ "address": address, "code": code }));
     let refused = arsene.control(Method::POST, "/sync/pair", pair(&mac.address, wrong)).await;
     assert_eq!(refused.status, 409);
-    assert!(refused.body["error"].as_str().unwrap().contains("didn't match"), "{}", refused.body);
+    assert!(refused.body["message"].as_str().unwrap().contains("didn't match"), "{}", refused.body);
     assert_eq!(arsene.control(Method::POST, "/sync/pair", pair(&mac.address, "12")).await.status, 400);
     assert_eq!(arsene.control(Method::POST, "/sync/pair", pair("not an address", wrong)).await.status, 400);
     assert_eq!(arsene.control(Method::POST, "/sync/pair", Some(serde_json::json!({}))).await.status, 400);

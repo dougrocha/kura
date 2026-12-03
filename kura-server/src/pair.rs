@@ -36,15 +36,14 @@ use std::{
 use aws_lc_rs::hmac;
 use axum::{Extension, Json, Router, extract::State, http::StatusCode, routing::post};
 use jiff::Timestamp;
-use kura_core::{Error, Result};
+use kura_core::{Error, InvalidInput, Result};
 use serde::{Deserialize, Serialize};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::{
     HttpPeer, SYNC_PORT,
     device::{self, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
-    error::{ApiError, ApiResult},
-    peer::Refusable,
+    error::{ApiError, ApiResult, blocking},
     tls::{Caller, Pin},
 };
 
@@ -96,7 +95,10 @@ impl FromStr for Code {
         let digits: String = s.chars().filter(|c| !c.is_whitespace()).collect();
         match digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit()) {
             true => Ok(Self(digits.parse().expect("six digits"))),
-            false => Err(Error::Sync("a pairing code is six digits, like 482 913".to_owned())),
+            false => Err(Error::Invalid(InvalidInput {
+                field: "code",
+                reason: "a pairing code is six digits, like 482 913".to_owned(),
+            })),
         }
     }
 }
@@ -291,7 +293,8 @@ async fn confirm(
     Extension(caller): Extension<Caller>,
     Json(body): Json<Confirm>,
 ) -> ApiResult<Json<Confirm>> {
-    Ok(Json(pairing.confirm(&caller, &body)?))
+    // Saving the new device writes a file, so it runs off the async threads.
+    Ok(Json(blocking(move || pairing.confirm(&caller, &body)).await?))
 }
 
 /// Asks the `kura serve --sync` using the device folder `dir` to open a pairing
@@ -317,71 +320,34 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
     }
 }
 
-/// Why pairing failed, for the Unix socket to tell a person what to fix.
-pub(crate) enum PairFailure {
-    /// `address` isn't an address.
-    BadAddress(Error),
-    /// The other device said no, or didn't prove it knew the code.
-    Refused(Error),
-    /// Anything else: the device couldn't be reached, or it isn't Kura.
-    Unreachable(Error),
-}
-
-impl From<PairFailure> for Error {
-    fn from(failure: PairFailure) -> Self {
-        match failure {
-            PairFailure::BadAddress(e) | PairFailure::Refused(e) | PairFailure::Unreachable(e) => e,
-        }
-    }
-}
-
 /// Pairs this device with the one at `address`, which shows `code`, and saves it.
 pub async fn pair_with(address: &str, device: &Device, code: Code) -> Result<PairedDevice> {
-    Ok(try_pair(address, device, code).await?)
-}
-
-pub(crate) async fn try_pair(
-    address: &str,
-    device: &Device,
-    code: Code,
-) -> std::result::Result<PairedDevice, PairFailure> {
-    let server = HttpPeer::with_pin(address, device, Pin::FirstSeen).map_err(PairFailure::BadAddress)?;
+    let server = HttpPeer::with_pin(address, device, Pin::FirstSeen)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
-    let garbled = || PairFailure::Unreachable(Error::Sync("the other device's reply is garbled".into()));
-    let reply: Hello = server
-        .post_refusable("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned() })
-        .await
-        .map_err(PairFailure::from)?;
+    let garbled = || Error::Sync("the other device's reply is garbled".into());
+    let reply: Hello =
+        server.post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned() }).await?;
     let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
     let key = spake.finish(&message).map_err(|_| garbled())?;
     let them = server.fingerprint().expect("a reply means TLS showed a certificate");
     let name = clean_name(&reply.name);
     let seen = transcript(them, device.key.fingerprint(), &name, device.key.name());
-    let answer: Confirm = server
-        .post_refusable("pair/confirm", &Confirm { proof: proof(&key, Side::Client, &seen) })
-        .await
-        .map_err(PairFailure::from)?;
+    let answer: Confirm = server.post("pair/confirm", &Confirm { proof: proof(&key, Side::Client, &seen) }).await?;
     if !proves(&key, Side::Server, &seen, &answer.proof) {
-        return Err(PairFailure::Refused(Error::Sync(
-            "the other device didn't prove it knew the code, so it may not be the device you meant; \
-             nothing was saved here"
+        return Err(Error::Refused {
+            status: StatusCode::FORBIDDEN.as_u16(),
+            code: "bad_proof".to_owned(),
+            message: "the other device didn't prove it knew the code, so it may not be the device you meant; \
+                      nothing was saved here"
                 .to_owned(),
-        )));
+        });
     }
     let found =
         PairedDevice { fingerprint: them, name, paired_at: Timestamp::now(), address: Some(address.to_owned()) };
-    device.paired.add(found.clone()).map_err(PairFailure::Unreachable)?;
+    let (paired, saved) = (device.paired.clone(), found.clone());
+    blocking(move || paired.add(saved)).await?;
     Ok(found)
-}
-
-impl From<Refusable> for PairFailure {
-    fn from(failure: Refusable) -> Self {
-        match failure {
-            Refusable::Refused(e) => Self::Refused(e),
-            Refusable::Failed(e) => Self::Unreachable(e),
-        }
-    }
 }
 
 #[cfg(test)]

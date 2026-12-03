@@ -30,7 +30,7 @@ private struct Fixture {
     init() async throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "kura-edit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        client = KuraClient(baseURL: try await server.start(library: folder.appending(path: "lib").path))
+        client = KuraClient(baseURL: try await server.start(library: folder.appending(path: "lib").path).url)
     }
 
     func add(_ name: String, _ color: NSColor) async throws -> KuraImage {

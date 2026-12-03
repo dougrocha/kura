@@ -297,9 +297,10 @@ final class LibraryModel {
                 sync = .off("Kura is connected to a server it didn't start.")
             } else {
                 let library = environment["KURA_LIBRARY"].flatMap { $0.isEmpty ? nil : $0 }
-                client = KuraClient(baseURL: try await server.start(library: library, sync: true))
+                let started = try await server.start(library: library, sync: true)
+                client = KuraClient(baseURL: started.url)
                 serverStartedAt = .now
-                sync = server.syncStatus
+                sync = started.sync
             }
             await load()
             await refreshConfig()

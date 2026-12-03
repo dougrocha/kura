@@ -66,7 +66,7 @@ struct AddTests {
             server.stop()
             try? FileManager.default.removeItem(at: folder)
         }
-        let client = KuraClient(baseURL: try await server.start(library: folder.appending(path: "lib").path))
+        let client = KuraClient(baseURL: try await server.start(library: folder.appending(path: "lib").path).url)
 
         let file = folder.appending(path: "cat jam.gif")
         try Self.gif.write(to: file)
