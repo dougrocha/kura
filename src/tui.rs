@@ -274,8 +274,26 @@ impl KuraApp {
 
     fn open_selected(&self) {
         let Some(img) = self.selected() else { return };
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener).arg(self.lib.path_of(img)).spawn();
+        let (program, args) = opener(std::env::var_os("REX_BLOCK").is_some());
+        let _ = std::process::Command::new(program)
+            .args(args)
+            .arg(self.lib.path_of(img))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
+/// How to open a file where the person is looking. Inside a Rex terminal that
+/// is Rex's client machine, which may not be this one.
+fn opener(in_rex: bool) -> (&'static str, &'static [&'static str]) {
+    if in_rex {
+        ("rex", &["open"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else {
+        ("xdg-open", &[])
     }
 }
 
@@ -619,6 +637,13 @@ mod tests {
     use kura_server::sync::SyncEvent;
 
     use super::*;
+
+    #[test]
+    fn opening_inside_rex_opens_on_the_rex_client() {
+        assert_eq!(opener(true), ("rex", &["open"][..]));
+        let local = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        assert_eq!(opener(false), (local, &[][..]));
+    }
 
     fn png(seed: u8) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());

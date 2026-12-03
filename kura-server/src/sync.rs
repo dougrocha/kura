@@ -694,6 +694,10 @@ async fn pull_over_tailnet(
     }
     let Tailnet::Running { me, peers, .. } = state else { return reached };
     let removed = |node: &Node| blocked.iter().any(|b| b.node.as_ref() == Some(&node.id));
+    // A device paired with a code keeps its paired name, so its events agree whichever route reached it.
+    let name = |fingerprint: Fingerprint, node: &Node| {
+        paired.iter().find(|d| d.fingerprint == fingerprint).map_or(node.name.clone(), |d| d.name.clone())
+    };
     for node in peers.iter().filter(|n| n.online && tailnet::is_mine(&me, n) && !removed(n)) {
         if !asked && !status.node_due(&node.id, Instant::now()) {
             continue;
@@ -713,7 +717,7 @@ async fn pull_over_tailnet(
                     status.tell(SyncEvent::Joined { device: node.name.clone() });
                 }
                 reached.insert(fingerprint);
-                report_pulled(status, &node.name, fingerprint, &report);
+                report_pulled(status, &name(fingerprint, node), fingerprint, &report);
             }
             // A pull that worked shows a certificate.
             (Ok(_), None) => {}
@@ -723,7 +727,7 @@ async fn pull_over_tailnet(
                 if let Some(fingerprint) =
                     fingerprint.filter(|f| status.seen_over_tailnet().iter().any(|(s, _)| s == f))
                 {
-                    report_failed(status, &node.name, fingerprint, &e);
+                    report_failed(status, &name(fingerprint, node), fingerprint, &e);
                 }
             }
         }
