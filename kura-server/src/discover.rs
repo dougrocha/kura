@@ -95,6 +95,16 @@ pub async fn nearby(wait: Duration) -> Result<Vec<Nearby>> {
     browse(wait, None).await
 }
 
+/// How long `kura sync devices`, `kura sync pair <name>` and the app listen for devices nearby.
+pub const LOOK: Duration = Duration::from_millis(1500);
+
+/// The devices announcing sync on this network, other than `device`.
+pub async fn nearby_devices(device: &Device) -> Result<Vec<Nearby>> {
+    let mut nearby = nearby(LOOK).await?;
+    nearby.retain(|n| n.fingerprint != device.key.fingerprint());
+    Ok(nearby)
+}
+
 /// The device with `fingerprint`, as soon as it answers, or `None` after `wait`.
 pub async fn find(fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
     Ok(browse(wait, Some(fingerprint)).await?.into_iter().find(|n| n.fingerprint == fingerprint))

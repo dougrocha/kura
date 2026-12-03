@@ -4,6 +4,8 @@ use std::{
     collections::HashMap,
     fs, io,
     net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -15,11 +17,15 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use jiff::Timestamp;
 use kura_core::{Hello, ImageHash, Library, Peer, PullReply, PullReport, PullRequest};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::{
+    net::{TcpListener, UnixListener},
+    sync::Notify,
+};
 
 use crate::{
-    HttpPeer,
+    HttpPeer, control,
     device::{self, Device, Fingerprint, PairedDevice, PairedDevices},
     discover,
     error::{ApiError, ApiResult},
@@ -35,35 +41,96 @@ const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 /// A running sync port.
 pub struct SyncServer {
     pub address: SocketAddr,
+    /// The control socket in the device folder.
+    pub control: PathBuf,
+    /// Hand this to [`keep_in_sync`], so the control socket can show how it is
+    /// going and start a round.
+    pub status: SyncStatus,
+}
+
+/// How the last pulls from a paired device went.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DeviceStatus {
+    pub last_synced: Option<Timestamp>,
+    /// Why the last try failed; a success clears it.
+    pub last_error: Option<String>,
+}
+
+/// What [`keep_in_sync`] has seen of each paired device, and a way to tell it to
+/// pull now. Cloning shares it.
+#[derive(Clone, Default)]
+pub struct SyncStatus(Arc<StatusInner>);
+
+#[derive(Default)]
+struct StatusInner {
+    devices: Mutex<HashMap<Fingerprint, DeviceStatus>>,
+    now: Notify,
+}
+
+impl SyncStatus {
+    pub fn of(&self, fingerprint: Fingerprint) -> DeviceStatus {
+        self.devices().get(&fingerprint).cloned().unwrap_or_default()
+    }
+
+    /// Asks the pull loop for a round at once, backoff or not. It doesn't wait
+    /// for the round; asking again before it starts adds nothing.
+    pub fn sync_now(&self) {
+        self.0.now.notify_one();
+    }
+
+    pub(crate) fn forget(&self, fingerprint: Fingerprint) {
+        self.devices().remove(&fingerprint);
+    }
+
+    fn keep_only(&self, paired: &[PairedDevice]) {
+        self.devices().retain(|fingerprint, _| paired.iter().any(|d| d.fingerprint == *fingerprint));
+    }
+
+    fn synced(&self, fingerprint: Fingerprint) {
+        self.devices().insert(fingerprint, DeviceStatus { last_synced: Some(Timestamp::now()), last_error: None });
+    }
+
+    fn failed(&self, fingerprint: Fingerprint, error: &kura_core::Error) {
+        let message = error.to_string();
+        let message = message.strip_prefix("sync failed: ").unwrap_or(&message).to_owned();
+        self.devices().entry(fingerprint).or_default().last_error = Some(message);
+    }
+
+    fn devices(&self) -> std::sync::MutexGuard<'_, HashMap<Fingerprint, DeviceStatus>> {
+        self.0.devices.lock().expect("no panics while held")
+    }
 }
 
 /// Starts serving `library` on `address`: sync to paired devices, and pairing
-/// to anyone while a window is open. Also takes requests to open a pairing
-/// window on a Unix socket in the device folder.
+/// to anyone while a window is open. Also serves the control routes (see the
+/// `control` module) on a Unix socket in the device folder.
 pub async fn listen(address: SocketAddr, device: &Device, library: Library) -> kura_core::Result<SyncServer> {
     let config = tls::server_config(&device.key)?;
     let listener = TcpListener::bind(address).await.map_err(|e| bind_error(address, e))?;
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
 
-    let socket = device::socket_path(&device.dir);
+    let socket = std::path::absolute(device::socket_path(&device.dir)).map_err(|e| socket_error(&device.dir, e))?;
     // A socket file left by an earlier run would refuse the bind.
     match fs::remove_file(&socket) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(socket_error(&socket, e)),
     }
-    let opener = UnixListener::bind(&socket).map_err(|e| socket_error(&socket, e))?;
+    let control = UnixListener::bind(&socket).map_err(|e| socket_error(&socket, e))?;
 
     let pairing = Pairing::new(device);
+    let status = SyncStatus::default();
+    let this = Arc::new(Device::open(&device.dir)?);
     let gate = Gate { paired: device.paired.clone(), name: device.key.name().to_owned() };
     let app = router(gate).merge(pair::router(pairing.clone())).with_state(library);
     tokio::spawn(tls::serve(listener, config, app));
+    let routes = control::router(this, pairing, status.clone());
     tokio::spawn(async move {
-        if let Err(e) = axum::serve(opener, pair::window_router(pairing)).await {
-            eprintln!("kura-server: the pairing socket stopped: {e}");
+        if let Err(e) = axum::serve(control, routes).await {
+            eprintln!("kura-server: the sync control socket stopped: {e}");
         }
     });
-    Ok(SyncServer { address: local })
+    Ok(SyncServer { address: local, control: socket, status })
 }
 
 fn bind_error(address: SocketAddr, e: io::Error) -> kura_core::Error {
@@ -71,7 +138,7 @@ fn bind_error(address: SocketAddr, e: io::Error) -> kura_core::Error {
 }
 
 fn socket_error(socket: &std::path::Path, e: io::Error) -> kura_core::Error {
-    kura_core::Error::Setup(format!("can't listen for pairing requests on {}: {e}", socket.display()))
+    kura_core::Error::Setup(format!("can't listen for sync control requests on {}: {e}", socket.display()))
 }
 
 /// What the sync routes check a caller against.
@@ -166,17 +233,22 @@ async fn reach(device: &Device, them: &PairedDevice) -> kura_core::Result<(HttpP
     }
 }
 
-/// Pulls from every paired device right away and then every `every`, forever.
-/// The paired list is read each round, so pairing and unpairing take effect.
-/// A device that fails is left alone for longer each time, up to 15 minutes.
+/// Pulls from every paired device right away and then every `every`, forever,
+/// noting in `status` how each went. The paired list is read each round, so
+/// pairing and unpairing take effect. A device that fails is left alone for
+/// longer each time, up to 15 minutes, except in a round `status` was asked
+/// for with [`SyncStatus::sync_now`], which tries every device.
 /// A device whose history forked is reported, never repaired: that gives up
 /// one device's edits, which is for a person to decide.
-pub async fn keep_in_sync(library: Library, device: Device, every: Duration) {
+pub async fn keep_in_sync(library: Library, device: Device, every: Duration, status: SyncStatus) {
     let mut backoffs: HashMap<Fingerprint, Backoff> = HashMap::new();
     let mut rounds = tokio::time::interval(every);
     rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        rounds.tick().await;
+        let asked = tokio::select! {
+            _ = rounds.tick() => false,
+            () = status.0.now.notified() => true,
+        };
         let paired = match device.paired.list() {
             Ok(paired) => paired,
             Err(e) => {
@@ -185,14 +257,16 @@ pub async fn keep_in_sync(library: Library, device: Device, every: Duration) {
             }
         };
         backoffs.retain(|fingerprint, _| paired.iter().any(|d| d.fingerprint == *fingerprint));
+        status.keep_only(&paired);
         for them in &paired {
             let backoff = backoffs.entry(them.fingerprint).or_default();
-            if !backoff.due(Instant::now()) {
+            if !asked && !backoff.due(Instant::now()) {
                 continue;
             }
             match pull_device(&library, &device, them, false).await {
                 Ok(report) => {
                     backoff.succeeded();
+                    status.synced(them.fingerprint);
                     if report.applied > 0 || report.files > 0 {
                         println!(
                             "kura-server: synced with {}: {} edit(s), {} file(s)",
@@ -201,6 +275,7 @@ pub async fn keep_in_sync(library: Library, device: Device, every: Duration) {
                     }
                 }
                 Err(e) => {
+                    status.failed(them.fingerprint, &e);
                     if backoff.starts_failing(Instant::now()) {
                         eprintln!("kura-server: can't sync with {}: {e}", them.name);
                     }
