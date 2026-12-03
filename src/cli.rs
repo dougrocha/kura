@@ -80,7 +80,12 @@ pub enum Commands {
         reread: bool,
     },
     /// Browse the library in the terminal, keeping it in sync with paired devices while open
-    Tui,
+    Tui {
+        /// Where to listen for sync while the TUI is open. Every address on the
+        /// usual port by default, so your devices can reach it.
+        #[arg(long, default_value_t = kura_server::sync::DEFAULT_BIND)]
+        sync_bind: std::net::SocketAddr,
+    },
     /// Fuzzy pick an image, copy it, and exit
     Pick,
     /// Check that the database and the files on disk agree

@@ -52,11 +52,14 @@ async fn main() -> Result<()> {
                 lib.clear_thumbnails().await.into_diagnostic()?;
             }
             match command {
-                Commands::Tui | Commands::Pick => {
-                    let mode = if let Commands::Pick = command { Mode::Pick } else { Mode::Browse };
+                Commands::Tui { .. } | Commands::Pick => {
+                    let (mode, bind) = match command {
+                        Commands::Tui { sync_bind } => (Mode::Browse, sync_bind),
+                        _ => (Mode::Pick, kura_server::sync::DEFAULT_BIND),
+                    };
                     let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
                     let link = Link::real(config_file);
-                    let (live, notes) = sync_for(mode, lib, device, link).unzip();
+                    let (live, notes) = sync_for(mode, lib, device, bind, link).unzip();
                     let ran = hako::run(app.with_sync(notes)).await;
                     if let Some(live) = live {
                         live.stop().await;
@@ -77,9 +80,10 @@ fn sync_for(
     mode: Mode,
     lib: Library,
     device: PathBuf,
+    bind: std::net::SocketAddr,
     link: Link,
 ) -> Option<(live_sync::Live, tokio::sync::mpsc::UnboundedReceiver<live_sync::SyncNote>)> {
-    (mode == Mode::Browse).then(|| live_sync::open(lib, device, kura_server::sync::DEFAULT_BIND, link))
+    (mode == Mode::Browse).then(|| live_sync::open(lib, device, bind, link))
 }
 
 async fn run(lib: &Library, device: &Path, config_file: &ConfigFile, command: Commands) -> kura_core::Result<()> {
@@ -180,7 +184,7 @@ async fn run(lib: &Library, device: &Path, config_file: &ConfigFile, command: Co
         }
         Commands::Doctor { fix } => doctor(lib, fix).await?,
         Commands::Sync { action } => sync(lib, device, config_file, action).await?,
-        Commands::Tui | Commands::Pick | Commands::Nuke | Commands::Serve(_) | Commands::Config { .. } => {
+        Commands::Tui { .. } | Commands::Pick | Commands::Nuke | Commands::Serve(_) | Commands::Config { .. } => {
             unreachable!("handled in main")
         }
     }
@@ -559,6 +563,17 @@ async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn kura_tui_listens_for_sync_where_it_is_told_and_on_the_usual_port_otherwise() {
+        use clap::Parser;
+        let bind = |args: &[&str]| match cli::Cli::try_parse_from(args).unwrap().command {
+            Some(Commands::Tui { sync_bind }) => sync_bind,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(bind(&["kura", "tui"]), kura_server::sync::DEFAULT_BIND);
+        assert_eq!(bind(&["kura", "tui", "--sync-bind", "127.0.0.1:0"]), "127.0.0.1:0".parse().unwrap());
+    }
+
     #[tokio::test]
     async fn kura_pick_never_starts_sync() {
         let tmp = tempfile::tempdir().unwrap();
@@ -567,7 +582,7 @@ mod tests {
         let lib = Library::open(paths.clone()).await.unwrap();
 
         let link = Link::real(ConfigFile::at(tmp.path().join("config.toml")));
-        assert!(sync_for(Mode::Pick, lib, paths.device, link).is_none());
+        assert!(sync_for(Mode::Pick, lib, paths.device, kura_server::sync::DEFAULT_BIND, link).is_none());
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert!(!socket.exists(), "pick started sync");
     }

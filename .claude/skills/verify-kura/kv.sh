@@ -143,12 +143,12 @@ PY
   echo "$path"
 }
 
-cmd_tui() { # tui <name>: run `kura tui` on an instance's library in a new Rex tab, in its own network namespace
+cmd_tui() { # tui <name>: run `kura tui` on an instance's library in a new Rex tab
   need_run; local name="${1:-a}" d block; d="$(dir_of "$name")"; load "$d"
-  # The TUI always starts sync on 0.0.0.0:7879 (the user's real port) and, with the config's default, may use
-  # Tailscale. An unshared network namespace has only its own loopback, so it can reach neither.
-  block="$(rex run --focus=false --shell=none -- unshare -Un --map-user="$(id -u)" --map-group="$(id -g)" \
-    sh -c "ip link set lo up; exec env KURA_CONFIG='$KV_CONFIG' KURA_STATE='$KV_STATE' '$KURA' --library '$KV_LIBRARY' tui")"
+  # Sync listens on loopback at a free port, never the user's 7879, and a loopback bind isn't announced on the LAN.
+  # The instance's config already turns Tailscale off.
+  block="$(rex run --focus=false --shell=none -- env KURA_CONFIG="$KV_CONFIG" KURA_STATE="$KV_STATE" \
+    "$KURA" --library "$KV_LIBRARY" tui --sync-bind 127.0.0.1:0)"
   echo "$block" > "$d/tui-block"
   echo "TUI up in Rex $block. Keys: kv.sh keys $name <key>...   Screen: kv.sh screen $name"
 }
