@@ -523,11 +523,11 @@ impl Library {
         match self.layout().stage(source, self.limits().max_image_bytes).await {
             Ok(staged) if staged.hash == *hash => Ok(Some(staged)),
             Ok(_) => {
-                eprintln!("kura: the peer sent different bytes for {hash}; skipping it");
+                crate::warn(format!("the peer sent different bytes for {hash}; skipping it"));
                 Ok(None)
             }
             Err(e) => {
-                eprintln!("kura: couldn't fetch {hash} from the peer: {e}");
+                crate::warn(format!("couldn't fetch {hash} from the peer: {e}"));
                 Ok(None)
             }
         }

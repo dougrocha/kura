@@ -70,7 +70,6 @@ hako = { workspace = true, features = ["tui"] }
 kura-core = { workspace = true }
 kura-server = { workspace = true }
 image = { workspace = true }
-libc = "0.2.186"
 miette = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }

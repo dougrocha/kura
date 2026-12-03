@@ -83,11 +83,15 @@ impl HttpPeer {
             if why.contains(NOT_PAIRED) {
                 Error::Sync(format!("{}: {NOT_PAIRED}; pair the two devices first", self.address()))
             } else if why.contains(NOT_THAT_DEVICE) {
-                Error::Sync(format!("{}: {NOT_THAT_DEVICE}; its address may have changed", self.address()))
+                // The device we want isn't at this address any more, so look for it elsewhere.
+                Error::Unreachable(format!("{}: {NOT_THAT_DEVICE}; its address may have changed", self.address()))
             } else if why.contains(SWAPPED) {
                 Error::Sync(format!("{}: {SWAPPED}; nothing was saved, try again", self.address()))
             } else if e.is_connect() {
-                Error::Sync(format!("couldn't reach {}: is `kura serve --sync` running there? ({why})", self.address()))
+                Error::Unreachable(format!(
+                    "couldn't reach {}: is `kura serve --sync` running there? ({why})",
+                    self.address()
+                ))
             } else {
                 failed(&e)
             }

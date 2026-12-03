@@ -7,11 +7,38 @@ enum SyncStatus: Equatable, Sendable {
     case unknown
     case control(String)
     case off(String)
+}
 
-    static func parse(_ line: String) -> SyncStatus? {
-        if let path = line.after("kura-server: sync control at ") { return .control(path) }
-        if let why = line.after("kura-server: sync is off: ") { return .off(why) }
-        return nil
+/// The `sync` object of the ready line: `{"control": path}` or `{"off": why}`.
+extension SyncStatus: Decodable {
+    private enum Key: String, CodingKey { case control, off }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        if let path = try container.decodeIfPresent(String.self, forKey: .control) {
+            self = .control(path)
+        } else if let why = try container.decodeIfPresent(String.self, forKey: .off) {
+            self = .off(why)
+        } else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "sync has neither control nor off"))
+        }
+    }
+}
+
+/// The one line the server prints when it is ready for requests:
+/// `kura-server ready {"url":"http://127.0.0.1:PORT","sync":{"control":"/path/sync.sock"}}`.
+/// `sync` is missing when the server wasn't asked to sync. The app reads this
+/// line and no other.
+struct ServerReady: Decodable, Equatable, Sendable {
+    let url: URL
+    let sync: SyncStatus?
+
+    private static let prefix = "kura-server ready "
+
+    static func parse(_ line: String) -> ServerReady? {
+        guard line.hasPrefix(prefix) else { return nil }
+        return try? JSONDecoder().decode(ServerReady.self, from: Data(line.dropFirst(prefix.count).utf8))
     }
 }
 
@@ -119,8 +146,10 @@ struct SyncControl: Sendable {
         if response.status != 404 { try KuraClient.check(response.body, status: response.status) }
     }
 
-    func syncNow() async throws {
-        _ = try await request("POST", "/sync/now")
+    /// Asks for a pull round and waits for it, then returns the paired devices
+    /// as the round left them. The server waits up to 30 s for the round.
+    func syncNow() async throws -> [PairedDevice] {
+        try await SyncControl(socket: socket, timeout: 35).send("POST", "/sync/now", as: Paired.self).paired
     }
 
     private struct Paired: Decodable { let paired: [PairedDevice] }

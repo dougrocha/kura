@@ -38,10 +38,22 @@ struct SyncControlTests {
         #expect(throws: KuraError.self) { try parse("HTTP/1.1 200 OK\r\n\r\n{}") }
     }
 
-    @Test func readsTheServersStartupLines() {
-        #expect(SyncStatus.parse("kura-server: sync control at /tmp/a b/sync.sock") == .control("/tmp/a b/sync.sock"))
-        #expect(SyncStatus.parse("kura-server: sync is off: port taken") == .off("port taken"))
-        #expect(SyncStatus.parse("kura-server listening on http://127.0.0.1:1") == nil)
+    @Test func readsTheServersReadyLine() throws {
+        let url = try #require(URL(string: "http://127.0.0.1:1"))
+        let syncing = ServerReady.parse(
+            #"kura-server ready {"url":"http://127.0.0.1:1","sync":{"control":"/tmp/a b/sync.sock"}}"#)
+        #expect(syncing == ServerReady(url: url, sync: .control("/tmp/a b/sync.sock")))
+        let off = ServerReady.parse(#"kura-server ready {"url":"http://127.0.0.1:1","sync":{"off":"port taken"}}"#)
+        #expect(off == ServerReady(url: url, sync: .off("port taken")))
+        let plain = ServerReady.parse(#"kura-server ready {"url":"http://127.0.0.1:1"}"#)
+        #expect(plain == ServerReady(url: url, sync: nil))
+    }
+
+    @Test func ignoresEveryOtherServerLine() {
+        #expect(ServerReady.parse("kura-server listening on http://127.0.0.1:1") == nil)
+        #expect(ServerReady.parse("kura-server: sync control at /tmp/sync.sock") == nil)
+        #expect(ServerReady.parse("kura-server: sync is off: port taken") == nil)
+        #expect(ServerReady.parse(#"kura-server ready {"sync":{"off":"x"}}"#) == nil)
     }
 
     @Test func readsDatesWithAndWithoutFractions() throws {

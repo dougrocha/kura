@@ -36,7 +36,7 @@ fn note_skipped_kind(kind: &str) {
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     if !seen.iter().any(|k| k == kind) {
-        eprintln!("kura: skipping change kind '{kind}' written by a newer version");
+        crate::warn(format!("skipping change kind '{kind}' written by a newer version"));
         seen.push(kind.to_owned());
     }
 }

@@ -65,10 +65,8 @@ final class DevicesModel {
         isSyncing = true
         defer { isSyncing = false }
         do {
-            try await control.syncNow()
-            // The round runs on its own; give it a moment before reading the result.
-            try await Task.sleep(for: .seconds(2))
-            await refresh()
+            paired = try await control.syncNow()
+            error = nil
         } catch is CancellationError {
         } catch {
             self.error = error.localizedDescription

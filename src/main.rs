@@ -1,7 +1,6 @@
 mod cli;
 mod image_protocol_cache;
 mod live_sync;
-mod quiet;
 mod tui;
 
 use std::path::Path;
@@ -52,14 +51,11 @@ async fn main() -> Result<()> {
             match command {
                 Commands::Tui | Commands::Pick => {
                     let mode = if let Commands::Pick = command { Mode::Pick } else { Mode::Browse };
-                    let (live, notes) =
-                        match live_sync::open(mode, lib.clone(), device, live_sync::BIND, live_sync::EVERY) {
-                            Some((live, notes)) => (Some(live), Some(notes)),
-                            None => (None, None),
-                        };
-                    // Anything written to stderr would be drawn over the screen.
-                    let _quiet = live.as_ref().map(|_| quiet::stderr());
-                    let app = KuraApp::new(lib, mode, config.close_after_copy).await.into_diagnostic()?;
+                    let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
+                    // `kura pick` is a quick lookup that exits: it never syncs.
+                    let (live, notes) = (mode == Mode::Browse)
+                        .then(|| live_sync::open(lib, device, kura_server::sync::DEFAULT_BIND))
+                        .unzip();
                     let ran = hako::run(app.with_sync(notes)).await;
                     if let Some(live) = live {
                         live.stop().await;
@@ -228,7 +224,7 @@ async fn sync(lib: &Library, dir: &Path, action: SyncAction) -> kura_core::Resul
                 );
             }
             println!("Nearby:");
-            match nearby_devices(&device).await {
+            match nearby_devices(None, &device).await {
                 Ok(nearby) if nearby.is_empty() => println!("  None found nearby."),
                 Ok(nearby) => {
                     for them in nearby {
@@ -272,7 +268,7 @@ async fn address_of(device: &Device, which: &str) -> kura_core::Result<Option<Ne
         return Ok(None);
     }
     // Discovery is a convenience: when it fails, `which` is still tried as a host name.
-    let mut named: Vec<Nearby> = nearby_devices(device).await.unwrap_or_default();
+    let mut named: Vec<Nearby> = nearby_devices(None, device).await.unwrap_or_default();
     named.retain(|n| n.name == which);
     match named.len() {
         0 => Ok(None),
@@ -293,16 +289,15 @@ async fn pull(lib: &Library, dir: &Path, which: &str, repair: bool) -> kura_core
     let device = Device::open(dir)?;
     let report = match device.paired.find(which)? {
         Some(found) => {
-            let report = kura_server::sync::pull_device(lib, &device, &found, repair).await?;
-            let now = device.paired.list()?.into_iter().find(|d| d.fingerprint == found.fingerprint);
-            if let Some(address) = now.and_then(|d| d.address).filter(|a| Some(a) != found.address.as_ref()) {
+            let (report, address) = kura_server::sync::pull_device(lib, &device, None, &found, repair).await?;
+            if found.address.as_ref() != Some(&address) {
                 println!("Found {} at {address}.", found.name);
             }
             report
         }
         None => {
             let peer = kura_server::HttpPeer::connect(which, &device)?;
-            let report = if repair { lib.repair_from(&peer).await? } else { lib.pull_from(&peer).await? };
+            let report = kura_server::sync::pull_peer(lib, &peer, repair).await?;
             if let Some(fingerprint) = peer.fingerprint() {
                 device.paired.set_address(fingerprint, which)?;
             }

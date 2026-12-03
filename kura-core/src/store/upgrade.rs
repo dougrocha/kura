@@ -69,10 +69,10 @@ pub(crate) async fn check_restored(store: &Store, marks: &Marks) -> Result<()> {
     let clock = Stamp::new(replica.clock.wall_ms(), replica.clock.counter(), me);
     tx.put_replica(ReplicaRow { me, clock, restored: false }).await?;
     tx.commit().await?;
-    eprintln!(
-        "kura: this library was restored from a backup (its log ends at {head}, it had reached {mark}); \
+    crate::warn(format!(
+        "this library was restored from a backup (its log ends at {head}, it had reached {mark}); \
          it now syncs as a new device"
-    );
+    ));
     Ok(())
 }
 

@@ -49,7 +49,7 @@ impl IntoResponse for ApiError {
             Self::Core(err) => {
                 let kind = err.kind();
                 if kind == ErrorKind::Internal {
-                    eprintln!("kura-server: {err:?}");
+                    kura_core::warn(format!("{err:?}"));
                 }
                 (status(kind), ErrorBody { code: err.code().to_owned(), message: err.to_string() })
             }

@@ -522,7 +522,7 @@ impl Library {
         }
         .await;
         if let Err(e) = result {
-            eprintln!("kura: leaving file for {hash} behind: {e:?}");
+            crate::warn(format!("leaving file for {hash} behind: {e:?}"));
         }
         self.inner.thumbs.remove(hash).await;
     }
