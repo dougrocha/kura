@@ -7,7 +7,7 @@ struct SettingsView: View {
     @State private var search = ""
 
     enum Pane: String, CaseIterable, Identifiable {
-        case server, general, devices, updates
+        case server, general, devices
 
         var id: Self { self }
 
@@ -16,7 +16,6 @@ struct SettingsView: View {
             case .server: "Server"
             case .general: "General"
             case .devices: "Devices"
-            case .updates: "Updates"
             }
         }
 
@@ -25,7 +24,6 @@ struct SettingsView: View {
             case .server: "archivebox.fill"
             case .general: "gearshape.fill"
             case .devices: "laptopcomputer.and.iphone"
-            case .updates: "arrow.down"
             }
         }
 
@@ -34,16 +32,14 @@ struct SettingsView: View {
             case .server: .indigo
             case .general: .gray
             case .devices: .green
-            case .updates: .blue
             }
         }
 
         var keywords: String {
             switch self {
             case .server: "restart running address port tailscale remote"
-            case .general: "copy close hide pick return double-click library folder images location finder"
+            case .general: "version update check install relaunch copy close hide pick return double-click library folder images location finder"
             case .devices: "sync pair devices nearby code remove tailscale"
-            case .updates: "version relaunch install check"
             }
         }
     }
@@ -97,7 +93,6 @@ struct SettingsView: View {
     @ViewBuilder private func detail(for pane: Pane) -> some View {
         switch pane {
         case .server: ServerPane()
-        case .updates: UpdatesPane()
         case .devices: DevicesDetail()
         case .general:
             if let config = library.config {
@@ -169,6 +164,8 @@ private struct GeneralPane: View {
 
     var body: some View {
         Form {
+            UpdatesSection(config: config)
+
             Section("Copying") {
                 Toggle(isOn: setting("pick.close_after_copy", config.closeAfterCopy)) {
                     Text("Close after copying")
@@ -220,38 +217,31 @@ private struct GeneralPane: View {
     }
 }
 
-private struct UpdatesPane: View {
+private struct UpdatesSection: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Updater.self) private var updater
+    let config: KuraConfig
 
     var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    SettingsIcon(symbol: "arrow.down", color: .blue, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Kura \(Self.info("CFBundleShortVersionString") ?? "dev")").font(.headline)
-                        Text(status).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Check for Updates") { updater.checkForUpdates() }
+        Section {
+            HStack(spacing: 12) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 40, height: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Kura \(Self.info("CFBundleShortVersionString") ?? "dev")").font(.headline)
+                    Text(status).foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
+                Spacer()
+                Button("Check Now") { updater.checkForUpdates() }
             }
+            .padding(.vertical, 4)
 
-            if let config = library.config {
-                Section {
-                    Toggle(
-                        isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)
-                    ) {
-                        Text("Install updates automatically")
-                        Text("Kura relaunches into a new build once it's hidden.")
-                    }
-                }
-                ConfigErrorSection()
+            Toggle(isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)) {
+                Text("Install updates automatically")
+                Text("Kura relaunches into a new build once it's hidden.")
             }
         }
-        .formStyle(.grouped)
     }
 
     private var status: String {
