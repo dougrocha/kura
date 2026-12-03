@@ -46,6 +46,10 @@ mac:
 bundle:
     mac/bundle.sh
 
+# Rebuild mac/Resources/AppIcon.icns from AppIcon.svg (on a Mac, needs librsvg)
+icon:
+    mac/icon.sh
+
 # Make a local signing certificate once, so macOS keeps Kura's firewall and Local Network permissions across builds
 signing-identity:
     mac/signing-identity.sh

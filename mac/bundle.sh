@@ -12,6 +12,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "mac/.build/release/Kura" "$app/Contents/MacOS/Kura"
 # Not `kura`: it would overwrite `Kura`, since the filesystem ignores case.
 cp target/release/kura-server "$app/Contents/MacOS/kura-server"
+cp mac/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 build=$(date +%Y%m%d%H%M%S)
 sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" mac/Info.plist > "$app/Contents/Info.plist"
 
