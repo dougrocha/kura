@@ -552,7 +552,8 @@ minutes, or at once on Sync Now.
   its footer. `kura pick` never syncs. `kura serve --sync` does the same
   without the TUI. Nothing runs sync in the background on Linux, by choice: no
   service and no daemon. If another Kura already holds the sync port, the TUI
-  says sync is off and works as usual.
+  says sync is off and works as usual. `kura tui --sync-bind ADDR` listens
+  elsewhere, as `kura serve --sync-bind` does.
 - **The loop.** With `--sync`, the server pulls from your devices on Tailscale
   and then from every paired device it didn't reach that way, when it starts and
   then every minute, one device at a time. It reads `paired.json` and
