@@ -60,9 +60,18 @@ impl HttpPeer {
         *self.seen.lock().expect("no panics while held")
     }
 
-    /// Posts `body` as JSON to `path` and reads the JSON reply.
-    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
-        self.json(self.client.post(self.url(path)?).json(body)).await
+    /// Posts `body` as JSON to `path` and reads the JSON reply. A failure says whether
+    /// it was the other device refusing (it answered 403) rather than anything going wrong getting there.
+    pub(crate) async fn post_refusable<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> std::result::Result<T, Refusable> {
+        let request = self.client.post(self.url(path).map_err(Refusable::Failed)?).json(body);
+        self.json_status(request).await.map_err(|(error, status)| match status {
+            Some(StatusCode::FORBIDDEN) => Refusable::Refused(error),
+            _ => Refusable::Failed(error),
+        })
     }
 
     fn address(&self) -> String {
@@ -95,9 +104,22 @@ impl HttpPeer {
     }
 
     async fn json<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T> {
-        let response = self.send(request).await?;
+        self.json_status(request).await.map_err(|(error, _)| error)
+    }
+
+    /// Sends `request` and reads the JSON reply. A failure carries the status
+    /// the other device answered with, when it answered.
+    async fn json_status<T: DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<T, (Error, Option<StatusCode>)> {
+        let response = self.send(request).await.map_err(|e| (e, None))?;
         let status = response.status();
-        let body = read_capped(response).await?;
+        let body = read_capped(response).await.map_err(|e| (e, None))?;
+        self.read_reply(status, &body).map_err(|e| (e, Some(status)))
+    }
+
+    fn read_reply<T: DeserializeOwned>(&self, status: StatusCode, body: &[u8]) -> Result<T> {
         if status == StatusCode::NOT_FOUND {
             return Err(Error::Sync(format!(
                 "{} doesn't speak sync: is it an older Kura, or not Kura?",
@@ -105,12 +127,14 @@ impl HttpPeer {
             )));
         }
         if !status.is_success() {
-            let json = serde_json::from_slice::<serde_json::Value>(&body).ok();
+            let json = serde_json::from_slice::<serde_json::Value>(body).ok();
             let field = |name: &str| json.as_ref().and_then(|v| v.get(name)?.as_str().map(str::to_owned));
-            let message = field("message").unwrap_or_else(|| String::from_utf8_lossy(&body).into_owned());
+            let message = field("message").unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
             let message = printable(&message);
             return Err(Error::Sync(match (field("code").as_deref(), message.as_str()) {
-                (Some("not_paired"), _) => message,
+                (Some("not_paired" | "wrong_code" | "no_pairing_window" | "bad_pairing" | "too_many_pairings"), _) => {
+                    message
+                }
                 (Some("sync_failed"), _) => {
                     format!("the peer refused: {}", message.strip_prefix("sync failed: ").unwrap_or(&message))
                 }
@@ -121,10 +145,16 @@ impl HttpPeer {
                 _ => format!("the peer answered {status}: {message}"),
             }));
         }
-        serde_json::from_slice(&body).map_err(|e| {
+        serde_json::from_slice(body).map_err(|e| {
             Error::Sync(format!("{} answered with something that isn't Kura's sync data: {e}", self.address()))
         })
     }
+}
+
+/// Why a request that the other device may refuse failed.
+pub(crate) enum Refusable {
+    Refused(Error),
+    Failed(Error),
 }
 
 fn sync_url(address: &str) -> Result<Url> {

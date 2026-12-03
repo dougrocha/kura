@@ -10,7 +10,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::keep_in_sync,
+    sync::{SyncStatus, keep_in_sync},
 };
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
@@ -70,6 +70,19 @@ impl Node {
         open_window(&self.device.dir).await.unwrap().code.parse().unwrap()
     }
 
+    /// A request on this node's control socket, the way the Mac app makes it.
+    async fn control(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Control {
+        let client =
+            reqwest::Client::builder().unix_socket(self.device.dir.join("sync.sock")).no_proxy().build().unwrap();
+        let mut request = client.request(method, format!("http://kura{path}"));
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        Control { status, body: response.json().await.unwrap_or(serde_json::Value::Null) }
+    }
+
     fn cert(&self) -> CertificateDer<'static> {
         CertificateDer::from_pem_file(self.device.dir.join("device.pem")).unwrap()
     }
@@ -77,6 +90,11 @@ impl Node {
     fn private_key(&self) -> PrivateKeyDer<'static> {
         PrivateKeyDer::from_pem_file(self.device.dir.join("device.pem")).unwrap()
     }
+}
+
+struct Control {
+    status: u16,
+    body: serde_json::Value,
 }
 
 async fn names(lib: &Library) -> Vec<(String, Vec<String>)> {
@@ -141,8 +159,18 @@ async fn paired_devices_keep_each_other_in_sync_by_themselves() {
     arsene.trust(&mac);
     let every = Duration::from_millis(100);
     let loops = [
-        tokio::spawn(keep_in_sync(mac.lib.clone(), Device::open(&mac.device.dir).unwrap(), every)),
-        tokio::spawn(keep_in_sync(arsene.lib.clone(), Device::open(&arsene.device.dir).unwrap(), every)),
+        tokio::spawn(keep_in_sync(
+            mac.lib.clone(),
+            Device::open(&mac.device.dir).unwrap(),
+            every,
+            SyncStatus::default(),
+        )),
+        tokio::spawn(keep_in_sync(
+            arsene.lib.clone(),
+            Device::open(&arsene.device.dir).unwrap(),
+            every,
+            SyncStatus::default(),
+        )),
     ];
 
     let cat = mac
@@ -349,4 +377,103 @@ impl ResolvesClientCert for Show {
     fn has_certs(&self) -> bool {
         true
     }
+}
+
+#[tokio::test]
+async fn the_control_socket_says_which_device_this_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+
+    let this = mac.control(reqwest::Method::GET, "/sync/device", None).await;
+    assert_eq!(this.status, 200);
+    assert_eq!(this.body["name"], mac.device.key.name());
+    assert_eq!(this.body["fingerprint"], mac.fingerprint().to_string());
+    assert_eq!(this.body["short"], mac.fingerprint().short());
+
+    let unknown = mac.control(reqwest::Method::GET, "/sync/nothing", None).await;
+    assert_eq!((unknown.status, unknown.body["error"].is_string()), (404, true));
+}
+
+#[tokio::test]
+async fn devices_pair_and_unpair_through_the_control_socket() {
+    use reqwest::Method;
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let arsene = Node::start(&tmp.path().join("arsene")).await;
+
+    let window = mac.control(Method::POST, "/sync/pairing", None).await;
+    assert_eq!((window.status, window.body["seconds"].as_u64()), (200, Some(120)));
+    // The code is typed with its space, as it is shown.
+    let pair = serde_json::json!({ "address": mac.address, "code": window.body["code"] });
+    let paired = arsene.control(Method::POST, "/sync/pair", Some(pair)).await;
+    assert_eq!(paired.status, 200, "{}", paired.body);
+    assert_eq!(paired.body["fingerprint"], mac.fingerprint().to_string());
+
+    let listed = arsene.control(Method::GET, "/sync/devices", None).await;
+    let [one] = listed.body["paired"].as_array().unwrap().as_slice() else { panic!("{}", listed.body) };
+    assert_eq!(one["fingerprint"], mac.fingerprint().to_string());
+    assert_eq!(one["address"], mac.address);
+    assert!(one["paired_at"].is_string() && one["last_synced"].is_null() && one["last_error"].is_null());
+    let listed = mac.control(Method::GET, "/sync/devices", None).await;
+    assert_eq!(listed.body["paired"][0]["fingerprint"], arsene.fingerprint().to_string());
+
+    let gone = format!("/sync/devices/{}", mac.fingerprint());
+    assert_eq!(arsene.control(Method::DELETE, &gone, None).await.status, 204);
+    assert_eq!(arsene.control(Method::DELETE, &gone, None).await.status, 404);
+    assert_eq!(arsene.control(Method::DELETE, "/sync/devices/nope", None).await.status, 400);
+    let listed = arsene.control(Method::GET, "/sync/devices", None).await;
+    assert!(listed.body["paired"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_wrong_code_over_the_control_socket_is_a_conflict() {
+    use reqwest::Method;
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let arsene = Node::start(&tmp.path().join("arsene")).await;
+    let code = mac.window().await;
+    let wrong = if code.to_string() == "000 000" { "111111" } else { "000000" };
+
+    let pair = |address: &str, code: &str| Some(serde_json::json!({ "address": address, "code": code }));
+    let refused = arsene.control(Method::POST, "/sync/pair", pair(&mac.address, wrong)).await;
+    assert_eq!(refused.status, 409);
+    assert!(refused.body["error"].as_str().unwrap().contains("didn't match"), "{}", refused.body);
+    assert_eq!(arsene.control(Method::POST, "/sync/pair", pair(&mac.address, "12")).await.status, 400);
+    assert_eq!(arsene.control(Method::POST, "/sync/pair", pair("not an address", wrong)).await.status, 400);
+    assert_eq!(arsene.control(Method::POST, "/sync/pair", Some(serde_json::json!({}))).await.status, 400);
+    assert!(arsene.device.paired.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn sync_now_pulls_at_once_and_the_status_shows_it() {
+    use reqwest::Method;
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let arsene = Node::start(&tmp.path().join("arsene")).await;
+    mac.trust(&arsene);
+    arsene.trust(&mac);
+    // A round an hour from now: only the first, and the one `/sync/now` asks for, happen in this test.
+    let status = SyncStatus::default();
+    let looping = tokio::spawn(keep_in_sync(
+        arsene.lib.clone(),
+        Device::open(&arsene.device.dir).unwrap(),
+        Duration::from_secs(3600),
+        status.clone(),
+    ));
+    let synced = || status.of(mac.fingerprint()).last_synced.is_some();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !synced() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(synced(), "the first round never finished");
+
+    let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
+    assert!(arsene.lib.list(&ImageFilter::all()).await.unwrap().is_empty());
+    status.sync_now();
+    assert!(eventually_shows(&arsene.lib, "cat").await, "sync now did not start a round");
+    looping.abort();
+
+    // Over the socket, it is accepted at once.
+    let server = Node::start(&tmp.path().join("server")).await;
+    assert_eq!(server.control(Method::POST, "/sync/now", None).await.status, 202);
 }

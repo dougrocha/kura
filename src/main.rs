@@ -2,11 +2,11 @@ mod cli;
 mod image_protocol_cache;
 mod tui;
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use kura_server::{
     device::Device,
-    discover::{self, Nearby},
+    discover::{Nearby, nearby_devices},
 };
 
 use clap::{CommandFactory, Parser};
@@ -249,16 +249,6 @@ fn ask(prompt: &str) -> kura_core::Result<String> {
         .read_line(&mut line)
         .map_err(|e| kura_core::Error::Sync(format!("couldn't read the code: {e}")))?;
     Ok(line.trim().to_owned())
-}
-
-/// How long a `kura sync devices` or `kura sync pair <name>` listens for devices nearby.
-const LOOK: Duration = Duration::from_millis(1500);
-
-/// The devices announcing sync on this network, other than this one.
-async fn nearby_devices(device: &Device) -> kura_core::Result<Vec<Nearby>> {
-    let mut nearby = discover::nearby(LOOK).await?;
-    nearby.retain(|n| n.fingerprint != device.key.fingerprint());
-    Ok(nearby)
 }
 
 /// The device nearby that `which` names, when it isn't an IP address and a device

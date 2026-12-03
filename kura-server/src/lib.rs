@@ -21,9 +21,9 @@
 //!
 //! Sync is not on this API. `--sync` opens a second port, 7879 by default, that
 //! serves `/sync/hello`, `/sync/pull` and `/sync/files/{hash}` over TLS to
-//! paired devices only (see the `sync` module). Pairing windows open through a
-//! Unix socket in the device folder, not through this API (see the `pair`
-//! module).
+//! paired devices only (see the `sync` module). Pairing, unpairing and the rest
+//! of what a person does with their devices go through a Unix socket in the
+//! device folder, not through this API (see the `control` module).
 //!
 //! Adding bytes that are already stored answers 200 with the existing image
 //! instead of 201, so uploads are safe to retry. Every error, including a
@@ -32,6 +32,7 @@
 //! `If-None-Match` (304) and single `Range` requests (206).
 
 mod config;
+mod control;
 pub mod device;
 pub mod discover;
 mod error;
@@ -118,12 +119,21 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
                     device.key.name(),
                     device.key.fingerprint().short()
                 );
+                println!("kura-server: sync control at {}", server.control.display());
+                // Nobody else can reach a loopback address, so there is no one to tell.
                 // Discovery is a convenience: devices can still be reached by address without it.
-                match discover::announce(&device, server.address.port()).await {
-                    Ok(announcement) => announced = Some(announcement),
-                    Err(e) => eprintln!("kura-server: devices nearby can't find this one: {e}"),
+                if !server.address.ip().is_loopback() {
+                    match discover::announce(&device, server.address.port()).await {
+                        Ok(announcement) => announced = Some(announcement),
+                        Err(e) => eprintln!("kura-server: devices nearby can't find this one: {e}"),
+                    }
                 }
-                syncing = Some(tokio::spawn(sync::keep_in_sync(library, device, Duration::from_secs(args.sync_every))));
+                syncing = Some(tokio::spawn(sync::keep_in_sync(
+                    library,
+                    device,
+                    Duration::from_secs(args.sync_every),
+                    server.status,
+                )));
             }
             Err(e) => eprintln!("kura-server: sync is off: {e}"),
         }

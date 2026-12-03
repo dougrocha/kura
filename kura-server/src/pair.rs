@@ -44,6 +44,7 @@ use crate::{
     HttpPeer, SYNC_PORT,
     device::{self, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
     error::{ApiError, ApiResult},
+    peer::Refusable,
     tls::{Caller, Pin},
 };
 
@@ -265,14 +266,11 @@ pub struct OpenedWindow {
     pub seconds: u64,
 }
 
-/// `POST /sync/pairing`: opens a window and answers its code. Served only on
-/// the Unix socket in the device folder.
-pub(crate) fn window_router(pairing: Pairing) -> Router {
-    Router::new().route("/sync/pairing", post(open)).with_state(pairing)
-}
-
-async fn open(State(pairing): State<Pairing>) -> Json<OpenedWindow> {
-    Json(OpenedWindow { code: pairing.open().to_string(), seconds: WINDOW.as_secs() })
+impl Pairing {
+    /// Opens a window, as `POST /sync/pairing` does, and says what to type.
+    pub(crate) fn open_window(&self) -> OpenedWindow {
+        OpenedWindow { code: self.open().to_string(), seconds: WINDOW.as_secs() }
+    }
 }
 
 /// `/pair/hello` and `/pair/confirm`, open to devices that aren't paired yet.
@@ -319,30 +317,71 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
     }
 }
 
+/// Why pairing failed, for the Unix socket to tell a person what to fix.
+pub(crate) enum PairFailure {
+    /// `address` isn't an address.
+    BadAddress(Error),
+    /// The other device said no, or didn't prove it knew the code.
+    Refused(Error),
+    /// Anything else: the device couldn't be reached, or it isn't Kura.
+    Unreachable(Error),
+}
+
+impl From<PairFailure> for Error {
+    fn from(failure: PairFailure) -> Self {
+        match failure {
+            PairFailure::BadAddress(e) | PairFailure::Refused(e) | PairFailure::Unreachable(e) => e,
+        }
+    }
+}
+
 /// Pairs this device with the one at `address`, which shows `code`, and saves it.
 pub async fn pair_with(address: &str, device: &Device, code: Code) -> Result<PairedDevice> {
-    let server = HttpPeer::with_pin(address, device, Pin::FirstSeen)?;
+    Ok(try_pair(address, device, code).await?)
+}
+
+pub(crate) async fn try_pair(
+    address: &str,
+    device: &Device,
+    code: Code,
+) -> std::result::Result<PairedDevice, PairFailure> {
+    let server = HttpPeer::with_pin(address, device, Pin::FirstSeen).map_err(PairFailure::BadAddress)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
-    let reply: Hello =
-        server.post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned() }).await?;
-    let message = hex::decode(&reply.spake).map_err(|_| Error::Sync("the other device's reply is garbled".into()))?;
-    let key = spake.finish(&message).map_err(|_| Error::Sync("the other device's reply is garbled".into()))?;
+    let garbled = || PairFailure::Unreachable(Error::Sync("the other device's reply is garbled".into()));
+    let reply: Hello = server
+        .post_refusable("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned() })
+        .await
+        .map_err(PairFailure::from)?;
+    let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
+    let key = spake.finish(&message).map_err(|_| garbled())?;
     let them = server.fingerprint().expect("a reply means TLS showed a certificate");
     let name = clean_name(&reply.name);
     let seen = transcript(them, device.key.fingerprint(), &name, device.key.name());
-    let answer: Confirm = server.post("pair/confirm", &Confirm { proof: proof(&key, Side::Client, &seen) }).await?;
+    let answer: Confirm = server
+        .post_refusable("pair/confirm", &Confirm { proof: proof(&key, Side::Client, &seen) })
+        .await
+        .map_err(PairFailure::from)?;
     if !proves(&key, Side::Server, &seen, &answer.proof) {
-        return Err(Error::Sync(
+        return Err(PairFailure::Refused(Error::Sync(
             "the other device didn't prove it knew the code, so it may not be the device you meant; \
              nothing was saved here"
                 .to_owned(),
-        ));
+        )));
     }
     let found =
         PairedDevice { fingerprint: them, name, paired_at: Timestamp::now(), address: Some(address.to_owned()) };
-    device.paired.add(found.clone())?;
+    device.paired.add(found.clone()).map_err(PairFailure::Unreachable)?;
     Ok(found)
+}
+
+impl From<Refusable> for PairFailure {
+    fn from(failure: Refusable) -> Self {
+        match failure {
+            Refusable::Refused(e) => Self::Refused(e),
+            Refusable::Failed(e) => Self::Unreachable(e),
+        }
+    }
 }
 
 #[cfg(test)]
