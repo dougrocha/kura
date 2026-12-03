@@ -20,6 +20,10 @@ impl Marks {
         read(&self.path(replica))
     }
 
+    pub(crate) fn remove(&self, replica: ReplicaId) {
+        let _ = std::fs::remove_file(self.path(replica));
+    }
+
     pub(crate) fn raise(&self, replica: ReplicaId, seq: u64) {
         let path = self.path(replica);
         if read(&path) >= seq {

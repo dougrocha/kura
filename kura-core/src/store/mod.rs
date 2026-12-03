@@ -150,13 +150,18 @@ impl Store {
         Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf() })
     }
 
-    pub(crate) async fn backup_once(&self, suffix: &str) -> Result<()> {
+    /// Back up the database, and link the pictures beside it, once. The
+    /// pictures go first: the database copy is what marks the backup done.
+    pub(crate) async fn backup_once(&self, suffix: &str, layout: &files::Layout) -> Result<()> {
         let mut target = self.path.clone().into_os_string();
         target.push(format!(".{suffix}"));
         let target = std::path::PathBuf::from(target);
         if target.exists() {
             return Ok(());
         }
+        let mut pictures = target.clone().into_os_string();
+        pictures.push(".pictures");
+        layout.link_images_into(std::path::Path::new(&pictures)).await?;
         let mut partial = target.clone().into_os_string();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

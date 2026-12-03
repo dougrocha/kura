@@ -4,6 +4,7 @@ use std::{
 };
 
 use directories::{ProjectDirs, UserDirs};
+use scuttle_sync::ReplicaId;
 
 use futures::Stream;
 use jiff::Timestamp;
@@ -88,14 +89,34 @@ impl LibraryPaths {
         })
     }
 
-    pub fn destroy(self) -> Result<()> {
+    /// Deletes the library, and its restore mark. `marks` is shared with every other
+    /// library of this user, so only this library's own mark goes. `device` stays: it is
+    /// the machine's sync identity and outlives any one library.
+    pub async fn destroy(self) -> Result<()> {
         let _lock = if self.data.exists() { Some(LockGuard::exclusive(&self.data.join("kura.lock"))?) } else { None };
+        let replica = self.replica().await;
         for dir in [&self.pictures, &self.cache, &self.data] {
             if dir.exists() {
                 std::fs::remove_dir_all(dir).internal("deleting library")?;
             }
         }
+        if let Some(replica) = replica {
+            Marks::new(self.marks).remove(replica);
+        }
         Ok(())
+    }
+
+    /// Who this library is, if its database can say. Nuking is how a broken library gets
+    /// removed, so one that can't be read must still be deleted.
+    async fn replica(&self) -> Option<ReplicaId> {
+        let db = self.data.join("kura.db");
+        if !db.exists() {
+            return None;
+        }
+        let store = Store::open(&db).await.ok()?;
+        let replica = async { store.begin_read().await?.replica().await }.await;
+        store.close().await;
+        replica.ok().flatten().map(|r| r.me)
     }
 }
 
@@ -186,8 +207,10 @@ impl Library {
 
         let layout = Layout::new(paths.pictures);
         layout.create_dirs().await?;
+        let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
         let store = Store::open(&paths.data.join("kura.db")).await?;
         upgrade::run(&store, &layout).await?;
+        drop(upgrading);
         let marks = Marks::new(paths.marks);
         upgrade::check_restored(&store, &marks).await?;
         layout.clear_stale_staging(STALE_STAGING).await?;

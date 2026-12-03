@@ -111,7 +111,7 @@ impl Library {
         };
         let first = self.store().begin_read().await?.peer_vectors().await?.is_empty();
         if first {
-            self.store().backup_once("before-first-sync").await?;
+            self.store().backup_once("before-first-sync", self.layout()).await?;
         }
         match check {
             Ok(()) => {}

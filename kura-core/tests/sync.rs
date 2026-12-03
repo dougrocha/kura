@@ -80,6 +80,23 @@ async fn a_new_library_pulls_everything_with_its_files() {
 }
 
 #[tokio::test]
+async fn the_backup_before_the_first_sync_keeps_the_pictures_it_removes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open(&tmp.path().join("mac")).await;
+    let arsene = open(&tmp.path().join("arsene")).await;
+    let dog = add(&arsene, 2, "dog", &[]).await;
+    let on_mac = add(&mac, 2, "dog", &[]).await;
+    mac.delete(on_mac.hash()).await.unwrap();
+
+    arsene.pull_from(&mac).await.unwrap();
+    assert!(!arsene.path_of(&dog).exists(), "the sync removed the picture");
+
+    let kept = tmp.path().join("arsene/data/kura.db.before-first-sync.pictures");
+    let file_name = arsene.path_of(&dog).file_name().unwrap().to_owned();
+    assert_eq!(std::fs::read(kept.join(file_name)).unwrap(), png(2), "the backup still holds it");
+}
+
+#[tokio::test]
 async fn edits_on_both_sides_converge() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = open(&tmp.path().join("mac")).await;

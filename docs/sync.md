@@ -309,7 +309,9 @@ stamped from each image's `created_at`, so a later edit on another device wins
 over them. The two devices already have different libraries, so the first sync
 is a real merge. Images on one side are copied, tags are combined, and a name
 that differs takes whichever stamp is newer. **Before the first pull ever, Kura
-copies the database** to `kura.db.before-first-sync` next to it.
+copies the database** to `kura.db.before-first-sync` next to it, and hard-links
+the picture files into `kura.db.before-first-sync.pictures`, so a sync that
+removes a picture leaves its file there.
 
 ---
 
