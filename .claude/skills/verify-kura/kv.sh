@@ -46,9 +46,8 @@ cmd_up() { # up [name] [--sync]
   # Tailscale trust off: a throwaway server must never join the user's real tailnet devices.
   printf '[sync]\ntailscale = false\n' >"$d/config.toml"
   local args=(serve --library "$d/library" --state "$d/state" --bind 127.0.0.1:0)
-  # A loopback sync bind is never announced on the LAN. Port 0 picks a free port. The long --sync-every keeps the
-  # background pull loop from dialing the address a code pairing records for the other side (the default port, 7879).
-  ((sync)) && args+=(--sync --sync-bind 127.0.0.1:0 --sync-every 86400)
+  # A loopback sync bind is never announced on the LAN. Port 0 picks a free port.
+  ((sync)) && args+=(--sync --sync-bind 127.0.0.1:0)
   KURA_CONFIG="$d/config.toml" KURA_STATE="$d/state" setsid "$KURA" "${args[@]}" \
     >"$d/server.log" 2>&1 </dev/null &
   echo $! >"$d/pid"

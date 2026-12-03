@@ -146,6 +146,11 @@ fn proves(key: &[u8], side: Side, transcript: &[u8], given: &str) -> bool {
 pub(crate) struct Hello {
     spake: String,
     name: String,
+    /// The port the device that types the code listens for sync on, so the
+    /// device that showed it records where to reach it. Left out by older
+    /// builds, and in replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<u16>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -176,6 +181,7 @@ struct Window {
 struct Pending {
     name: String,
     key: Vec<u8>,
+    port: Option<u16>,
 }
 
 impl Pairing {
@@ -220,8 +226,9 @@ impl Pairing {
             &Identity::new(CLIENT_ID),
         );
         let key = spake.finish(&message).map_err(|_| refused("bad_pairing", "that isn't a pairing message"))?;
-        open.pending.insert(caller.fingerprint, Pending { name: clean_name(&hello.name), key });
-        Ok(Hello { spake: hex::encode(reply), name: self.0.name.clone() })
+        let port = hello.port.filter(|&p| p != 0);
+        open.pending.insert(caller.fingerprint, Pending { name: clean_name(&hello.name), key, port });
+        Ok(Hello { spake: hex::encode(reply), name: self.0.name.clone(), port: None })
     }
 
     fn confirm(&self, caller: &Caller, confirm: &Confirm) -> ApiResult<Confirm> {
@@ -249,7 +256,7 @@ impl Pairing {
             fingerprint: caller.fingerprint,
             name: pending.name,
             paired_at: Timestamp::now(),
-            address: Some(SocketAddr::new(caller.address.ip(), SYNC_PORT).to_string()),
+            address: Some(SocketAddr::new(caller.address.ip(), pending.port.unwrap_or(SYNC_PORT)).to_string()),
         };
         // A code is the user's say-so: it brings back a device that was removed.
         self.0.blocked.lift_certificate(caller.fingerprint)?;
@@ -327,13 +334,15 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
 }
 
 /// Pairs this device with the one at `address`, which shows `code`, and saves it.
-pub async fn pair_with(address: &str, device: &Device, code: Code) -> Result<PairedDevice> {
+/// `port` is where this device listens for sync, when it does, so the other
+/// side can reach it there.
+pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
     let server = HttpPeer::with_pin(address, device, Pin::FirstSeen)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
     let reply: Hello =
-        server.post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned() }).await?;
+        server.post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned(), port }).await?;
     let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
     let key = spake.finish(&message).map_err(|_| garbled())?;
     let them = server.fingerprint().expect("a reply means TLS showed a certificate");
@@ -435,13 +444,13 @@ mod tests {
 
         let (spake, message) =
             Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
-        let reply = ok(pairing.hello(&real, &Hello { spake: hex::encode(message), name: "arsene".into() }));
+        let reply = ok(pairing.hello(&real, &Hello { spake: hex::encode(message), name: "arsene".into(), port: None }));
         // The other device never said hello, so its confirm changes nothing, and neither
         // does a hello from it that it never finishes.
         assert!(pairing.confirm(&other, &Confirm { proof: "00".into() }).is_err());
         let (_, junk) =
             Spake2::<Ed25519Group>::start_b(&Password::new("0"), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
-        ok(pairing.hello(&other, &Hello { spake: hex::encode(junk), name: "x".into() }));
+        ok(pairing.hello(&other, &Hello { spake: hex::encode(junk), name: "x".into(), port: None }));
 
         let key = spake.finish(&hex::decode(reply.spake).unwrap()).unwrap();
         let seen = transcript(server.key.fingerprint(), real.fingerprint, server.key.name(), "arsene");
