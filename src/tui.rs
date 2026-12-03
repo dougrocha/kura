@@ -40,8 +40,10 @@ pub struct KuraApp {
     search_error: Option<String>,
     sync_notes: Option<UnboundedReceiver<SyncNote>>,
     /// The latest sync note or warning, as the footer shows it.
-    footer_note: Option<String>,
+    footer_note: Option<FooterNote>,
     warnings: UnboundedReceiver<String>,
+    /// Keeps warnings going to the footer, not stderr, while the TUI is open.
+    _warning_sink: kura_core::WarningSink,
     scroll_list: ScrollList,
 
     search_input: Option<TextInput>,
@@ -67,6 +69,12 @@ pub struct KuraApp {
     image_cancellation_token: CancellationToken,
 }
 
+/// What the footer shows beyond search and coverage, and the device it is about.
+struct FooterNote {
+    text: String,
+    device: Option<String>,
+}
+
 impl KuraApp {
     pub async fn new(lib: Library, mode: Mode, close_after_copy: bool) -> kura_core::Result<Self> {
         let results = lib.search(&SearchQuery::parse("")).await?;
@@ -76,7 +84,7 @@ impl KuraApp {
 
         // The screen is ours, so a warning on stderr would be drawn over it: it goes to the footer.
         let (warned, warnings) = unbounded_channel();
-        kura_core::set_warning_sink(Box::new(move |message| {
+        let warning_sink = kura_core::set_warning_sink(Box::new(move |message| {
             let _ = warned.send(message);
         }));
 
@@ -97,6 +105,7 @@ impl KuraApp {
             sync_notes: None,
             footer_note: None,
             warnings,
+            _warning_sink: warning_sink,
             scroll_list,
             search_input: None,
             search_query: String::new(),
@@ -124,6 +133,19 @@ impl KuraApp {
     pub fn with_sync(mut self, notes: Option<UnboundedReceiver<SyncNote>>) -> Self {
         self.sync_notes = notes;
         self
+    }
+
+    /// Shows `note` in the footer. A note that takes the last one away only
+    /// takes away one about the same device: a warning, or another device's
+    /// trouble, stays.
+    fn show_sync_note(&mut self, note: &SyncNote) {
+        match note.text() {
+            Some(text) => self.footer_note = Some(FooterNote { text, device: note.device().map(str::to_owned) }),
+            None if self.footer_note.as_ref().is_some_and(|shown| shown.device.as_deref() == note.device()) => {
+                self.footer_note = None;
+            }
+            None => {}
+        }
     }
 
     fn load_selected_image(&mut self) {
@@ -361,10 +383,10 @@ impl App for KuraApp {
             Event::Tick => {
                 self.rename_error = None;
                 while let Some(note) = self.sync_notes.as_mut().and_then(|notes| notes.try_recv().ok()) {
-                    self.footer_note = note.text();
+                    self.show_sync_note(&note);
                 }
                 while let Ok(warning) = self.warnings.try_recv() {
-                    self.footer_note = Some(warning);
+                    self.footer_note = Some(FooterNote { text: warning, device: None });
                 }
                 let selected_hash = self.selected().map(|img| img.hash().to_string());
                 while let Ok((hash, protocol)) = self.proto_rx.try_recv() {
@@ -460,7 +482,7 @@ impl App for KuraApp {
             parts.push(Span::styled(error.as_str(), Style::default().fg(Color::Red)));
         }
         if let Some(note) = &self.footer_note {
-            parts.push(Span::styled(note.as_str(), DIM));
+            parts.push(Span::styled(note.text.as_str(), DIM));
         }
         if self.search_error.is_none() && self.coverage.unread > 0 {
             parts.push(Span::styled(format!("{} not read yet", self.coverage.unread), DIM));
@@ -594,6 +616,7 @@ fn caption_text(image: &Image) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use kura_core::{CaptionEdit, CaptionText, LibraryPaths, NewName, Segment, Source};
+    use kura_server::sync::SyncEvent;
 
     use super::*;
 
@@ -655,6 +678,34 @@ mod tests {
         assert_eq!(app.selected_hash(), Some(office), "a refresh keeps the image selected as rows move");
         assert_eq!(app.scroll_list.selected(), Some(1));
         assert_eq!(app.seq, lib.head().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_recovered_device_clears_only_its_own_note_from_the_footer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open(LibraryPaths::under(tmp.path())).await.unwrap();
+        let mut app = KuraApp::new(lib, Mode::Browse, false).await.unwrap();
+        let failing = |device: &str| {
+            SyncNote::Event(SyncEvent::Failing {
+                device: device.into(),
+                why: format!("{device} is slow"),
+                unreachable: false,
+            })
+        };
+        let recovered = |device: &str| SyncNote::Event(SyncEvent::Recovered { device: device.into() });
+        let footer = |app: &KuraApp| app.footer_note.as_ref().map(|note| note.text.clone());
+
+        app.show_sync_note(&failing("arsene"));
+        app.show_sync_note(&recovered("mac"));
+        assert_eq!(footer(&app).as_deref(), Some("arsene is slow"), "another device's recovery leaves it");
+
+        app.footer_note = Some(FooterNote { text: "a warning".into(), device: None });
+        app.show_sync_note(&recovered("arsene"));
+        assert_eq!(footer(&app).as_deref(), Some("a warning"), "a warning is not a device's note");
+
+        app.show_sync_note(&failing("arsene"));
+        app.show_sync_note(&recovered("arsene"));
+        assert_eq!(footer(&app), None);
     }
 
     #[test]

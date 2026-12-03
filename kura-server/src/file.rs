@@ -105,7 +105,7 @@ pub(crate) async fn respond(file: ImageFile, request: &HeaderMap) -> ApiResult<R
 }
 
 fn seek_failed(e: std::io::Error) -> crate::error::ApiError {
-    eprintln!("kura-server: seeking image file: {e}");
+    kura_core::warn(format!("seeking image file: {e}"));
     crate::error::ApiError::request(StatusCode::INTERNAL_SERVER_ERROR, "internal", "internal error")
 }
 

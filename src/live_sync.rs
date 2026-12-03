@@ -18,6 +18,16 @@ pub enum SyncNote {
 }
 
 impl SyncNote {
+    /// The device the note is about, if it is about one.
+    pub fn device(&self) -> Option<&str> {
+        match self {
+            Self::Event(
+                SyncEvent::Synced { device, .. } | SyncEvent::Failing { device, .. } | SyncEvent::Recovered { device },
+            ) => Some(device),
+            Self::Off(_) => None,
+        }
+    }
+
     /// What the footer shows for this note, or `None` when it takes the last note away.
     pub fn text(&self) -> Option<String> {
         Some(match self {
@@ -26,13 +36,18 @@ impl SyncNote {
                 format!("synced with {device} · {}", kura_core::plural(*files, "image"))
             }
             Self::Event(SyncEvent::Failing { device, unreachable: true, .. }) => format!("can't reach {device}"),
-            Self::Event(SyncEvent::Failing { why, .. }) => {
-                why.split([':', '(', ';']).next().unwrap_or(why).trim().to_owned()
-            }
+            Self::Event(SyncEvent::Failing { why, .. }) => headline(why).to_owned(),
             Self::Event(SyncEvent::Recovered { .. }) => return None,
             Self::Off(why) => format!("sync is off: {why}"),
         })
     }
+}
+
+/// The first part of `why`: up to a ": ", a ";" or a "(". Not a bare ":", which
+/// an address's port has.
+fn headline(why: &str) -> &str {
+    let end = [": ", ";", "("].iter().filter_map(|stop| why.find(stop)).min().unwrap_or(why.len());
+    why[..end].trim()
 }
 
 /// A running background sync. Dropping it does not stop it: call [`Live::stop`].
@@ -120,6 +135,14 @@ mod tests {
         assert_eq!(
             shows(failing("arsene has no address kept and wasn't found nearby: pass its address", false)),
             "arsene has no address kept and wasn't found nearby"
+        );
+        assert_eq!(
+            shows(failing("192.168.0.59:7879 doesn't speak sync: it answered with something else", false)),
+            "192.168.0.59:7879 doesn't speak sync"
+        );
+        assert_eq!(
+            shows(failing("[2001:db8::7]:7879 doesn't speak sync; update Kura there (v1)", false)),
+            "[2001:db8::7]:7879 doesn't speak sync"
         );
         assert_eq!(
             shows(SyncNote::Off("can't listen for sync on 0.0.0.0:7879: in use".into())),

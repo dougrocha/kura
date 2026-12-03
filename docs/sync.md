@@ -439,7 +439,8 @@ The socket also serves everything the Mac app's Devices pane does:
 sync and last error), `DELETE /sync/devices/{fingerprint}`, `GET /sync/nearby`,
 `POST /sync/pairing` (open a window and get the code), `POST /sync/pair`
 (`{address, code}`), and `POST /sync/now`, which runs a round, waits for it to
-finish and returns the devices. Errors use the same `{code, message}` body as
+finish and returns the devices (or answers 504, `sync_round_running`, if the
+round is still going after 30 s). Errors use the same `{code, message}` body as
 the rest of the API. When it's ready, the server prints one line for the app to
 read, `kura-server ready {"url": ..., "sync": {"control": <socket>}}`, or
 `{"off": <why>}` in place of `control`.

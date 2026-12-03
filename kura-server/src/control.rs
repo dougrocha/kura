@@ -14,7 +14,8 @@
 //!
 //! Every body is JSON, and an error is the usual `{"code", "message"}`, with
 //! `message` for a person: 400 for bad input, 404 for an unknown device, 409 for
-//! a pairing refused, 502 for a device that can't be reached, and 500 when this
+//! a pairing refused, 502 for a device that can't be reached, 504 for a pull
+//! round still running after 30 s, 503 when sync isn't running, and 500 when this
 //! device's own files fail.
 
 use std::{collections::HashSet, sync::Arc};
@@ -35,7 +36,7 @@ use crate::{
     error::{ApiError, ApiResult, blocking},
     extract::{self, Path},
     pair::{self, Code, OpenedWindow, Pairing},
-    sync::SyncStatus,
+    sync::{RoundNotDone, SyncStatus},
 };
 
 #[derive(Clone)]
@@ -177,8 +178,17 @@ async fn pair_with(
     Ok(Json(Identity::new(&them.name, them.fingerprint)))
 }
 
-/// Waits for a round (at most 30 s), then answers as `GET /sync/devices` does.
+/// Waits for a round (at most 30 s, then 504), then answers as `GET /sync/devices` does.
 async fn sync_now(State(control): State<Control>) -> ApiResult<Json<Paired>> {
-    control.status.sync_now().await;
+    control.status.sync_now().await.map_err(|why| match why {
+        RoundNotDone::Running => ApiError::request(
+            StatusCode::GATEWAY_TIMEOUT,
+            "sync_round_running",
+            "the sync round is still running; try again in a moment",
+        ),
+        RoundNotDone::NotRunning => {
+            ApiError::request(StatusCode::SERVICE_UNAVAILABLE, "sync_not_running", "sync isn't running on this device")
+        }
+    })?;
     devices(State(control)).await
 }

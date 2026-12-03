@@ -3,7 +3,7 @@ mod image_protocol_cache;
 mod live_sync;
 mod tui;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use kura_server::{
     device::Device,
@@ -52,10 +52,7 @@ async fn main() -> Result<()> {
                 Commands::Tui | Commands::Pick => {
                     let mode = if let Commands::Pick = command { Mode::Pick } else { Mode::Browse };
                     let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
-                    // `kura pick` is a quick lookup that exits: it never syncs.
-                    let (live, notes) = (mode == Mode::Browse)
-                        .then(|| live_sync::open(lib, device, kura_server::sync::DEFAULT_BIND))
-                        .unzip();
+                    let (live, notes) = sync_for(mode, lib, device).unzip();
                     let ran = hako::run(app.with_sync(notes)).await;
                     if let Some(live) = live {
                         live.stop().await;
@@ -68,6 +65,16 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Sync for as long as the TUI is open. `kura pick` is a quick lookup that
+/// exits, so only browsing starts it.
+fn sync_for(
+    mode: Mode,
+    lib: Library,
+    device: PathBuf,
+) -> Option<(live_sync::Live, tokio::sync::mpsc::UnboundedReceiver<live_sync::SyncNote>)> {
+    (mode == Mode::Browse).then(|| live_sync::open(lib, device, kura_server::sync::DEFAULT_BIND))
 }
 
 async fn run(lib: &Library, device: &Path, command: Commands) -> kura_core::Result<()> {
@@ -403,4 +410,21 @@ async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {
         println!("Run `kura doctor --fix` to clean up.");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn kura_pick_never_starts_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = kura_core::LibraryPaths::under(tmp.path());
+        let socket = kura_server::device::socket_path(&paths.device);
+        let lib = Library::open(paths.clone()).await.unwrap();
+
+        assert!(sync_for(Mode::Pick, lib, paths.device).is_none());
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!socket.exists(), "pick started sync");
+    }
 }

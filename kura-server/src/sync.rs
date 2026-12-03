@@ -2,10 +2,15 @@
 
 use std::{
     collections::HashMap,
-    fs, io,
+    fs,
+    future::Future,
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -60,8 +65,8 @@ pub struct SyncServer {
 }
 
 /// Something worth telling a person about the pulls [`keep_in_sync`] makes.
-/// It sends an event only when there is news: a pull that applied something, or
-/// a device that has just started failing (not each retry).
+/// It sends an event only when there is news: a pull that applied something, a
+/// device that has just started failing (not each retry), or one that works again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncEvent {
     Synced {
@@ -90,9 +95,6 @@ pub struct Syncing {
     device: Arc<Device>,
     events: broadcast::Receiver<SyncEvent>,
     pulling: JoinHandle<()>,
-    /// The one mDNS daemon: it announces this device and browses for others.
-    /// `None` if there isn't one.
-    discovery: Option<Discovery>,
     not_announced: Option<String>,
 }
 
@@ -151,9 +153,6 @@ impl Drop for Syncing {
         for task in &self.server.tasks {
             task.abort();
         }
-        if let Some(discovery) = &self.discovery {
-            discovery.shutdown();
-        }
         let _ = fs::remove_file(&self.server.control);
     }
 }
@@ -175,20 +174,14 @@ pub async fn start(
         Ok(discovery) => (Some(discovery), None),
         Err(e) => (None, announcing.then(|| e.to_string())),
     };
-    let server = match listen(bind, device.clone(), library.clone(), discovery.clone()).await {
-        Ok(server) => server,
-        Err(e) => {
-            discovery.iter().for_each(Discovery::shutdown);
-            return Err(e);
-        }
-    };
+    let server = listen(bind, device.clone(), library.clone(), discovery.clone()).await?;
     if let Some(discovery) = discovery.as_ref().filter(|_| announcing) {
         not_announced = discovery.announce(&device, server.address.port()).err().map(|e| e.to_string());
     }
     // Subscribed before the loop starts, so its first report can't be missed.
     let events = server.status.events();
-    let pulling = tokio::spawn(keep_in_sync(library, device.clone(), every, server.status.clone(), discovery.clone()));
-    Ok(Syncing { server, device, events, pulling, discovery, not_announced })
+    let pulling = tokio::spawn(keep_in_sync(library, device.clone(), every, server.status.clone(), discovery));
+    Ok(Syncing { server, device, events, pulling, not_announced })
 }
 
 /// How the last pulls from a paired device went.
@@ -207,15 +200,19 @@ pub struct SyncStatus(Arc<StatusInner>);
 struct StatusInner {
     devices: Mutex<HashMap<Fingerprint, Tracked>>,
     now: Notify,
+    /// How many pull loops are running on this status: 0 or 1.
+    loops: AtomicUsize,
     rounds: watch::Sender<Rounds>,
     events: broadcast::Sender<SyncEvent>,
 }
 
-/// How many rounds the pull loop has started and finished.
+/// How many rounds [`SyncStatus::sync_now`] asked for the pull loop has started
+/// and finished. The rounds on its own schedule aren't counted: they skip
+/// devices that are backing off, so they can't answer someone who asked.
 #[derive(Clone, Copy, Default)]
 struct Rounds {
-    started: u64,
-    finished: u64,
+    asked_started: u64,
+    asked_finished: u64,
 }
 
 /// What is known of one paired device: how it went, and when to try it again.
@@ -230,6 +227,7 @@ impl Default for StatusInner {
         Self {
             devices: Mutex::default(),
             now: Notify::new(),
+            loops: AtomicUsize::new(0),
             rounds: watch::channel(Rounds::default()).0,
             events: broadcast::channel(64).0,
         }
@@ -242,21 +240,41 @@ impl SyncStatus {
     }
 
     /// Asks the pull loop for a round at once, backoff or not, and waits for it
-    /// to finish: the next round to start, or at most 30 s. Asking again before
-    /// it starts asks for the same round.
-    pub async fn sync_now(&self) {
+    /// to finish: a round that starts after this call, or at most 30 s. Asking
+    /// again before it starts asks for the same round. Fails at once when no
+    /// loop is running rounds.
+    pub async fn sync_now(&self) -> Result<(), RoundNotDone> {
+        self.sync_now_within(MAX_ROUND_WAIT).await
+    }
+
+    async fn sync_now_within(&self, limit: Duration) -> Result<(), RoundNotDone> {
+        if self.0.loops.load(Ordering::SeqCst) == 0 {
+            return Err(RoundNotDone::NotRunning);
+        }
         let mut rounds = self.0.rounds.subscribe();
-        let wanted = rounds.borrow().started + 1;
-        self.0.now.notify_one();
-        let _ = tokio::time::timeout(MAX_ROUND_WAIT, rounds.wait_for(|r| r.finished >= wanted)).await;
+        // Counting and asking under the watch's lock: a round that starts
+        // between the two can't be mistaken for the one asked for.
+        let mut wanted = 0;
+        self.0.rounds.send_modify(|r| {
+            wanted = r.asked_started + 1;
+            self.0.now.notify_one();
+        });
+        let finished = tokio::time::timeout(limit, rounds.wait_for(|r| r.asked_finished >= wanted)).await.is_ok();
+        if finished { Ok(()) } else { Err(RoundNotDone::Running) }
     }
 
-    fn round_started(&self) {
-        self.0.rounds.send_modify(|r| r.started += 1);
+    fn asked_round_started(&self) {
+        self.0.rounds.send_modify(|r| r.asked_started += 1);
     }
 
-    fn round_finished(&self) {
-        self.0.rounds.send_modify(|r| r.finished += 1);
+    fn asked_round_finished(&self) {
+        self.0.rounds.send_modify(|r| r.asked_finished += 1);
+    }
+
+    /// Notes that a pull loop is running until the guard drops.
+    fn looping(&self) -> Looping {
+        self.0.loops.fetch_add(1, Ordering::SeqCst);
+        Looping(self.clone())
     }
 
     /// What [`keep_in_sync`] reports from now on.
@@ -300,6 +318,25 @@ impl SyncStatus {
 
     fn devices(&self) -> std::sync::MutexGuard<'_, HashMap<Fingerprint, Tracked>> {
         self.0.devices.lock().expect("no panics while held")
+    }
+}
+
+/// Why [`SyncStatus::sync_now`] has nothing to report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoundNotDone {
+    /// The round it asked for is still going after the longest it waits.
+    Running,
+    /// No pull loop is running on this status.
+    NotRunning,
+}
+
+/// Held by a running pull loop, so [`SyncStatus::sync_now`] knows someone
+/// will answer.
+struct Looping(SyncStatus);
+
+impl Drop for Looping {
+    fn drop(&mut self) {
+        self.0.0.loops.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -455,23 +492,36 @@ pub async fn pull_device(
 /// for with [`SyncStatus::sync_now`], which tries every device.
 /// A device whose history forked is reported, never repaired: that gives up
 /// one device's edits, which is for a person to decide.
-pub async fn keep_in_sync(
+///
+/// Spawn the returned future: it counts as running from this call on, so a
+/// `sync_now` made before the task is first polled still gets its round.
+pub fn keep_in_sync(
     library: Library,
     device: Arc<Device>,
     every: Duration,
     status: SyncStatus,
     discovery: Option<Discovery>,
-) {
-    let mut rounds = tokio::time::interval(every);
-    rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        let asked = tokio::select! {
-            _ = rounds.tick() => false,
-            () = status.0.now.notified() => true,
-        };
-        status.round_started();
-        round(&library, &device, discovery.as_ref(), &status, asked).await;
-        status.round_finished();
+) -> impl Future<Output = ()> + Send + 'static {
+    let looping = status.looping();
+    async move {
+        let _looping = looping;
+        let mut rounds = tokio::time::interval(every);
+        rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            // Someone asking comes first: a round due on the schedule is no answer to them.
+            let asked = tokio::select! {
+                biased;
+                () = status.0.now.notified() => true,
+                _ = rounds.tick() => false,
+            };
+            if asked {
+                status.asked_round_started();
+            }
+            round(&library, &device, discovery.as_ref(), &status, asked).await;
+            if asked {
+                status.asked_round_finished();
+            }
+        }
     }
 }
 
@@ -550,7 +600,55 @@ fn wait_after(failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
+    use kura_core::LibraryPaths;
+
     use super::*;
+
+    /// A library and device in `root`, paired with a second device that nothing listens for.
+    async fn node_with_dead_peer(root: &std::path::Path) -> (Library, Arc<Device>, Fingerprint) {
+        let paths = LibraryPaths::under(root);
+        let device = Arc::new(Device::open(&paths.device).unwrap());
+        let library = Library::open(paths).await.unwrap();
+        let other = Device::open(&root.join("other")).unwrap();
+        let fingerprint = other.key.fingerprint();
+        let peer = PairedDevice {
+            fingerprint,
+            name: "other".into(),
+            paired_at: Timestamp::now(),
+            address: Some("127.0.0.1:1".into()),
+        };
+        device.paired.add(peer).unwrap();
+        (library, device, fingerprint)
+    }
+
+    #[tokio::test]
+    async fn sync_now_is_answered_by_a_round_it_asked_for_so_a_backed_off_device_was_tried() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (library, device, other) = node_with_dead_peer(tmp.path()).await;
+        let status = SyncStatus::default();
+        // The device is backing off, so a round on the schedule skips it.
+        assert!(status.failed(other, "earlier", Instant::now()));
+        // The first round on the schedule is due at once, and the next an hour away.
+        let looping = tokio::spawn(keep_in_sync(library, device, Duration::from_secs(3600), status.clone(), None));
+
+        let asked_at = Timestamp::now();
+        status.sync_now().await.unwrap();
+        let after = status.of(other);
+        assert_ne!(after.last_error.as_deref(), Some("earlier"), "the round that answered never tried the device");
+        assert!(after.last_error.is_some() && Timestamp::now() >= asked_at);
+        looping.abort();
+    }
+
+    #[tokio::test]
+    async fn sync_now_gives_up_when_the_round_takes_too_long_and_when_no_loop_runs() {
+        let status = SyncStatus::default();
+        assert_eq!(status.sync_now().await, Err(RoundNotDone::NotRunning));
+
+        // Something counts as running rounds, but never starts one.
+        let _looping = status.looping();
+        let waited = status.sync_now_within(Duration::from_millis(50)).await;
+        assert_eq!(waited, Err(RoundNotDone::Running));
+    }
 
     #[test]
     fn a_failing_device_is_retried_after_1_2_4_8_then_15_minutes_until_it_works() {
