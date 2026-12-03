@@ -453,16 +453,18 @@ as this device is later work. Until then Tailscale peers pair like any other.
 
 - **Mac.** The app's `kura-server` child gets `--sync`. Settings lists peers
   and shows when each one last synced.
-- **Linux.** `kura serve --sync` runs as a systemd user service, and
-  `just install-sync` writes the unit.
-- **By hand, built now.** Pair once, run `kura serve --sync` on the other
-  device, then `kura sync pull <device>` on this one. `kura serve` itself
-  listens on `127.0.0.1` and has no sync routes without `--sync`. `kura sync
-  status` shows this library's ID and what it holds from each device. Linux has
-  no GUI for Kura and gets none for sync. It has the CLI and the service.
-
-The loop pulls from each peer when it appears, when the peer pokes, and every
-60 seconds otherwise. It waits longer between tries for a peer that fails.
+- **Linux.** Run `kura serve --sync`. A service file for it comes later.
+- **The loop.** With `--sync`, the server pulls from every paired device when
+  it starts and then every minute, one device at a time. It reads `paired.json`
+  each round, so pairing and unpairing take effect without a restart. A device
+  that fails is tried again after 1, 2, 4 and 8 minutes, then every 15, and a
+  success resets that. The server prints a line when a pull applied something,
+  and one when a device starts failing. It never runs `kura sync repair`: when
+  a device needs it, the line says so, and the server keeps backing off.
+- **By hand.** `kura sync pull <device>` pulls once, and `kura sync status`
+  shows this library's ID and what it holds from each device. `kura serve`
+  without `--sync` listens on `127.0.0.1` and has no sync routes. Linux has no
+  GUI for Kura and gets none for sync. It has the CLI and the server.
 
 ---
 
@@ -542,8 +544,8 @@ sync.
 
 ### Phase 3: Tailscale sync between the Mac and arsene
 
-The sync listener with `whois` auth, Tailscale discovery, the background loop
-and pokes. The Mac app passes `--sync` and lists peers in Settings.
+The sync listener with `whois` auth, Tailscale discovery and
+pokes. The Mac app passes `--sync` and lists peers in Settings.
 
 **Done when:** a meme added on arsene shows up in the Mac app within seconds,
 and a tag changed on the Mac shows up when arsene runs `kura list`. Both real

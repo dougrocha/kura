@@ -1,4 +1,8 @@
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use jiff::Timestamp;
 use kura_core::{ImageFilter, ImageName, Library, LibraryPaths, Peer, Source, Tag};
@@ -6,6 +10,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
+    sync::keep_in_sync,
 };
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
@@ -114,6 +119,45 @@ async fn two_paired_libraries_sync_over_tls() {
     assert!(to_mac.file(cat.hash()).await.unwrap().is_some());
     let unknown = "0".repeat(64).parse().unwrap();
     assert!(to_mac.file(&unknown).await.unwrap().is_none());
+}
+
+async fn eventually_shows(lib: &Library, name: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if names(lib).await.iter().any(|(n, _)| n == name) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn paired_devices_keep_each_other_in_sync_by_themselves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let arsene = Node::start(&tmp.path().join("arsene")).await;
+    mac.trust(&arsene);
+    arsene.trust(&mac);
+    let every = Duration::from_millis(100);
+    let loops = [
+        tokio::spawn(keep_in_sync(mac.lib.clone(), Device::open(&mac.device.dir).unwrap(), every)),
+        tokio::spawn(keep_in_sync(arsene.lib.clone(), Device::open(&arsene.device.dir).unwrap(), every)),
+    ];
+
+    let cat = mac
+        .lib
+        .add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None)
+        .await
+        .unwrap()
+        .into_image();
+    assert!(eventually_shows(&arsene.lib, "cat").await, "arsene never got the cat");
+
+    let _ = arsene.lib.rename(cat.hash(), ImageName::parse("grumpy").unwrap()).await.unwrap();
+    assert!(eventually_shows(&mac.lib, "grumpy").await, "the mac never got the new name");
+    for each in loops {
+        each.abort();
+    }
 }
 
 #[tokio::test]
