@@ -538,9 +538,14 @@ minutes, or at once on Sync Now.
 ## Who runs sync
 
 - **Mac.** The app's `kura-server` child gets `--sync`, so the Mac syncs while
-  the app is open. Settings has a **Devices** pane: this Mac's name and
-  fingerprint, each device with when it last synced or why it can't, Sync Now,
-  Remove, the devices nearby with Pair…, and Show a Code. The Mac app runs the
+  the app is open. Settings' **Server** pane has a Tailscale card: who this Mac
+  is signed in as, the **Sync over Tailscale** switch, and the Remote Address
+  with **Pair…**, which shows the code for a device that isn't on your
+  Tailscale. The **Devices** pane lists this Mac and every device with when it
+  last synced or why it can't and how it is trusted, with Remove… (a removed
+  device stays listed as "Not syncing", with Sync Again), Sync Now and Add
+  Device…. The app notices a device that starts syncing through Tailscale when
+  the list refreshes, every 10 s while the pane is open. The Mac app runs the
   standalone Tailscale build's command, `TAILSCALE_BE_CLI=1`, and works from a
   bare environment.
 - **Linux.** `kura tui` syncs while it's open and shows how sync is going in
@@ -653,7 +658,7 @@ sync.
 **Done** in the server, the CLI and the TUI footer (see
 [Tailscale trust](#tailscale-trust)): devices signed in as the same user trust
 each other and sync with no code. The Mac app's Tailscale card and Devices list
-follow. Pokes, so a device that changed wakes its peers at once, are still to do.
+are built. Pokes, so a device that changed wakes its peers at once, are still to do.
 
 ### Phase 5: Send to a device, like LocalSend
 

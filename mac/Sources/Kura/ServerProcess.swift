@@ -25,7 +25,7 @@ final class ServerProcess {
     func start(library: String?, sync: Bool = false) async throws -> (url: URL, sync: SyncStatus) {
         stop()
         guard let binary = Self.binary() else {
-            throw Failure(message: "Can't find the kura server. Build the app with `just bundle`, or set KURA_BIN.")
+            throw Failure(message: "Can't find Kura's server. Reinstall Kura.")
         }
 
         var arguments = ["--bind", "127.0.0.1:0", "--exit-with-stdin", "--config-api"]

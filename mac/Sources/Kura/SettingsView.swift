@@ -7,7 +7,7 @@ struct SettingsView: View {
     @State private var search = ""
 
     enum Pane: String, CaseIterable, Identifiable {
-        case server, general, library, devices, updates, configFile
+        case server, general, devices, updates
 
         var id: Self { self }
 
@@ -15,10 +15,8 @@ struct SettingsView: View {
             switch self {
             case .server: "Server"
             case .general: "General"
-            case .library: "Library"
             case .devices: "Devices"
             case .updates: "Updates"
-            case .configFile: "Config File"
             }
         }
 
@@ -26,10 +24,8 @@ struct SettingsView: View {
             switch self {
             case .server: "archivebox.fill"
             case .general: "gearshape.fill"
-            case .library: "photo.on.rectangle"
             case .devices: "laptopcomputer.and.iphone"
             case .updates: "arrow.down"
-            case .configFile: "terminal.fill"
             }
         }
 
@@ -37,21 +33,17 @@ struct SettingsView: View {
             switch self {
             case .server: .indigo
             case .general: .gray
-            case .library: .orange
             case .devices: .green
             case .updates: .blue
-            case .configFile: Color(white: 0.2)
             }
         }
 
         var keywords: String {
             switch self {
-            case .server: "restart running address port"
-            case .general: "copy close hide pick return double-click"
-            case .library: "folder images location finder"
-            case .devices: "sync pair devices nearby code unpair"
+            case .server: "restart running address port tailscale remote"
+            case .general: "copy close hide pick return double-click library folder images location finder"
+            case .devices: "sync pair devices nearby code remove tailscale"
             case .updates: "version relaunch install check"
-            case .configFile: "toml terminal cli kura config edit"
             }
         }
     }
@@ -107,20 +99,16 @@ struct SettingsView: View {
         case .server: ServerPane()
         case .updates: UpdatesPane()
         case .devices: DevicesDetail()
-        case .general, .library, .configFile:
+        case .general:
             if let config = library.config {
-                switch pane {
-                case .general: GeneralPane(config: config)
-                case .library: LibraryPane(config: config)
-                default: ConfigFilePane(config: config)
-                }
+                GeneralPane(config: config)
             } else {
                 ContentUnavailableView(
                     "Settings Aren't Available",
                     systemImage: "gearshape",
                     description: Text(
                         library.serverStartedAt == nil && library.client != nil
-                            ? "Kura is connected to a server it didn't start. Use `kura config` instead."
+                            ? "Settings aren't available while Kura uses a server it didn't start."
                             : "Kura's server isn't running."
                     )
                 )
@@ -166,6 +154,10 @@ private struct ServerPane: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            if case .control(let socket) = library.sync {
+                TailscaleSection(control: SyncControl(socket: socket)).id(socket)
+            }
         }
         .formStyle(.grouped)
     }
@@ -180,57 +172,27 @@ private struct GeneralPane: View {
             Section("Copying") {
                 Toggle(isOn: setting("pick.close_after_copy", config.closeAfterCopy)) {
                     Text("Close after copying")
-                    Text("Return or double-click hides Kura, and `kura pick` exits, so you can paste right away.")
+                    Text("Return or double-click hides Kura, so you can paste right away.")
                 }
-            }
-            ConfigErrorSection()
-        }
-        .formStyle(.grouped)
-    }
-
-    private func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
-        library.setting(key, value)
-    }
-}
-
-private struct LibraryPane: View {
-    @Environment(LibraryModel.self) private var library
-    let config: KuraConfig
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: config.libraryFolder))
-                        .resizable()
-                        .frame(width: 40, height: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(library.images.count) images").font(.headline)
-                        Text(tildePath(config.libraryFolder))
-                            .foregroundStyle(.secondary)
-                            .truncationMode(.middle)
-                            .lineLimit(1)
-                            .textSelection(.enabled)
-                    }
-                    Spacer()
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
-                    }
-                }
-                .padding(.vertical, 4)
             }
 
             Section {
                 LabeledContent {
                     HStack {
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
+                        }
+                        Button("Choose…", action: choose)
                         if config.library != nil {
                             Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
                         }
-                        Button("Choose…", action: choose)
                     }
                 } label: {
                     Text("Library folder")
-                    Text(config.library ?? "Default: ~/Pictures/kura")
+                    Text(tildePath(config.libraryFolder))
+                        .truncationMode(.middle)
+                        .lineLimit(1)
+                        .textSelection(.enabled)
                 }
             } footer: {
                 Text("A chosen folder holds the images, database and previews together. Changing it restarts the server and doesn't move existing images.")
@@ -240,6 +202,10 @@ private struct LibraryPane: View {
             ConfigErrorSection()
         }
         .formStyle(.grouped)
+    }
+
+    private func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
+        library.setting(key, value)
     }
 
     private func choose() {
@@ -301,49 +267,6 @@ private struct UpdatesPane: View {
 
     private static func info(_ key: String) -> String? {
         Bundle.main.infoDictionary?[key] as? String
-    }
-}
-
-private struct ConfigFilePane: View {
-    let config: KuraConfig
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent {
-                    HStack {
-                        Button("Open") { NSWorkspace.shared.open(URL(filePath: config.path)) }
-                            .disabled(!FileManager.default.fileExists(atPath: config.path))
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: config.path)])
-                        }
-                        .disabled(!FileManager.default.fileExists(atPath: config.path))
-                    }
-                } label: {
-                    Text("Config file")
-                    Text(tildePath(config.path)).textSelection(.enabled)
-                }
-            } footer: {
-                Text("Settings and the `kura` command share this file. It's created the first time you change a setting.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section("From the Terminal") {
-                command("kura config", "Show every setting")
-                command("kura config set pick.close_after_copy false", "Change one")
-                command("kura config edit", "Open the file in $EDITOR")
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func command(_ text: String, _ about: String) -> some View {
-        LabeledContent {
-            Text(text).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-        } label: {
-            Text(about)
-        }
     }
 }
 
