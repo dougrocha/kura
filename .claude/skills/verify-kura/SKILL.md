@@ -14,7 +14,7 @@ The user runs their real Kura on this machine, usually on port 7879, with their 
 - Every command takes `--library <tmp>`, `--state <tmp>` and `KURA_CONFIG=<tmp>/config.toml`. `kv.sh` does this for you, and `kv.sh cli` is the only way this skill runs the CLI. A bare `kura list` reads the real library.
 - `~/.cargo/bin/kura` is an installed release build. Use `target/debug/kura` (what `kv.sh` runs), so you test this checkout.
 - Every instance gets `sync.tailscale = false`. Without it a throwaway server on this machine could pull from, or be pulled by, the user's real devices over Tailscale.
-- Sync binds `127.0.0.1:0`, so it is never announced on the LAN and never takes 7879. `kura tui` cannot be told that: it always binds `0.0.0.0:7879` and announces itself, so `kv.sh tui` runs it in its own network namespace.
+- Sync binds `127.0.0.1:0`, so it is never announced on the LAN and never takes 7879. `kv.sh tui` passes the same to `kura tui --sync-bind`.
 - Kill only the PIDs your run started (`kv.sh down` does this and checks each pid's command line). Never `pkill -f` or `pgrep -f` a pattern: it matches your own shell and the user's processes.
 
 ## Launch
@@ -100,7 +100,7 @@ Run it after every attempt, including failed ones, so no instance or port is str
 | `doctor [name]` | read-only health and isolation check, exit 0 only when OK |
 | `cli <name> <args>` | run `kura` against that instance's library, state and config |
 | `ctl <name> <METHOD> <path> [json]` | call that instance's sync control socket |
-| `tui <name>` | `kura tui` in a new Rex tab, in an isolated network namespace |
+| `tui <name>` | `kura tui --sync-bind 127.0.0.1:0` in a new Rex tab |
 | `keys <name> <key>...` / `type <name> <text>` / `screen <name>` | press keys in, type into, or read that TUI |
 | `png <path> <seed>` | write a unique test PNG |
 | `down` | stop what this run started, remove scratch, keep evidence |
