@@ -93,14 +93,21 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     }
     let mut app = router(library.clone());
     if args.sync {
-        let device = device::Device::open(&device_dir)?;
-        let server = sync::listen(args.sync_bind, &device, library).await?;
-        println!(
-            "kura-server: sync listening on {} as {} ({})",
-            server.address,
-            device.key.name(),
-            device.key.fingerprint().short()
-        );
+        // Sync failing to start, say because another Kura holds the port,
+        // leaves the library itself served: the app still works without it.
+        let started = match device::Device::open(&device_dir) {
+            Ok(device) => sync::listen(args.sync_bind, &device, library).await.map(|server| (device, server)),
+            Err(e) => Err(e),
+        };
+        match started {
+            Ok((device, server)) => println!(
+                "kura-server: sync on {} for paired devices, as {} ({})",
+                server.address,
+                device.key.name(),
+                device.key.fingerprint().short()
+            ),
+            Err(e) => eprintln!("kura-server: sync is off: {e}"),
+        }
     }
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     println!("kura-server listening on http://{}", listener.local_addr()?);

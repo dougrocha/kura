@@ -294,7 +294,7 @@ final class LibraryModel {
                 client = KuraClient(baseURL: url)
             } else {
                 let library = environment["KURA_LIBRARY"].flatMap { $0.isEmpty ? nil : $0 }
-                client = KuraClient(baseURL: try await server.start(library: library))
+                client = KuraClient(baseURL: try await server.start(library: library, sync: true))
                 serverStartedAt = .now
             }
             await load()
