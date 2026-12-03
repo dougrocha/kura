@@ -1058,6 +1058,21 @@ async fn a_code_pair_still_syncs_with_tailscale_off_and_tailscale_adds_nothing_t
     {
         assert!(!matches!(event, SyncEvent::Joined { .. }), "{event:?}");
     }
+
+    // Reached over Tailscale, it is still called by its paired name, so a footer about it clears.
+    let paired_name = row["name"].as_str().unwrap().to_owned();
+    assert_ne!(paired_name, "macbook", "the test needs the two names to differ");
+    add(&macbook, "dog", 2).await;
+    round(&arsene).await;
+    let mut synced = None;
+    while let Ok(Some(event)) =
+        tokio::time::timeout(Duration::from_millis(300), arsene.syncing.as_mut().unwrap().next_event()).await
+    {
+        if let SyncEvent::Synced { device, .. } = event {
+            synced = Some(device);
+        }
+    }
+    assert_eq!(synced, Some(paired_name));
 }
 
 #[tokio::test]
