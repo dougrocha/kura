@@ -5,7 +5,7 @@ mod tui;
 use std::{path::Path, time::Duration};
 
 use kura_server::{
-    device::{Device, PairedDevice},
+    device::Device,
     discover::{self, Nearby},
 };
 
@@ -253,8 +253,6 @@ fn ask(prompt: &str) -> kura_core::Result<String> {
 
 /// How long a `kura sync devices` or `kura sync pair <name>` listens for devices nearby.
 const LOOK: Duration = Duration::from_millis(1500);
-/// How long a pull waits to find a paired device whose kept address no longer answers.
-const FIND: Duration = Duration::from_secs(3);
 
 /// The devices announcing sync on this network, other than this one.
 async fn nearby_devices(device: &Device) -> kura_core::Result<Vec<Nearby>> {
@@ -286,44 +284,28 @@ async fn address_of(device: &Device, which: &str) -> kura_core::Result<Option<Ne
     }
 }
 
-/// A connection to `found`, pinned to its fingerprint: at the address kept for it
-/// when that answers, else at wherever it's found on this network.
-async fn reach(device: &Device, found: &PairedDevice) -> kura_core::Result<(kura_server::HttpPeer, String)> {
-    use kura_core::Peer;
-    let kept = match &found.address {
-        Some(address) => {
-            let peer = kura_server::HttpPeer::connect_pinned(address, device, found.fingerprint)?;
-            peer.hello().await.map(|_| (peer, address.clone()))
-        }
-        None => Err(kura_core::Error::Sync(format!(
-            "{} has no address kept and wasn't found nearby: pass its address",
-            found.name
-        ))),
-    };
-    let Err(kept_error) = kept else { return kept };
-    // mDNS can be lied to, but the connection is pinned to the fingerprint, so a liar only fails it.
-    match discover::find(found.fingerprint, FIND).await {
-        Ok(Some(nearby)) if Some(&nearby.address) != found.address.as_ref() => {
-            println!("Found {} at {}.", found.name, nearby.address);
-            let peer = kura_server::HttpPeer::connect_pinned(&nearby.address, device, found.fingerprint)?;
-            Ok((peer, nearby.address))
-        }
-        _ => Err(kept_error),
-    }
-}
-
 /// Pulls from `which`: a paired device, reached at the address kept for it or
 /// else found on this network, or else an address, which any paired device may answer.
 async fn pull(lib: &Library, dir: &Path, which: &str, repair: bool) -> kura_core::Result<()> {
     let device = Device::open(dir)?;
-    let (peer, address) = match device.paired.find(which)? {
-        Some(found) => reach(&device, &found).await?,
-        None => (kura_server::HttpPeer::connect(which, &device)?, which.to_owned()),
+    let report = match device.paired.find(which)? {
+        Some(found) => {
+            let report = kura_server::sync::pull_device(lib, &device, &found, repair).await?;
+            let now = device.paired.list()?.into_iter().find(|d| d.fingerprint == found.fingerprint);
+            if let Some(address) = now.and_then(|d| d.address).filter(|a| Some(a) != found.address.as_ref()) {
+                println!("Found {} at {address}.", found.name);
+            }
+            report
+        }
+        None => {
+            let peer = kura_server::HttpPeer::connect(which, &device)?;
+            let report = if repair { lib.repair_from(&peer).await? } else { lib.pull_from(&peer).await? };
+            if let Some(fingerprint) = peer.fingerprint() {
+                device.paired.set_address(fingerprint, which)?;
+            }
+            report
+        }
     };
-    let report = if repair { lib.repair_from(&peer).await? } else { lib.pull_from(&peer).await? };
-    if let Some(fingerprint) = peer.fingerprint() {
-        device.paired.set_address(fingerprint, &address)?;
-    }
     if report.reborn {
         println!("This library was restored from a backup or copied. It now syncs as a new device.");
     }

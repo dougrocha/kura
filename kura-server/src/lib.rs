@@ -46,7 +46,10 @@ pub mod wire;
 
 pub use peer::{HttpPeer, SYNC_PORT};
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    time::Duration,
+};
 
 use axum::Router;
 use kura_core::{Library, LibraryPaths};
@@ -66,6 +69,10 @@ pub struct ServeArgs {
     /// network can reach it; the sync routes refuse devices that aren't paired.
     #[arg(long, default_value_t = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SYNC_PORT), requires = "sync")]
     pub sync_bind: SocketAddr,
+
+    /// Seconds between pulls from paired devices, with `--sync`.
+    #[arg(long, hide = true, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..), requires = "sync")]
+    pub sync_every: u64,
 
     #[arg(long, hide = true)]
     pub exit_with_stdin: bool,
@@ -95,11 +102,12 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     let mut app = router(library.clone());
     // Held until the server stops: dropping it takes this device off the network.
     let mut announced = None;
+    let mut syncing = None;
     if args.sync {
         // Sync failing to start, say because another Kura holds the port,
         // leaves the library itself served: the app still works without it.
         let started = match device::Device::open(&device_dir) {
-            Ok(device) => sync::listen(args.sync_bind, &device, library).await.map(|server| (device, server)),
+            Ok(device) => sync::listen(args.sync_bind, &device, library.clone()).await.map(|server| (device, server)),
             Err(e) => Err(e),
         };
         match started {
@@ -115,6 +123,7 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
                     Ok(announcement) => announced = Some(announcement),
                     Err(e) => eprintln!("kura-server: devices nearby can't find this one: {e}"),
                 }
+                syncing = Some(tokio::spawn(sync::keep_in_sync(library, device, Duration::from_secs(args.sync_every))));
             }
             Err(e) => eprintln!("kura-server: sync is off: {e}"),
         }
@@ -125,6 +134,9 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
         app = app.merge(config::router(config::ConfigState { file: kura_core::ConfigFile::locate()?, pictures }));
     }
     axum::serve(listener, app).await?;
+    if let Some(syncing) = syncing {
+        syncing.abort();
+    }
     drop(announced);
     Ok(())
 }
