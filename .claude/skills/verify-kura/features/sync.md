@@ -1,7 +1,5 @@
 # Sync between two devices
 
-Two throwaway instances stand in for two devices. They pair with a 6-digit code over mutual TLS on loopback sync ports, then pull each other's edits. Routes: `kura-server/src/sync.rs` and `kura-server/src/control.rs`.
-
 Preconditions: `$KV up a --sync` (export the `KV_RUN` it prints), `$KV up b --sync`, both `doctor`s exit 0, `E=/tmp/kura-verify/$KV_RUN/sync; mkdir -p $E`, and `A=$(. /tmp/kv-$KV_RUN/a/env; echo $KV_SYNC); B=$(. /tmp/kv-$KV_RUN/b/env; echo $KV_SYNC)`.
 
 - **Seed each side differently.** `$KV png $E/one.png one; $KV png $E/two.png two; $KV cli a add $E/one.png -n alpha -t cat; $KV cli b add $E/two.png -n beta -t dog`.
@@ -15,4 +13,4 @@ Preconditions: `$KV up a --sync` (export the `KV_RUN` it prints), `$KV up b --sy
 - **Round through the socket.** `$KV ctl b POST /sync/now | jq -c '.paired[0]|{last_synced,last_error}'` prints a timestamp and `null`. Only a round run by the server fills `last_synced`: after a CLI `sync pull`, that side's list still shows `null`.
 - **Proof.** Both sides' `list` before pairing and after each pull, the two JSON files, the `/sync/devices` bodies and both `sync status` outputs. The pairing code is single use, so the transcript may keep it. Never copy `device.pem` or other key files.
 
-Not covered: Tailscale trust (no code, `sync.tailscale`). Two instances on one machine are one tailnet node, and `kv.sh` turns it off so they cannot reach the user's real devices.
+Not covered: Tailscale trust. Two instances on one machine are one tailnet node.

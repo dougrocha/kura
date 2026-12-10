@@ -92,7 +92,6 @@ private struct DevicesList: View {
         .removeConfirmation($removing, model: model)
     }
 
-    /// Where other devices reach this iPhone over Tailscale.
     private var reachableAt: String? {
         guard let tailnet else { return nil }
         return model.thisDevice.map { "\(tailnet):\($0.port)" } ?? tailnet

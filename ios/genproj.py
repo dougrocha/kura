@@ -1,5 +1,3 @@
-"""Writes ios/Kura.xcodeproj/project.pbxproj. The project is generated, not
-edited in Xcode: add or rename an iOS source file here, then run ios/build.sh."""
 import hashlib, os, plistlib
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "Kura.xcodeproj", "project.pbxproj")
@@ -8,13 +6,14 @@ ext_id = app_id + ".share"
 group_id = "group." + app_id
 def oid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
 ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "CopyBurst", "AnimatedImage", "ImageEditor", "AddDeviceView", "TailnetStatus", "ShareInbox", "InboxImport"]
-# The Mac app's files that build for iOS as they are. ServerProcess and
-# Pasteboard are AppKit-only; ios/Sources has iPhone versions with the same API.
 shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "PairingSheet", "AppIconImage"]
 files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
-# The Share extension is a plain UIKit target: it copies shared images into the
-# app group's Inbox and the app imports them (ios/Sources/InboxImport.swift).
 ext_files = [("ios","ShareInbox"), ("share","ShareViewController")]
+for folder, listed, name in (("Sources", ios, "ios"), ("ShareExtension", ["ShareViewController"], "ext_files")):
+    on_disk = {f[:-6] for f in os.listdir(os.path.join(here, folder)) if f.endswith(".swift")}
+    if on_disk != set(listed):
+        raise SystemExit(f"genproj.py: ios/{folder} has {sorted(on_disk - set(listed))} not in `{name}` and lists {sorted(set(listed) - on_disk)} not on disk. "
+                         "Add or remove the file in genproj.py; Xcode edits to the project are overwritten by ios/build.sh.")
 def write_plist(path, data):
     with open(path, "wb") as f: plistlib.dump(data, f)
 entitlements = {"com.apple.security.application-groups": [group_id]}

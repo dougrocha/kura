@@ -8,7 +8,7 @@ mod common;
 use common::copy_dir;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, ReplicaId, Result,
-    Source, Tag, VersionVector,
+    SnapshotCursor, Source, Tag, VersionVector,
 };
 
 fn png(seed: u8) -> Vec<u8> {
@@ -155,11 +155,11 @@ impl Peer for CutOff<'_> {
     async fn hello(&self) -> Result<Hello> {
         self.inner.hello().await
     }
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
         if self.seen.fetch_add(1, Ordering::SeqCst) >= self.pulls {
             return Err(kura_core::Error::Sync("connection lost".into()));
         }
-        self.inner.pull(have, limit).await
+        self.inner.pull(have, limit, cursor).await
     }
     async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
         self.inner.file(hash).await
@@ -212,11 +212,11 @@ impl Peer for FailsFirstPull<'_> {
     async fn hello(&self) -> Result<Hello> {
         self.inner.hello().await
     }
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
         if !self.failed.swap(true, Ordering::SeqCst) {
             return Err(kura_core::Error::Sync("connection lost".into()));
         }
-        self.inner.pull(have, limit).await
+        self.inner.pull(have, limit, cursor).await
     }
     async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
         self.inner.file(hash).await

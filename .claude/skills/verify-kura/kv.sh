@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# kv.sh: launch, check and tear down isolated Kura instances for verification.
-# Read SKILL.md first. Every instance gets its own library, state, config and
-# control socket under /tmp/kv-$KV_RUN/<name>/, and never touches the user's real Kura.
-# Runs on macOS and Linux: it uses ps and lsof (or ss), never /proc or setsid.
+# kv.sh: isolated, throwaway Kura instances under /tmp/kv-$KV_RUN/<name>/. Read SKILL.md first.
+# Must run on macOS and Linux: use ps and lsof (or ss), never /proc or setsid.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -26,19 +24,17 @@ ours() {
   alive "$d" && cmdline "$(<"$d/pid")" | grep -qF -- "--library $d/library"
 }
 
-# Pids listening on a TCP port.
 listeners() {
   if command -v lsof >/dev/null; then lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null || true
   else ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 || true; fi
 }
 
-# Processes, other than this script, whose command line points into this run's scratch folder.
 stragglers() {
   # The needle is split in two so awk's own command line doesn't match it.
   ps -axww -o pid=,command= | awk -v f=--library -v s="$(scratch)/" -v me="$$" -v up="$PPID" 'index($0, f " " s) && $1 != me && $1 != up'
 }
 
-load() { # load <dir>: source the instance's env file
+load() {
   [[ -f "$1/env" ]] || die "no instance at $1 (run 'up' first)"
   # shellcheck disable=SC1091
   source "$1/env"
@@ -50,7 +46,7 @@ cmd_build() {
   (cd "$REPO" && cargo build -p kura)
 }
 
-cmd_up() { # up [name] [--sync]
+cmd_up() {
   local name="a" sync=0
   for arg in "$@"; do
     case "$arg" in --sync) sync=1 ;; *) name="$arg" ;; esac
@@ -65,7 +61,7 @@ cmd_up() { # up [name] [--sync]
   # Tailscale trust off: a throwaway server must never join the user's real tailnet devices.
   printf '[sync]\ntailscale = false\n' >"$d/config.toml"
   local args=(serve --library "$d/library" --state "$d/state" --bind 127.0.0.1:0)
-  # A loopback sync bind is never announced on the LAN. Port 0 picks a free port.
+  # A loopback sync bind is never announced on the LAN.
   ((sync)) && args+=(--sync --sync-bind 127.0.0.1:0)
   # New session, so the server outlives the shell that started it. python3 because macOS has no setsid.
   KURA_CONFIG="$d/config.toml" KURA_STATE="$d/state" \
@@ -101,14 +97,14 @@ cmd_up() { # up [name] [--sync]
   cat "$d/env"
 }
 
-cmd_bundle() { # bundle [name]: build Kura.app and start its signed, bundled server as an instance
+cmd_bundle() {
   [[ "$(uname)" == Darwin ]] || die "bundle needs macOS: the app bundle is only built there"
   (cd "$REPO" && just bundle) >&2 || die "just bundle failed"
   KURA="$REPO/mac/build/Kura.app/Contents/MacOS/kura-server"
   cmd_up "${1:-app}" --sync
 }
 
-cmd_doctor() { # doctor [name]: read-only; exit 0 only when the instance is worth driving
+cmd_doctor() {
   need_run
   local d; d="$(dir_of "${1:-a}")" bad=0
   ok() { echo "ok    $*"; }
@@ -145,6 +141,19 @@ cmd_doctor() { # doctor [name]: read-only; exit 0 only when the instance is wort
   exit "$bad"
 }
 
+# The user's real Kura: its library, database, cache, sync state and config.
+real_paths=("$HOME/Pictures/kura" "$HOME/.config/kura" "$HOME/Library/Application Support/com.kura"
+  "$HOME/Library/Preferences/com.kura" "$HOME/Library/Caches/com.kura" "$HOME/.local/share/kura"
+  "$HOME/.local/state/kura" "$HOME/.cache/kura")
+refuse_real() { # refuse_real <arg>...: die if an argument points into the user's real Kura
+  local a p
+  for a in "$@"; do
+    for p in "${real_paths[@]}"; do
+      [[ "$a" != *"$p"* ]] || die "'$a' is in the user's real Kura ($p): use a file made by 'kv.sh png' under /tmp/kura-verify/\$KV_RUN"
+    done
+  done
+}
+
 # The device a `sync pair|pull|repair` names: its first positional argument.
 sync_target() {
   local skip=0 a
@@ -154,9 +163,15 @@ sync_target() {
   done
 }
 
-cmd_cli() { # cli <name> <kura args...>: run the kura CLI against one instance
+cmd_cli() {
   need_run; local name="$1"; shift
-  local d; d="$(dir_of "$name")"; load "$d"
+  local d a; d="$(dir_of "$name")"; load "$d"
+  refuse_real "$@"
+  for a in "$@"; do
+    case "$a" in
+      --library | --library=* | --state | --state=*) die "'$a' would replace $name's throwaway library or state with another: kv.sh cli already passes them" ;;
+    esac
+  done
   case "${1:-} ${2:-}" in
     "add http://"* | "add https://"*) die "kura add <url> fetches from the network: add a file made by 'kv.sh png'" ;;
     "sync pair" | "sync pull" | "sync repair")
@@ -172,7 +187,7 @@ cmd_cli() { # cli <name> <kura args...>: run the kura CLI against one instance
   KURA_CONFIG="$KV_CONFIG" KURA_STATE="$KV_STATE" exec "$KURA" --library "$KV_LIBRARY" "$@"
 }
 
-cmd_ctl() { # ctl <name> <METHOD> <path> [json body]: call the control socket
+cmd_ctl() {
   need_run; local name="$1" method="$2" path="$3" body="${4:-}"
   local d; d="$(dir_of "$name")"; load "$d"
   [[ -n "$KV_SOCK" ]] || die "instance $name was started without --sync"
@@ -181,8 +196,9 @@ cmd_ctl() { # ctl <name> <METHOD> <path> [json body]: call the control socket
   curl "${args[@]}"; echo
 }
 
-cmd_png() { # png <path> <seed>: write a small valid PNG whose bytes (so hash) depend on the seed
+cmd_png() {
   local path="$1" seed="${2:?seed}"
+  refuse_real "$path"
   python3 -I - "$path" "$seed" <<'PY'
 import struct, sys, zlib, hashlib
 path, seed = sys.argv[1], sys.argv[2]
@@ -198,40 +214,45 @@ PY
   echo "$path"
 }
 
-cmd_tui() { # tui <name>: run `kura tui` on an instance's library in a new Rex tab
+cmd_tui() {
   need_run; local name="${1:-a}" d block; d="$(dir_of "$name")"; load "$d"
   # The TUI runs its own sync on the instance's state folder, so it can't share one with a --sync server.
   [[ -z "$KV_SOCK" ]] || die "instance $name runs sync; start a plain one for the TUI ('kv.sh up <name>' without --sync)"
   # One TUI per instance: a second would race the first for the same state folder.
   [[ ! -f "$d/tui-block" ]] || ! rex capture -b "$(<"$d/tui-block")" >/dev/null 2>&1 \
     || die "instance $name already has a TUI in Rex $(<"$d/tui-block")"
-  # Sync listens on loopback at a free port, never the user's 7879, and a loopback bind isn't announced on the LAN.
-  # The instance's config already turns Tailscale off.
+  # Loopback sync bind: never the user's 7879, never announced on the LAN.
   block="$(rex run --focus=false --shell=none -- env KURA_CONFIG="$KV_CONFIG" KURA_STATE="$KV_STATE" \
     "$KURA" --library "$KV_LIBRARY" tui --sync-bind 127.0.0.1:0)"
   echo "$block" > "$d/tui-block"
   echo "TUI up in Rex $block. Keys: kv.sh keys $name <key>...   Screen: kv.sh screen $name"
 }
 
-cmd_keys() { # keys <name> <key>...: press keys in an instance's TUI (rex send-key names: down, enter, esc, ctrl+c, /, q)
-  need_run; local name="${1:-a}" d; d="$(dir_of "$name")"; shift
+cmd_keys() {
+  need_run; local name="${1:-a}" d k; d="$(dir_of "$name")"; shift
+  for k in "$@"; do
+    case "$k" in
+      [Ee][Nn][Tt][Ee][Rr] | [Rr][Ee][Tt][Uu][Rr][Nn] | ctrl+[mjMJ] | o)
+        die "refusing key '$k': on the list, Enter copies to the user's real clipboard and o opens the image on their screen. Leave the search box with esc." ;;
+    esac
+  done
   [[ -f "$d/tui-block" ]] || die "instance $name has no TUI: run 'kv.sh tui $name'"
   rex send-key -b "$(<"$d/tui-block")" "$@"
 }
 
-cmd_type() { # type <name> <text>: type text into an instance's TUI
+cmd_type() {
   need_run; local name="${1:-a}" d; d="$(dir_of "$name")"; shift
   [[ -f "$d/tui-block" ]] || die "instance $name has no TUI: run 'kv.sh tui $name'"
   rex send -b "$(<"$d/tui-block")" "$*"
 }
 
-cmd_screen() { # screen <name>: print an instance's TUI screen
+cmd_screen() {
   need_run; local name="${1:-a}" d; d="$(dir_of "$name")"
   [[ -f "$d/tui-block" ]] || die "instance $name has no TUI: run 'kv.sh tui $name'"
   rex capture -b "$(<"$d/tui-block")" --trim
 }
 
-cmd_down() { # down: stop every instance of this run, close its TUIs, remove scratch, keep evidence; exit 1 if anything is left
+cmd_down() {
   need_run
   local d left=0
   for d in "$(scratch)"/*/; do
@@ -262,21 +283,21 @@ cmd_down() { # down: stop every instance of this run, close its TUIs, remove scr
 }
 
 usage() {
-  sed -n '2,5p' "$0"
+  sed -n '2p' "$0"
   cat <<'EOF'
 usage:
-  kv.sh build                              cargo build -p kura (DATABASE_URL=dev.db)
+  kv.sh build                              build the debug kura binary
   kv.sh up [name] [--sync]                 start an isolated instance; prints its env, KV_RUN first
   kv.sh bundle [name]                      macOS: build Kura.app, start its bundled server (--sync) as an instance
   kv.sh doctor [name]                      read-only health and isolation check; exit 0 only when OK
-  kv.sh cli <name> <kura args>             run kura on that instance's library, state and config
+  kv.sh cli <name> <kura args>             run kura on that instance's library, state and config (the only way to run kura)
   kv.sh ctl <name> <METHOD> <path> [json]  call that instance's sync control socket
   kv.sh tui <name>                         kura tui in a new Rex tab (instance must not run --sync)
-  kv.sh keys <name> <key>...               press keys in that TUI (rex send-key names)
+  kv.sh keys <name> <key>...               press keys in that TUI (rex send-key names: down, esc, /, q; never enter or o)
   kv.sh type <name> <text>                 type text into that TUI
   kv.sh screen <name>                      print that TUI's screen
   kv.sh png <path> <seed>                  write a small PNG unique to the seed
-  kv.sh down                               stop this run, close its TUIs, remove scratch, keep evidence
+  kv.sh down                               stop this run, close its TUIs, remove scratch, keep evidence; exit 1 naming what is left
 EOF
   exit 2
 }

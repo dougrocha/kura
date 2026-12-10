@@ -1,7 +1,6 @@
 import Darwin
 import SwiftUI
 
-/// The phone's Tailscale status, at the end of Devices: its address when on a tailnet, else a way into the Tailscale app.
 struct TailnetStatusSection: View {
     let address: String?
     @Environment(\.openURL) private var openURL
@@ -74,7 +73,6 @@ enum Tailnet {
         address(in: interfaceAddresses())
     }
 
-    /// The first Tailscale address among `addresses`: an IPv4 in 100.64.0.0/10 on a VPN tunnel (utun).
     /// Carriers hand out the same range on cellular (pdp_ip), so the interface matters, not just the address.
     static func address(in addresses: [(interface: String, ipv4: UInt32)]) -> String? {
         addresses
@@ -82,7 +80,6 @@ enum Tailnet {
             .map { ip in [24, 16, 8, 0].map { String(ip.ipv4 >> $0 & 0xFF) }.joined(separator: ".") }
     }
 
-    /// Every IPv4 address on this device, with its interface name, in host byte order.
     static func interfaceAddresses() -> [(interface: String, ipv4: UInt32)] {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0 else { return [] }

@@ -9,27 +9,15 @@ clipboard.
 
 ## Features
 
-- **Storage by content hash.** Each image is stored under its SHA-256 hash, so
-  adding the same image twice is caught.
-- **Tags.** Images and tags live in SQLite. Deleting an image removes its tags.
-- **Add from a URL.** The file type is detected from the image's first bytes,
-  not from the URL.
-- **Terminal UI.** Browse with `j`/`k` and see a live image preview. Images load
-  in the background and the most recent previews are cached.
-- **Search.** Press `/` to fuzzy search names, tags and the text written inside
-  each image. `#reaction` filters by tag.
-- **Picker.** `kura pick` copies an image and exits, for binding to a hotkey.
-- **HTTP API and Mac app.** `kura serve` exposes the library over HTTP with a
-  live change feed. The SwiftUI Mac app runs its own server and refreshes live.
-
-## Layout
-
-| Path | What it is |
-| --- | --- |
-| `kura-core/` | The library: SQLite database, image files, thumbnails, change feed |
-| `kura-server/` | HTTP API over `kura-core` (axum), with live updates over SSE (`GET /events`) |
-| `src/` | The `kura` binary: CLI commands, the TUI and the picker |
-| `mac/` | The SwiftUI Mac app; it starts its own `kura serve` |
+- **One copy of each image.** Adding the same image twice is caught.
+- **Tags and search.** Fuzzy search over names, tags and the text written
+  inside each image. `#reaction` filters by tag.
+- **Add from a file or a URL.**
+- **Terminal UI** with image previews, and `kura pick`, which copies an image
+  and exits, for binding to a hotkey.
+- **HTTP API, Mac app and iPhone app.** `kura serve` exposes the library over
+  HTTP with a live change feed. The Mac app runs its own server. The iPhone app
+  keeps the library on the phone and syncs it ([ios/README.md](ios/README.md)).
 
 ## Where your library lives
 
@@ -61,11 +49,8 @@ WezTerm, or one with sixel support.
 
 ## Running it
 
-`just` lists every task. Tasks run against one of two environments, picked with
-`KURA_ENV`:
-
-- `dev` (default): a throwaway library in `./.kura-dev`, debug build. Safe to wreck.
-- `prod`: your real library, release build.
+`just` lists every task. They use a throwaway library in `./.kura-dev` unless
+`KURA_ENV=prod`, which uses your real library.
 
 ```sh
 just tui                         # browse the dev library in the terminal
@@ -78,66 +63,25 @@ To install the binary itself: `cargo install --path .`
 ### Mac app
 
 ```sh
-just install    # build Kura.app and install it into /Applications
+just signing-identity   # once per Mac
+just install            # and again after changing the code
 ```
 
-The installed app uses your real library and runs its own server, so you
-don't need `just serve`. Run `just install` again after changing the code.
+The installed app uses your real library and runs its own server.
 
-Run `just signing-identity` once on a Mac. It puts a local signing
-certificate in your login keychain, and builds sign with it. Then macOS keeps
-the firewall and Local Network permissions across builds. Without it, each
-build is signed ad hoc and macOS asks again.
-
-In the app, the sidebar's search works like the TUI's (`#tag` filters by tag).
-The server does the matching, so both find the same images in the same order.
-The app reads the text in each image on your Mac (Apple Vision) and stores it
-in the library, so search also finds words inside a meme. The first pass over a
-big library takes a while; the window's subtitle shows "Reading text…" until
-it's done.
-
-| Key | Action |
-| --- | --- |
-| `⌘F` or `/` | Search |
-| `⌘C` | Copy the image (as a picture and as a file, so GIFs stay animated) |
-| `Return` or double-click | Copy the image and hide Kura, like `kura pick` |
-| `⌘O` or `+` | Add images from files |
-| `⌘V` | Add the image, file or link on the clipboard |
-| `⌘E` | Rename the image |
-| `⌘⌫` | Delete the image, after asking |
-| `⌘R` | Reload |
-
-You can also drop images onto the window: files from Finder, or images and
-links dragged from a browser. Formats Kura doesn't store (HEIC, TIFF
-screenshots) are converted to PNG first. Video clips (MP4, MOV) become short
-looping GIFs. Only the Mac app converts video; `kura add` takes images only.
-
-Under the preview, a tag's `×` removes it and `+` adds one. The text in the
-image sits below the preview too; its menu edits that text by hand (your text
-wins over what was read), or reads it again. The right-click menu on a row has
-Rename and Delete as well. `⌘E` and `⌘⌫` work on the selected image and leave
-the search field alone while you type in it.
+Return or double-click copies the image and hides Kura, like `kura pick`; `⌘C`
+copies without hiding. `⌘V`, or dropping onto the window, adds images, files
+and links. HEIC and TIFF become PNG, and video clips (MP4, MOV) become looping
+GIFs; only the Mac app converts these, `kura add` takes images. The other
+shortcuts are in the menus.
 
 ## Usage
 
 ```sh
 kura add ~/Downloads/dog.png -n "this is fine"
 kura add https://example.com/cat.gif -n "cat vibing" -t reaction
-kura add old.png --created-at "2026-05-14 00:29:43"   # keep an import's original date
-
-kura tag "cat vibing" music
 kura list --tag reaction
-kura tags
-kura untag "cat vibing" music
-kura rename "cat vibing" "cat jam"
-kura caption "cat jam"            # show the text written in the image
-kura caption "cat jam" "when the moon hits"
-kura remove "cat jam"              # or: kura remove --file <any copy of it>
-
 kura tui
-kura pick
-kura serve
-kura doctor [--fix]
 ```
 
 An image is named by its name or its hash. `kura --help` lists every command
@@ -166,24 +110,13 @@ and tags can still match the start of a word in the image's caption (`wal`
 finds "WHEN THE BOSS WALKS IN"), and a caption hit shows the matching words
 after its name.
 
-Only the Mac app reads text out of images, so images added from the terminal
-are found by caption once the app has read them. The list's footer says how
-many are `not read yet`. The TUI refreshes when the app or the CLI changes the
-library, without a key press.
-
-Captions are stored in a new table (migration `0004`). A `kura` built before
-it refuses to open a library that has it, with the "upgraded by a newer
-version" message, so update every copy of the binary.
+Only the Mac app reads text out of images (Apple Vision), so images added from
+the terminal are found by caption once the app has read them. The list's
+footer says how many are `not read yet`.
 
 ### Picker
 
-`kura pick` opens the same browser as `kura tui`, with the search box closed.
-Use `j` and `k`, or Down and Up, to move the selection. Press `/` to open the
-search box and type to filter. Enter closes the search box and keeps the
-filter. Esc closes the search box and clears the filter.
-
-In the list, Enter copies the selected image to the clipboard and exits. Esc
-clears an active filter first, and otherwise exits. `q` exits without copying.
+`kura pick` is the TUI, except that Enter copies the image and exits.
 
 To open the picker from a hotkey, float it with a window rule. Ghostty's
 `--class` sets the window class that the rule matches. This example uses
@@ -207,7 +140,7 @@ Two of Kura's dependencies live in their own repos, and Cargo fetches each at
 a pinned commit:
 
 - [hako](https://github.com/dougrocha/hako) (箱, "box"): my library of common
-  utilities. Kura uses its TUI kit, clipboard and image type detection.
+  utilities.
 - `scuttle-sync`, from [scuttle-db](https://github.com/dougrocha/scuttle-db):
   the replication core behind sync.
 
@@ -226,19 +159,9 @@ scuttle-sync = { path = "/home/you/dev/scuttle-db/scuttle-sync" }
 Delete it to go back to the pinned commits, then bump `rev` in `Cargo.toml`
 once the change is pushed.
 
-## Development
-
-Kura uses sqlx's compile-time checked queries. The query cache in `.sqlx/` is
-committed, and `.cargo/config.toml` sets `SQLX_OFFLINE=true`, so a normal
-build never needs a database. After changing a query,
-run `just sqlx-prepare` and commit `.sqlx/`. It migrates `dev.db` (used only
-while compiling) and regenerates the cache.
-
 ## Status
 
-This is a personal project and still changing. `kura serve` uses axum;
-`hako-http`, in the hako repo, is an unfinished experiment in writing an HTTP
-server by hand.
+This is a personal project and still changing.
 
 ## Goals
 

@@ -82,8 +82,6 @@ pub struct Snapshot {
     next: Option<ImageHash>,
 }
 
-/// Asks for a snapshot a page of docs at a time, the docs after `after` in hash order,
-/// from the first doc when `after` is none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotCursor {
     #[serde(default)]
@@ -102,18 +100,12 @@ pub struct PullRequest {
 pub trait Peer: Sync {
     fn hello(&self) -> impl Future<Output = Result<Hello>> + Send;
 
-    fn pull(&self, have: &VersionVector, limit: usize) -> impl Future<Output = Result<PullReply>> + Send;
-
-    /// Like [`pull`](Self::pull), from a peer that can send a snapshot a page at a time. A peer
-    /// that can't answers with the whole snapshot, which carries no cursor.
-    fn pull_paged(
+    fn pull(
         &self,
         have: &VersionVector,
         limit: usize,
-        _cursor: &SnapshotCursor,
-    ) -> impl Future<Output = Result<PullReply>> + Send {
-        self.pull(have, limit)
-    }
+        cursor: Option<&SnapshotCursor>,
+    ) -> impl Future<Output = Result<PullReply>> + Send;
 
     fn file(&self, hash: &ImageHash) -> impl Future<Output = Result<Option<Source>>> + Send;
 }

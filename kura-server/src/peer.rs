@@ -237,13 +237,8 @@ impl Peer for HttpPeer {
         self.json(self.client.get(self.url("sync/hello")?)).await
     }
 
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        let body = PullRequest { have: have.clone(), limit: Some(limit), snapshot_after: None };
-        self.json(self.client.post(self.url("sync/pull")?).json(&body)).await
-    }
-
-    async fn pull_paged(&self, have: &VersionVector, limit: usize, cursor: &SnapshotCursor) -> Result<PullReply> {
-        let body = PullRequest { have: have.clone(), limit: Some(limit), snapshot_after: Some(cursor.clone()) };
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
+        let body = PullRequest { have: have.clone(), limit: Some(limit), snapshot_after: cursor.cloned() };
         self.json(self.client.post(self.url("sync/pull")?).json(&body)).await
     }
 

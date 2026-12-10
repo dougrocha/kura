@@ -235,8 +235,6 @@ pub struct OpenedWindow {
     /// As shown: `482 913`.
     pub code: String,
     pub seconds: u64,
-    /// The code and where to reach this device, for a QR code; see [`pair_link`].
-    /// Only when this device is on Tailscale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }

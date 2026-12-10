@@ -3,7 +3,6 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 
-/// The Mac's Tailscale status and its sync switch, at the end of Devices.
 struct TailscaleSection: View {
     let model: DevicesModel
     @State private var pending: Bool?

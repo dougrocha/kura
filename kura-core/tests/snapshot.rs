@@ -84,15 +84,11 @@ impl Peer for Counting<'_> {
         self.inner.hello().await
     }
 
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        Ok(self.counted(self.inner.pull(have, limit).await?))
-    }
-
-    async fn pull_paged(&self, have: &VersionVector, limit: usize, cursor: &SnapshotCursor) -> Result<PullReply> {
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
         if !self.pages_from_cursor {
-            return self.pull(have, limit).await;
+            return Ok(self.counted(self.inner.pull(have, limit, None).await?));
         }
-        if cursor.after.is_some() {
+        if cursor.is_some_and(|cursor| cursor.after.is_some()) {
             if self.fail_second_page {
                 return Err(kura_core::Error::Sync("connection lost".into()));
             }
@@ -100,7 +96,7 @@ impl Peer for Counting<'_> {
                 add(self.inner, 9).await;
             }
         }
-        Ok(self.counted(self.inner.pull_paged(have, limit, cursor).await?))
+        Ok(self.counted(self.inner.pull(have, limit, cursor).await?))
     }
 
     async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {

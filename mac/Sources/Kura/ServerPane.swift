@@ -3,8 +3,6 @@ import SwiftUI
 import AppKit
 #endif
 
-/// The top Settings row: the app, its image count, and when it last synced.
-/// Compact, for the Mac sidebar, it says only when it last synced.
 struct LibrarySummaryRow: View {
     @Environment(LibraryModel.self) private var library
     var compact = false
@@ -16,7 +14,7 @@ struct LibrarySummaryRow: View {
     @State private var lastSynced: Date?
 
     private struct Probe: Equatable {
-        let socket: String?
+        let address: String?
         let images: Int
     }
 
@@ -35,12 +33,12 @@ struct LibrarySummaryRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .task(id: Probe(socket: library.syncSocket, images: library.images.count)) {
-            guard let socket = library.syncSocket else {
+        .task(id: Probe(address: library.controlAddress, images: library.images.count)) {
+            guard let address = library.controlAddress else {
                 lastSynced = nil
                 return
             }
-            let control = SyncControl(address: socket)
+            let control = SyncControl(address: address)
             while !Task.isCancelled {
                 if let rows = try? await control.devices() {
                     lastSynced = rows.compactMap(\.lastSynced).max()
@@ -65,7 +63,6 @@ struct LibrarySummaryRow: View {
     }
 }
 
-/// What the summary row opens: where the library lives and how to reach it.
 struct LibraryDetail: View {
     @Environment(LibraryModel.self) private var library
 
@@ -126,7 +123,6 @@ struct LibraryDetail: View {
         .formStyle(.grouped)
     }
 
-    /// The address without its scheme; copying keeps the whole URL.
     private static func shown(_ url: URL) -> String {
         guard let host = url.host() else { return url.absoluteString }
         return url.port.map { "\(host):\($0)" } ?? host
@@ -158,9 +154,8 @@ private struct CopyButton: View {
 }
 
 extension LibraryModel {
-    /// The sync server's control address, when this app started one.
-    var syncSocket: String? {
-        if case .control(let socket) = sync { socket } else { nil }
+    var controlAddress: String? {
+        if case .control(let address) = sync { address } else { nil }
     }
 }
 
@@ -187,7 +182,6 @@ struct SettingsIcon: View {
     }
 }
 
-/// The width of the leading icon column in Devices rows, so every icon and title lines up.
 enum RowIcon {
     #if os(macOS)
     static let side: CGFloat = 28
@@ -196,7 +190,6 @@ enum RowIcon {
     #endif
 }
 
-/// A Devices row's icon, title and optional subtitle, laid out the same on both apps.
 struct RowLabel<Icon: View>: View {
     let title: String
     var subtitle: String? = nil

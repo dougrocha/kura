@@ -2,7 +2,6 @@ import AVFoundation
 import SwiftUI
 import VisionKit
 
-/// The live camera, reading pairing QR codes. It reports the first Kura code it sees and ignores any other.
 struct CodeScanner: View {
     let found: (PairLink) -> Void
 

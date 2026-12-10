@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Add Device: scan the QR code another device shows, or type its address and code.
 struct AddDeviceView: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss

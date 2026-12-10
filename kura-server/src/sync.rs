@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fmt, fs,
     future::Future,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -49,7 +49,7 @@ const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
 const EDIT_BURST: Duration = Duration::from_millis(500);
-const OTHER_PROCESS_EDITS_CHECKED_EVERY: Duration = Duration::from_secs(1);
+const EDITS_CHECKED_EVERY: Duration = Duration::from_secs(1);
 const POKES_COALESCED_FOR: Duration = Duration::from_secs(1);
 
 pub struct Context {
@@ -111,14 +111,24 @@ pub enum ControlOn {
     Loopback,
 }
 
-/// Sync running: the sync port, its control routes and, when it came from
-/// [`start`], the announcement on the network and the loop pulling from paired
-/// devices. Dropping it stops all of them and removes the control socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlAddress {
+    Socket(PathBuf),
+    Loopback { token: String, port: u16 },
+}
+
+impl fmt::Display for ControlAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Socket(path) => write!(f, "{}", path.display()),
+            Self::Loopback { token, port } => write!(f, "tcp://{token}@127.0.0.1:{port}"),
+        }
+    }
+}
+
 pub struct Syncing {
     pub address: SocketAddr,
-    /// Where the control routes answer: the socket's path, or with
-    /// [`ControlOn::Loopback`], `tcp://TOKEN@127.0.0.1:PORT`.
-    pub control: String,
+    pub control: ControlAddress,
     socket: Option<(PathBuf, FileId)>,
     ctx: Arc<Context>,
     events: broadcast::Receiver<SyncEvent>,
@@ -187,12 +197,6 @@ fn file_id(path: &std::path::Path) -> io::Result<FileId> {
     Ok(FileId { dev: meta.dev(), ino: meta.ino() })
 }
 
-/// Starts everything sync needs for `library`, as the device kept in
-/// `device_dir`: the sync port on `bind`, the announcement on the network (not
-/// for a loopback address, which nobody else can reach), and a loop that pulls
-/// from every paired device, and every device of the user's on Tailscale, each
-/// `every`, and pokes them when the library is edited so they needn't wait for
-/// their own `every`.
 pub async fn start(
     library: Library,
     device_dir: &std::path::Path,
@@ -463,9 +467,6 @@ impl Drop for Looping {
     }
 }
 
-/// Starts serving `library` on `address`: sync to paired devices and to the
-/// user's own devices on Tailscale, and pairing to anyone while a window is open. Also serves the control routes (see the
-/// `control` module) where `control_on` says. It doesn't pull: that is [`start`].
 pub async fn listen(
     address: SocketAddr,
     device: Arc<Device>,
@@ -486,15 +487,14 @@ pub async fn listen(
             let claimed = socket.clone();
             let (listener, file) = blocking(move || claim_socket(&dir, &claimed)).await?;
             let listener = UnixListener::from_std(listener).map_err(|e| socket_error(&socket, e))?;
-            (ControlListener::Socket(listener), socket.display().to_string(), Some((socket, file)))
+            (ControlListener::Socket(listener), ControlAddress::Socket(socket.clone()), Some((socket, file)))
         }
         ControlOn::Loopback => {
             let at = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
             let listener = TcpListener::bind(at).await.map_err(|e| bind_error(at, e))?;
             let port = listener.local_addr().map_err(|e| bind_error(at, e))?.port();
             let token = control_token();
-            let control = format!("tcp://{token}@127.0.0.1:{port}");
-            (ControlListener::Loopback(listener, token.into()), control, None)
+            (ControlListener::Loopback(listener, token.clone().into()), ControlAddress::Loopback { token, port }, None)
         }
     };
 
@@ -726,22 +726,16 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
 }
 
 async fn poke_when_edited(library: Library, ctx: Arc<Context>) {
-    let mut edits = library.local_edits();
     let mut seen = library.local_head().await.ok();
-    let mut look = tokio::time::interval(OTHER_PROCESS_EDITS_CHECKED_EVERY);
+    let mut look = tokio::time::interval(EDITS_CHECKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tokio::select! {
-            changed = edits.changed() => if changed.is_err() { return },
-            _ = look.tick() => {
-                match library.local_head().await {
-                    Ok(head) if Some(head) != seen => {}
-                    _ => continue,
-                }
-            }
+        look.tick().await;
+        match library.local_head().await {
+            Ok(head) if Some(head) != seen => {}
+            _ => continue,
         }
         crate::clock::sleep(EDIT_BURST).await;
-        edits.mark_unchanged();
         seen = library.local_head().await.ok();
         poke_peers(&ctx).await;
     }
@@ -1095,9 +1089,9 @@ mod tests {
         let library = Library::open_with(paths, quick()).await.unwrap();
 
         let first = listen_as(&dir, &library).await.unwrap();
-        let socket_before = file_id(first.control.as_ref()).unwrap();
+        let socket_before = file_id(&device::socket_path(&dir)).unwrap();
         assert!(listen_as(&dir, &library).await.is_err(), "the folder's socket is in use");
-        assert_eq!(file_id(first.control.as_ref()).unwrap(), socket_before, "the socket was replaced");
+        assert_eq!(file_id(&device::socket_path(&dir)).unwrap(), socket_before, "the socket was replaced");
         assert!(answers(&dir).await);
 
         drop(first);
@@ -1127,8 +1121,9 @@ mod tests {
         let library = Library::open_with(paths, quick()).await.unwrap();
         let first = listen_as(&dir, &library).await.unwrap();
 
-        fs::remove_file(&first.control).unwrap();
-        let _theirs = std::os::unix::net::UnixListener::bind(&first.control).unwrap();
+        let socket = device::socket_path(&dir);
+        fs::remove_file(&socket).unwrap();
+        let _theirs = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         drop(first);
         assert!(device::socket_path(&dir).exists(), "the first removed a socket that wasn't its own");
     }

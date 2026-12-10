@@ -8,7 +8,6 @@ use scuttle_sync::ReplicaId;
 
 use futures::Stream;
 use jiff::Timestamp;
-use tokio::sync::watch;
 
 use crate::{
     caption::{CaptionEdit, CaptionSource},
@@ -422,14 +421,8 @@ impl Library {
         changes::watch(self.inner.store.clone(), since).await
     }
 
-    /// The newest op this library's own replica recorded. Another process editing the
-    /// same library moves it without waking `local_edits`.
     pub async fn local_head(&self) -> Result<u64> {
         self.inner.store.local_head().await
-    }
-
-    pub fn local_edits(&self) -> watch::Receiver<u64> {
-        self.inner.store.notifier().subscribe_local()
     }
 
     pub async fn check(&self) -> Result<Health> {

@@ -1,7 +1,5 @@
 # Add and list images
 
-An image is its SHA-256 hash, so adding the same bytes twice is caught.
-
 Preconditions: `$KV up a`, `$KV doctor a` exits 0, `E=/tmp/kura-verify/$KV_RUN/add-and-list; mkdir -p $E`.
 
 - **Add.** `$KV png $E/one.png one; $KV cli a add $E/one.png -n alpha -t cat` prints `Added: alpha (<64 hex>)`.
