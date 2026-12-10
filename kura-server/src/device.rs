@@ -406,8 +406,9 @@ fn read_if_present(file: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 /// Holds the exclusive lock on this device's folder until dropped, so key
-/// creation and edits to `paired.json` from different processes take turns.
-fn lock(dir: &Path) -> Result<File> {
+/// creation, edits to `paired.json` and claiming the control socket from
+/// different processes take turns.
+pub(crate) fn lock(dir: &Path) -> Result<File> {
     let file = dir.join(LOCK_FILE);
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(false);
