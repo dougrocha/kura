@@ -212,15 +212,20 @@ async fn events(
         None => q.since,
     };
     let feed = lib.watch(since.map(ChangeSeq)).await?;
-    let events = feed
-        .take_while(|event| {
-            if let Err(e) = event {
-                eprintln!("kura-server: change feed: {e:?}");
-            }
-            futures::future::ready(event.is_ok())
-        })
-        .filter_map(|event| futures::future::ready(event.ok().map(|event| Ok(sse_event(&event)))));
+    let events = until_failed(feed).map(|event| Ok(sse_event(&event)));
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+}
+
+/// The events of `feed` up to its first error, which is warned about and ends
+/// the stream: the client reconnects with the last id it saw.
+fn until_failed(feed: impl Stream<Item = kura_core::Result<WatchEvent>>) -> impl Stream<Item = WatchEvent> {
+    feed.take_while(|event| {
+        if let Err(e) = event {
+            kura_core::warn(format!("change feed: {e:?}"));
+        }
+        futures::future::ready(event.is_ok())
+    })
+    .filter_map(|event| futures::future::ready(event.ok()))
 }
 
 fn sse_event(event: &WatchEvent) -> Event {
@@ -230,5 +235,31 @@ fn sse_event(event: &WatchEvent) -> Event {
             Event::default().id(change.seq.0.to_string()).event(change.kind.as_str()).data(data)
         }
         WatchEvent::Resync => Event::default().event("resync").data(""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_change_feed_error_is_a_warning_and_ends_the_feed() {
+        let warned = Arc::new(Mutex::new(Vec::new()));
+        let sink = warned.clone();
+        let _sink = kura_core::set_warning_sink(Box::new(move |message| sink.lock().unwrap().push(message)));
+        let feed = futures::stream::iter([
+            Ok(WatchEvent::Resync),
+            Err(kura_core::Error::Setup("the database went away".into())),
+            Ok(WatchEvent::Resync),
+        ]);
+        let seen: Vec<_> = until_failed(feed).collect().await;
+        assert_eq!(seen.len(), 1, "the feed ends at the error");
+        let warned = warned.lock().unwrap();
+        assert!(
+            warned.iter().any(|w| w.starts_with("change feed:") && w.contains("the database went away")),
+            "{warned:?}"
+        );
     }
 }
