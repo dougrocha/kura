@@ -34,7 +34,7 @@ use kura_core::{Error, InvalidInput};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    device::{self, Device, Fingerprint},
+    device::{self, Blocked, Device, Fingerprint, PairedDevice},
     discover::{self, Discovery},
     error::{ApiError, ApiResult, blocking},
     extract::{self, Path},
@@ -164,25 +164,28 @@ pub struct Rows {
 }
 
 async fn devices(State(control): State<Control>) -> ApiResult<Json<Rows>> {
-    Ok(Json(rows(&control).await?))
-}
-
-async fn rows(control: &Control) -> ApiResult<Rows> {
-    let tailscale = control.link.enabled();
     let device = control.device.clone();
     let (paired, blocked) = blocking(move || Ok::<_, Error>((device.paired.list()?, device.blocked.list()?))).await?;
-    let mut seen = control.status.seen_over_tailnet();
+    Ok(Json(Rows { paired: rows(&paired, &blocked, &control.status, control.link.enabled()) }))
+}
+
+/// Every device `status` knows, for `GET /sync/devices` and `kura sync devices`:
+/// those in `paired`, in order; then those only Tailscale vouches for that `status`
+/// has seen reached; then those in `blocked`. With a fresh [`SyncStatus`], as for
+/// a device with no server running, that is just the paired and the removed.
+pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, tailscale: bool) -> Vec<Row> {
+    let mut seen = status.seen_over_tailnet();
     seen.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.0.cmp(&b.0)));
     let removed = |fingerprint: Fingerprint, seen: Option<&Seen>| {
         blocked.iter().any(|b| b.fingerprint == fingerprint || seen.is_some_and(|s| b.node.as_ref() == Some(&s.node)))
     };
     let row = |who, paired_at, address, fingerprint: Fingerprint, trust: Vec<String>, blocked| {
-        let status = control.status.of(fingerprint);
+        let status = status.of(fingerprint);
         Row { who, paired_at, address, last_synced: status.last_synced, last_error: status.last_error, trust, blocked }
     };
 
     let mut rows = Vec::new();
-    for d in &paired {
+    for d in paired {
         let tailnet = seen.iter().find(|(fingerprint, _)| *fingerprint == d.fingerprint).map(|(_, s)| s);
         let mut trust = vec!["code".to_owned()];
         if tailnet.is_some() && tailscale {
@@ -198,10 +201,10 @@ async fn rows(control: &Control) -> ApiResult<Rows> {
         let trust = if tailscale { vec!["tailnet".to_owned()] } else { Vec::new() };
         rows.push(row(Identity::new(&s.name, *fingerprint), None, Some(s.address.clone()), *fingerprint, trust, false));
     }
-    for b in &blocked {
+    for b in blocked {
         rows.push(row(Identity::new(&b.name, b.fingerprint), None, None, b.fingerprint, Vec::new(), true));
     }
-    Ok(Rows { paired: rows })
+    rows
 }
 
 /// Removes a device however it is trusted, and blocks it: it stays out until it
@@ -278,7 +281,8 @@ async fn pair_with(
     let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
     let address = body.address.trim();
     if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
-        let them = pair::pair_with(address, &control.device, code.parse::<Code>()?, Some(control.status.port())).await?;
+        let them =
+            pair::pair_with(address, &control.device, code.parse::<Code>()?, Some(control.status.port())).await?;
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
     let found = pair::pair_over_tailnet(address, &control.device, &control.link, control.status.port()).await?;
@@ -343,7 +347,7 @@ pub async fn running_remove(dir: &FsPath, fingerprint: Fingerprint) -> kura_core
     Ok(ask::<serde_json::Value>(dir, reqwest::Method::DELETE, &path).await?.map(drop))
 }
 
-async fn ask<T: serde::de::DeserializeOwned>(
+pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
     dir: &FsPath,
     method: reqwest::Method,
     path: &str,
