@@ -8,6 +8,7 @@ use std::{
 };
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use scuttle_sync::ReplicaId;
 use sqlx::{
     Sqlite, SqliteExecutor, SqlitePool, Transaction,
     sqlite::{SqliteConnectOptions, SqliteJournalMode},
@@ -18,6 +19,7 @@ use crate::{
     changes::{Change, ChangeKind, ChangeSeq, Notifier},
     error::{Error, Result, ResultExt, internal},
     model::{Image, ImageHash, ImageName, ImageRef, Tag, TagCount},
+    sync::Marks,
 };
 
 #[derive(Clone)]
@@ -25,6 +27,7 @@ pub(crate) struct Store {
     pool: SqlitePool,
     notifier: Notifier,
     path: std::path::PathBuf,
+    marks: Marks,
 }
 
 pub(crate) struct ChangeBatch {
@@ -146,7 +149,7 @@ fn is_unique_violation(err: &sqlx::Error) -> bool {
 }
 
 impl Store {
-    pub(crate) async fn open(db_path: &Path) -> Result<Self> {
+    pub(crate) async fn open(db_path: &Path, marks: Marks) -> Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(db_path)
             .create_if_missing(true)
@@ -154,7 +157,7 @@ impl Store {
             .foreign_keys(true)
             .busy_timeout(std::time::Duration::from_secs(10));
         let pool = SqlitePool::connect_with(options).await.internal("opening database")?;
-        Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf() })
+        Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf(), marks })
     }
 
     /// Back up the database, and link the pictures beside it, once. The
@@ -206,12 +209,16 @@ impl Store {
     /// it reads one snapshot and never blocks writers.
     pub(crate) async fn begin_read(&self) -> Result<WriteTx> {
         let tx = self.pool.begin_with("BEGIN DEFERRED").await.internal("starting read")?;
-        Ok(WriteTx { tx, notifier: self.notifier.clone() })
+        Ok(self.wrap(tx))
     }
 
     pub(crate) async fn begin_write(&self) -> Result<WriteTx> {
         let tx = self.pool.begin_with("BEGIN IMMEDIATE").await.internal("starting write")?;
-        Ok(WriteTx { tx, notifier: self.notifier.clone() })
+        Ok(self.wrap(tx))
+    }
+
+    fn wrap(&self, tx: Transaction<'static, Sqlite>) -> WriteTx {
+        WriteTx { tx, notifier: self.notifier.clone(), marks: self.marks.clone(), last_local: None }
     }
 
     pub(crate) async fn changes_after(&self, after: u64, limit: i64) -> Result<ChangeBatch> {
@@ -289,6 +296,10 @@ impl Store {
 pub(crate) struct WriteTx {
     tx: Transaction<'static, Sqlite>,
     notifier: Notifier,
+    marks: Marks,
+    /// The newest local op this transaction appended. Its commit raises the restore
+    /// mark to it, so no writer has to remember to.
+    last_local: Option<(ReplicaId, u64)>,
 }
 
 impl WriteTx {
@@ -439,8 +450,15 @@ impl WriteTx {
         Ok(result.rows_affected())
     }
 
+    pub(crate) fn note_local(&mut self, replica: ReplicaId, seq: u64) {
+        self.last_local = Some((replica, seq));
+    }
+
     pub(crate) async fn commit(self) -> Result<()> {
         self.tx.commit().await.internal("committing")?;
+        if let Some((replica, seq)) = self.last_local {
+            self.marks.raise(replica, seq);
+        }
         self.notifier.notify();
         Ok(())
     }

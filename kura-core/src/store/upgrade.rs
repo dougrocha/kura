@@ -9,7 +9,7 @@ use crate::{
     error::{Error, Result, ResultExt, internal},
     model::{ImageName, MediaType},
     store::{Query, Store, files::Layout, sync::ReplicaRow},
-    sync::{Edit, Marks, record},
+    sync::{Edit, record},
 };
 
 pub(crate) async fn run(store: &Store, layout: &Layout) -> Result<()> {
@@ -50,18 +50,18 @@ async fn bootstrap_sync(store: &Store) -> Result<()> {
             }
         }
         for edit in edits {
-            let (_, _, stamp) = record::append_local(&mut tx, &edit, at).await?;
+            let stamp = record::append_local(&mut tx, &edit, at).await?;
             record::merge(&mut tx, &edit, stamp).await?;
         }
     }
     tx.commit().await
 }
 
-pub(crate) async fn check_restored(store: &Store, marks: &Marks) -> Result<()> {
+pub(crate) async fn check_restored(store: &Store) -> Result<()> {
     let mut tx = store.begin_write().await?;
     let Some(replica) = tx.replica().await? else { return Ok(()) };
     let head = tx.head_of(replica.me).await?.map_or(0, |h| h.seq);
-    let mark = marks.read(replica.me);
+    let mark = store.marks.read(replica.me);
     if mark <= head {
         return Ok(());
     }
