@@ -182,13 +182,13 @@ mod tests {
     const FP: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     fn service(txt: &[(&str, &str)], addresses: &str) -> ResolvedService {
-        ServiceInfo::new(SERVICE, "arsene", "arsene.local.", addresses, 7879, txt).unwrap().as_resolved_service()
+        ServiceInfo::new(SERVICE, "server", "server.local.", addresses, 7879, txt).unwrap().as_resolved_service()
     }
 
     #[test]
     fn a_service_with_a_fingerprint_is_a_nearby_device() {
         let device = parse(&service(&[("fp", FP), ("v", "1")], "fe80::1,2001:db8::7,192.168.0.59")).unwrap();
-        assert_eq!(device.name, "arsene");
+        assert_eq!(device.name, "server");
         assert_eq!(device.fingerprint, FP.parse().unwrap());
         assert_eq!(device.address, "192.168.0.59:7879");
     }

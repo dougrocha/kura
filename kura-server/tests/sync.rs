@@ -129,18 +129,18 @@ async fn names(lib: &Library) -> Vec<(String, Vec<String>)> {
 async fn unpaired_devices_are_refused_both_ways() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
-    arsene.trust(&mac);
+    let server = Node::start(&tmp.path().join("server")).await;
+    server.trust(&mac);
 
-    let err = arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap_err();
+    let err = server.lib.pull_from(&server.to(&mac)).await.unwrap_err();
     assert!(matches!(err, Error::Refused { .. }), "{err:?}");
-    let err = mac.lib.pull_from(&mac.to(&arsene)).await.unwrap_err();
+    let err = mac.lib.pull_from(&mac.to(&server)).await.unwrap_err();
     assert!(matches!(err, Error::Sync(_)), "{err:?}");
 
-    mac.trust(&arsene);
-    arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap();
-    assert!(mac.device.paired.remove(arsene.fingerprint()).unwrap());
-    let err = arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap_err();
+    mac.trust(&server);
+    server.lib.pull_from(&server.to(&mac)).await.unwrap();
+    assert!(mac.device.paired.remove(server.fingerprint()).unwrap());
+    let err = server.lib.pull_from(&server.to(&mac)).await.unwrap_err();
     assert!(matches!(err, Error::Refused { .. }), "{err:?}");
 }
 
@@ -148,13 +148,13 @@ async fn unpaired_devices_are_refused_both_ways() {
 async fn a_stolen_certificate_without_its_key_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = device(tmp.path(), "arsene");
+    let server = device(tmp.path(), "server");
     let thief = device(tmp.path(), "thief");
-    mac.device.paired.add(record(arsene.key.fingerprint(), None)).unwrap();
+    mac.device.paired.add(record(server.key.fingerprint(), None)).unwrap();
 
-    assert!(hello(&mac.address, cert(&arsene), private_key(&arsene)).await.starts_with("HTTP/1.1 200"));
+    assert!(hello(&mac.address, cert(&server), private_key(&server)).await.starts_with("HTTP/1.1 200"));
     assert!(hello(&mac.address, cert(&thief), private_key(&thief)).await.starts_with("HTTP/1.1 403"));
-    let reply = hello(&mac.address, cert(&arsene), private_key(&thief)).await;
+    let reply = hello(&mac.address, cert(&server), private_key(&thief)).await;
     assert!(!reply.starts_with("HTTP"), "{reply}");
 }
 
@@ -162,54 +162,54 @@ async fn a_stolen_certificate_without_its_key_is_refused() {
 async fn pairing_with_the_code_lets_both_devices_sync_and_pairing_again_lifts_a_removal() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
+    let server = Node::start(&tmp.path().join("server")).await;
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
 
-    let port = arsene.address.parse::<std::net::SocketAddr>().unwrap().port();
-    let them = pair_with(&mac.address, &arsene.device, mac.window().await, Some(port)).await.unwrap();
+    let port = server.address.parse::<std::net::SocketAddr>().unwrap().port();
+    let them = pair_with(&mac.address, &server.device, mac.window().await, Some(port)).await.unwrap();
     assert_eq!(them.fingerprint, mac.fingerprint());
-    let kept = mac.device.paired.find(&arsene.fingerprint().to_string()[..8]).unwrap().unwrap();
-    assert_eq!(kept.address.as_deref(), Some(arsene.address.as_str()));
+    let kept = mac.device.paired.find(&server.fingerprint().to_string()[..8]).unwrap().unwrap();
+    assert_eq!(kept.address.as_deref(), Some(server.address.as_str()));
 
-    let report = arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap();
+    let report = server.lib.pull_from(&server.to(&mac)).await.unwrap();
     assert_eq!(report.files, 1);
-    assert_eq!(names(&arsene.lib).await, names(&mac.lib).await);
+    assert_eq!(names(&server.lib).await, names(&mac.lib).await);
 
-    assert!(arsene.device.remove(mac.fingerprint(), None, "mac").unwrap());
-    assert!(!arsene.device.paired.trusts(mac.fingerprint()).unwrap());
-    assert_eq!(arsene.device.blocked.list().unwrap().len(), 1);
-    pair_with(&mac.address, &arsene.device, mac.window().await, None).await.unwrap();
-    assert!(arsene.device.blocked.list().unwrap().is_empty());
-    assert!(arsene.device.paired.trusts(mac.fingerprint()).unwrap());
+    assert!(server.device.remove(mac.fingerprint(), None, "mac").unwrap());
+    assert!(!server.device.paired.trusts(mac.fingerprint()).unwrap());
+    assert_eq!(server.device.blocked.list().unwrap().len(), 1);
+    pair_with(&mac.address, &server.device, mac.window().await, None).await.unwrap();
+    assert!(server.device.blocked.list().unwrap().is_empty());
+    assert!(server.device.paired.trusts(mac.fingerprint()).unwrap());
 }
 
 #[tokio::test]
 async fn wrong_codes_fail_and_the_third_closes_the_window() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = device(tmp.path(), "arsene");
+    let server = device(tmp.path(), "server");
     let code = mac.window().await;
     let wrong = if code.to_string() == "000 000" { "111111" } else { "000000" }.parse().unwrap();
 
     for _ in 0..3 {
-        let err = pair_with(&mac.address, &arsene, wrong, None).await.unwrap_err();
+        let err = pair_with(&mac.address, &server, wrong, None).await.unwrap_err();
         assert!(matches!(err, Error::Refused { .. }), "{err:?}");
     }
-    let err = pair_with(&mac.address, &arsene, code, None).await.unwrap_err();
+    let err = pair_with(&mac.address, &server, code, None).await.unwrap_err();
     assert!(matches!(err, Error::Refused { .. }), "{err:?}");
-    assert!(mac.device.paired.list().unwrap().is_empty() && arsene.paired.list().unwrap().is_empty());
+    assert!(mac.device.paired.list().unwrap().is_empty() && server.paired.list().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn a_named_device_is_reached_only_at_its_own_certificate() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = device(tmp.path(), "arsene");
+    let server = device(tmp.path(), "server");
     let other = Node::start(&tmp.path().join("other")).await;
     mac.trust(&other);
     other.trust(&mac);
 
-    let peer = HttpPeer::connect_pinned(&other.address, &mac.device, arsene.key.fingerprint()).unwrap();
+    let peer = HttpPeer::connect_pinned(&other.address, &mac.device, server.key.fingerprint()).unwrap();
     let err = mac.lib.pull_from(&peer).await.unwrap_err();
     assert!(matches!(err, Error::Unreachable(_)), "{err:?}");
     mac.lib.pull_from(&mac.to(&other)).await.unwrap();
@@ -291,15 +291,15 @@ impl ResolvesClientCert for Show {
 async fn sync_now_over_the_control_socket_answers_after_the_round() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let (paths, link) = Node::open(&tmp.path().join("arsene"));
+    let (paths, link) = Node::open(&tmp.path().join("server"));
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
-    let arsene = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Socket).await.unwrap();
-    let theirs = arsene.device().key.fingerprint();
-    arsene.device().paired.add(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
-    mac.device.paired.add(record(theirs, Some(arsene.address.to_string()))).unwrap();
+    let server = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Socket).await.unwrap();
+    let theirs = server.device().key.fingerprint();
+    server.device().paired.add(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
+    mac.device.paired.add(record(theirs, Some(server.address.to_string()))).unwrap();
 
-    let client = reqwest::Client::builder().unix_socket(arsene.control.as_str()).no_proxy().build().unwrap();
+    let client = reqwest::Client::builder().unix_socket(server.control.as_str()).no_proxy().build().unwrap();
     let response = client.post("http://kura/sync/now").send().await.unwrap();
     assert_eq!(response.status(), 200);
     let body: serde_json::Value = response.json().await.unwrap();

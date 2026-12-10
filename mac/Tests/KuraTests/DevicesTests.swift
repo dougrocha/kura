@@ -32,7 +32,7 @@ struct DevicesTests {
             """
             [{"name":"pi","fingerprint":"a","short":"a","address":"pi.local:7879",
               "last_synced":"2026-12-02T21:50:00Z","last_error":null,"trust":["code"],"blocked":false},
-             {"name":"arsene","fingerprint":"b","short":"b","address":"100.1.1.1:7879",
+             {"name":"server","fingerprint":"b","short":"b","address":"100.1.1.1:7879",
               "last_synced":null,"last_error":"timed out","trust":["code","tailnet"],"blocked":false},
              {"name":"old","fingerprint":"c","short":"c","address":null,
               "last_synced":null,"last_error":null,"trust":[],"blocked":true}]

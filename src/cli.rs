@@ -120,7 +120,7 @@ pub enum SyncAction {
     /// The other device has to run `kura serve --sync`, and the two have to be paired.
     Pull {
         /// A paired device's name or the start of its fingerprint, or an address
-        /// such as `192.168.0.59` or `arsene:7879`
+        /// such as `192.168.0.59` or `server:7879`
         device: String,
     },
     /// Pair this device with another one, so the two can sync.
@@ -153,7 +153,7 @@ pub enum SyncAction {
     /// library's own.
     Repair {
         /// A paired device's name or the start of its fingerprint, or an address
-        /// such as `192.168.0.59` or `arsene:7879`
+        /// such as `192.168.0.59` or `server:7879`
         device: String,
     },
 }

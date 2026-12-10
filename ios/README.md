@@ -22,12 +22,12 @@ the Rust library. It's an iPhone-only app: the Mac app lives in `mac/`.
 A free install stops opening after 7 days: plug in and run `just ios-phone`
 (or press ⌘R in Xcode). Your library stays.
 
-## Syncing with arsene
+## Syncing with a Linux machine
 
-With the Tailscale app connected on the phone, arsene already reaches the
-phone's Kura and trusts it as your device. The phone has to trust arsene once:
+With the Tailscale app connected on the phone, a Linux machine signed in as
+you already reaches the phone's Kura and trusts it. The phone has to trust it once:
 
-1. On arsene, run `kura sync pair`. It prints a QR code, an address and a code.
+1. On the Linux machine, run `kura sync pair`. It prints a QR code, an address and a code.
 2. On the phone, Settings › Devices › Add Device, and scan the QR code. Or
    enter the address and code.
 
