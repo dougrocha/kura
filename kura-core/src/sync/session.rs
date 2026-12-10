@@ -457,8 +457,15 @@ impl Library {
     /// Re-send, as this library's edits, the queued values a cut fork wrote that still
     /// show. Runs after every pull, so a repair cut short finishes on the next one.
     async fn reassert(&self) -> Result<usize> {
+        // Nearly every pull queues nothing: look first, without the write lock or the log.
+        if self.store().begin_read().await?.queued_reassert().await?.is_empty() {
+            return Ok(0);
+        }
         let mut tx = self.store().begin_write().await?;
         let queued = tx.take_reassert().await?;
+        if queued.is_empty() {
+            return Ok(0);
+        }
         let loaded = load(&mut tx).await?;
         let held: BTreeSet<Stamp> = loaded
             .parts
@@ -466,9 +473,6 @@ impl Library {
             .iter()
             .flat_map(|r| r.base.map(|b| b.stamp).into_iter().chain(r.ops.iter().map(|op| op.stamp)))
             .collect();
-        if queued.is_empty() {
-            return Ok(0);
-        }
         let mut sent = 0;
         let mut dropped = Vec::new();
         for (image, stamps) in queued {
