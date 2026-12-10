@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use image::{ImageFormat, ImageReader};
 
@@ -91,7 +94,11 @@ impl Thumbs {
                 (jpg_path, MediaType::Jpeg, ImageFormat::Jpeg, thumb.to_rgb8().into())
             };
 
-            let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+            // Its own temp file, so requests for the same thumbnail at once
+            // don't write into each other's.
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let temp =
+                path.with_extension(format!("tmp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
             thumb.save_with_format(&temp, format).internal("saving thumbnail")?;
             std::fs::rename(&temp, &path).internal("saving thumbnail")?;
             Ok(Thumbnail { path, media_type })
