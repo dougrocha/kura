@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    library::Library,
+    library::{Library, Limits},
     model::ImageHash,
     store::{
         Tx,
@@ -60,7 +60,9 @@ impl Library {
         Ok(load(&mut tx).await?.log.vector())
     }
 
-    pub async fn sync_pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
+    /// A page of the edits `have` lacks. `limit` is the most to send; without one, a page of
+    /// the default size, [`Limits::default`]'s `pull_page`.
+    pub async fn sync_pull(&self, have: &VersionVector, limit: Option<usize>) -> Result<PullReply> {
         let mut tx = self.store().begin_read().await?;
         let loaded = load(&mut tx).await?;
         loaded.log.check_pull(have).map_err(|e| match e {
@@ -76,7 +78,7 @@ impl Library {
             )),
             e => sync_error(e),
         })?;
-        Ok(match loaded.log.ops_since(have, limit.clamp(1, MAX_PAGE)) {
+        Ok(match loaded.log.ops_since(have, limit.unwrap_or(Limits::default().pull_page).clamp(1, MAX_PAGE)) {
             Pull::Ops { ops, complete } => PullReply::Ops { ops, complete },
             Pull::Snapshot => PullReply::Snapshot(Snapshot { vector: loaded.log.vector(), docs: tx.all_docs().await? }),
         })
@@ -578,7 +580,7 @@ impl Peer for Library {
     }
 
     async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        self.sync_pull(have, limit).await
+        self.sync_pull(have, Some(limit)).await
     }
 
     async fn file(&self, hash: &ImageHash) -> Result<Option<crate::source::Source>> {
