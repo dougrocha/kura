@@ -71,15 +71,9 @@ WezTerm, or one with sixel support.
 just tui                         # browse the dev library in the terminal
 KURA_ENV=prod just tui           # browse your real library
 just run add meme.png -t funny   # any kura command
-just serve                       # HTTP API on 127.0.0.1:7878
-just doctor                      # check the library; `just doctor --fix` cleans up
-just reset-dev                   # delete the dev library (never the real one)
-just run serve --sync            # also serve sync to paired devices on port 7879
-just run sync pair               # show a code; `sync pair <address>` on the other device types it
-just run sync pull <device>      # pull from a paired device, by name or address
-just run sync devices            # this device, the devices paired with it, and Kura devices nearby
-just run sync status             # this library's sync ID and what it holds
 ```
+
+Syncing between devices is in [docs/sync.md](docs/sync.md).
 
 To install the binary itself: `cargo install --path .`
 
@@ -96,13 +90,6 @@ Run `just signing-identity` once on a Mac. It puts a local signing
 certificate in your login keychain, and builds sign with it. Then macOS keeps
 the firewall and Local Network permissions across builds. Without it, each
 build is signed ad hoc and macOS asks again.
-
-While working on the app:
-
-- `just mac` runs it from source on the current environment's library.
-- `just app` builds `mac/build/Kura.app` and opens it.
-- `just xcode` opens the package in Xcode.
-- `just mac-test` runs its tests.
 
 In the app, the sidebar's search works like the TUI's (`#tag` filters by tag).
 The server does the matching, so both find the same images in the same order.
@@ -124,9 +111,8 @@ it's done.
 
 You can also drop images onto the window: files from Finder, or images and
 links dragged from a browser. Formats Kura doesn't store (HEIC, TIFF
-screenshots) are converted to PNG first. Video clips (MP4, MOV) become looping
-GIFs: the first 15 seconds at 12 frames a second, at most 480 px on the long
-side. Only the Mac app converts video; `kura add` takes images only.
+screenshots) are converted to PNG first. Video clips (MP4, MOV) become short
+looping GIFs. Only the Mac app converts video; `kura add` takes images only.
 
 Under the preview, a tag's `×` removes it and `+` adds one. The text in the
 image sits below the preview too; its menu edits that text by hand (your text
@@ -156,18 +142,8 @@ kura serve
 kura doctor [--fix]
 ```
 
-`kura caption <image> [TEXT | --none | --clear | --reread]` sets the text that
-search finds inside an image. `TEXT` sets it by hand, and your text wins over
-the text the Mac app read with OCR. `--none` says there is no text in the image,
-`--clear` drops your text so the OCR text shows again, and `--reread` drops the
-OCR text so the Mac app reads the image again. With no argument it prints the
-caption, `(no text)`, or `(not read yet)`.
-
-An image is named by its name or its hash. Without `-n`, the name comes from
-the file name. `--library <folder>` uses another library, `--state <folder>`
-(or `KURA_STATE`) keeps this device's sync identity somewhere else, `--clear-cache`
-clears the preview cache, and `kura nuke` deletes every stored image and the
-database.
+An image is named by its name or its hash. `kura --help` lists every command
+and flag.
 
 ### TUI keys
 
@@ -188,12 +164,10 @@ database.
 
 Words are fuzzy matched against the name and tags, with the usual fzf
 operators (`'exact`, `^prefix`, `suffix$`, `!not`). A word that misses the name
-and tags can still match the image's caption: it must start a word of the
-text (`wal` finds "WHEN THE BOSS WALKS IN"), or with `'` appear anywhere in it.
-Captions ignore case and accents, and one-letter words skip them. An image
-whose name or tags match always ranks above one found only by its caption, and a
-caption hit shows the matching words after its name. `!word` also hides images
-whose caption has the word.
+and tags can still match the start of a word in the image's caption (`wal`
+finds "WHEN THE BOSS WALKS IN"), and a caption hit shows the matching words
+after its name. [docs/search.md](docs/search.md) has the full rules and the
+ranking.
 
 Only the Mac app reads text out of images, so images added from the terminal
 are found by caption once the app has read them. The list's footer says how
@@ -256,12 +230,6 @@ Delete it to go back to the pinned commits, then bump `rev` in `Cargo.toml`
 once the change is pushed.
 
 ## Development
-
-```sh
-just test     # every test in the workspace
-just lint     # rustfmt check and clippy
-just ci       # lint, tests, and that .sqlx/ is current
-```
 
 Kura uses sqlx's compile-time checked queries. The query cache in `.sqlx/` is
 committed, and `.cargo/config.toml` sets `SQLX_OFFLINE=true`, so a normal

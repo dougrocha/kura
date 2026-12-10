@@ -25,7 +25,8 @@ words, which nucleo calls atoms, and a different field can satisfy each atom.
   as a fuzzy subsequence, because long text contains almost any subsequence.
 - Meta satisfies a `'substring` atom, or else the caption does when the text
   appears anywhere in it.
-- The caption ignores needles shorter than 2 characters.
+- The caption ignores needles shorter than `MIN_CAPTION_NEEDLE`
+  (`kura-core/src/search.rs`).
 - `^prefix`, `suffix$` and `^exact$` atoms look at meta only.
 - A `!word` atom rejects an image whose meta matches it or whose caption
   contains it. Anchored negatives look at meta only.
