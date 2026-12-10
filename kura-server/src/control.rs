@@ -235,7 +235,12 @@ async fn nearby(State(ctx): State<Arc<Context>>) -> ApiResult<Json<NearbyList>> 
 }
 
 async fn open_window(State(ctx): State<Arc<Context>>) -> Json<OpenedWindow> {
-    Json(ctx.pairing.open_window())
+    let on_tailnet = match ctx.link.status().await {
+        Tailnet::Running { me, .. } => me.ips.into_iter().find(std::net::IpAddr::is_ipv4),
+        Tailnet::Off { .. } => None,
+    };
+    let reachable_at = on_tailnet.map(|ip| std::net::SocketAddr::new(ip, ctx.status.port()));
+    Json(ctx.pairing.open_window(reachable_at))
 }
 
 #[derive(Deserialize)]

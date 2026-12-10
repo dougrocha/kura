@@ -46,6 +46,14 @@ mac:
 bundle:
     mac/bundle.sh
 
+# Build the iPhone app and run it in the simulator (on a phone: ios/README.md)
+ios:
+    ios/build.sh --run
+
+# Build, sign and install the iPhone app on the plugged-in phone; renews the 7-day free install
+ios-phone:
+    ios/build.sh --phone
+
 # Make a local signing certificate once, so macOS keeps Kura's firewall and Local Network permissions across builds
 signing-identity:
     mac/signing-identity.sh

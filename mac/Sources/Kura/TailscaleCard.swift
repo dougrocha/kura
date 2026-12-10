@@ -1,10 +1,13 @@
-import AppKit
 import SwiftUI
 
+#if os(macOS)
+import AppKit
+#endif
+
+/// The Mac's Tailscale status and its sync switch. Pairing lives in Devices, Add Device.
 struct TailscaleSection: View {
     @State private var model: DevicesModel
     @State private var pending: Bool?
-    @State private var pairing = false
     private let polling: Bool
 
     init(model: DevicesModel, polling: Bool = true) {
@@ -32,42 +35,40 @@ struct TailscaleSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 12) {
-                TailscaleIcon(size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(headline).font(.headline)
-                    Text(detail).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                TailscaleIcon(size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headline)
+                    if let detail {
+                        Text(detail)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
                 }
                 Spacer()
+                #if os(macOS)
+                if case .off = status?.state {
+                    Button("Open Tailscale", action: openTailscale)
+                }
+                #endif
             }
-            .padding(.vertical, 4)
+            .contextMenu {
+                if let address = status?.account?.address {
+                    Button("Copy Address") { Pasteboard.copy(address) }
+                }
+            }
 
             Toggle(isOn: enabled) {
                 Text("Sync over Tailscale")
-                Text("Your devices signed in as you sync. No code.")
+                Text("Devices signed in as you sync on their own.")
             }
             .disabled(status == nil)
 
-            LabeledContent {
-                HStack {
-                    if let address = status?.account?.address {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(address, forType: .string)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                        }
-                        .help("Copy Remote Address")
-                    }
-                    Button("Pair…") { pairing = true }
-                }
-            } label: {
-                Text("Remote Address")
-                Text(status?.account?.address ?? "Not on Tailscale").textSelection(.enabled)
-            }
-
             if let message = model.error {
-                ErrorLabel(message: message)
+                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }
         }
         .task {
@@ -77,26 +78,36 @@ struct TailscaleSection: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .sheet(isPresented: $pairing) {
-            PairingCodeSheet(model: model)
-        }
     }
 
     private var headline: String {
         switch status?.state {
-        case .signedIn(let account): "Signed in as \(account.login)"
-        case .off(let why): why
+        case .signedIn: "On Tailscale"
+        case .off: "Not on Tailscale"
         case nil: "Tailscale"
         }
     }
 
-    private var detail: String {
+    private var detail: String? {
         switch status?.state {
-        case .signedIn: "in the Tailscale app"
-        case .off: "Devices you pair with a code still sync."
-        case nil: model.error == nil ? "Loading…" : "Can't reach the sync server."
+        case .signedIn(let account): [account.login, account.address].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .off(let why): why
+        case nil: model.error == nil ? "Checking…" : nil
         }
     }
+
+    #if os(macOS)
+    private func openTailscale() {
+        let app = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"].lazy
+            .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            .first
+        if let app {
+            NSWorkspace.shared.openApplication(at: app, configuration: .init())
+        } else if let download = URL(string: "https://tailscale.com/download") {
+            NSWorkspace.shared.open(download)
+        }
+    }
+    #endif
 }
 
 struct TailscaleIcon: View {
@@ -119,78 +130,6 @@ struct TailscaleIcon: View {
                 }
             }
             .frame(width: size, height: size)
-    }
-}
-
-private struct PairingCodeSheet: View {
-    let model: DevicesModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var code: PairingCode?
-    @State private var remaining = 0
-    @State private var failure: String?
-    @State private var joined: String?
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Text("Pair Another Device").font(.headline)
-            if let joined {
-                Label("Paired with \(joined)", systemImage: "checkmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.green)
-                    .padding(.vertical, 20)
-            } else if let code {
-                Text("For a device that isn't signed in to your Tailscale. Choose Add Device… there and type this code.")
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(code.code)
-                    .font(.system(size: 56, weight: .semibold, design: .monospaced))
-                    .textSelection(.enabled)
-                Text(remaining > 0 ? "Expires in \(remaining) s" : "This code has expired.")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            } else if let failure {
-                ErrorLabel(message: failure)
-            } else {
-                ProgressView().padding(.vertical, 30)
-            }
-            HStack {
-                Spacer()
-                if joined == nil && (failure != nil || (code != nil && remaining == 0)) {
-                    Button("New Code") { Task { await start() } }
-                }
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 380)
-        .task { await start() }
-    }
-
-    private func start() async {
-        failure = nil
-        code = nil
-        let known = Set(model.devices.map(\.fingerprint))
-        do {
-            let issued = try await model.control.pairing()
-            code = issued
-            let deadline = Date.now.addingTimeInterval(TimeInterval(issued.seconds))
-            var tick = 0
-            while !Task.isCancelled {
-                remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
-                if let new = model.devices.first(where: { !known.contains($0.fingerprint) && $0.viaCode }) {
-                    joined = new.name
-                    return
-                }
-                if remaining == 0 { return }
-                try await Task.sleep(for: .seconds(1))
-                tick += 1
-                if tick.isMultiple(of: 2) { await model.refresh() }
-            }
-        } catch is CancellationError {
-        } catch {
-            failure = error.localizedDescription
-        }
+            .accessibilityHidden(true)
     }
 }

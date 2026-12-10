@@ -1,6 +1,6 @@
 # Search
 
-`GET /search` and the TUI share one engine: `kura-core/src/search.rs`, rules in `docs/search.md`.
+`GET /search` and the TUI share one engine: `kura-core/src/search.rs`.
 
 Preconditions: `$KV up t`, `$KV doctor t` exits 0, `. /tmp/kv-$KV_RUN/t/env`, `E=/tmp/kura-verify/$KV_RUN/search; mkdir -p $E`. Add `alpha` (tag `cat`) and `beta` (tag `dog`) as in [add-and-list.md](./add-and-list.md), and save the name-to-hash table from `curl -s $KV_URL/images | jq -r '.[]|"\(.name) \(.hash)"'`, since hits carry hashes only.
 

@@ -85,6 +85,9 @@ pub struct ServeArgs {
 
     #[arg(long, hide = true)]
     pub config_api: bool,
+
+    #[arg(skip)]
+    pub control_on: sync::ControlOn,
 }
 
 #[derive(Serialize)]
@@ -105,6 +108,16 @@ pub async fn run(
     paths: LibraryPaths,
     config_file: kura_core::ConfigFile,
     args: ServeArgs,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_reporting(paths, config_file, args, |ready| println!("kura-server ready {ready}")).await
+}
+
+/// `run`, handing the ready line's JSON to `ready` in place of printing it.
+pub async fn run_reporting(
+    paths: LibraryPaths,
+    config_file: kura_core::ConfigFile,
+    args: ServeArgs,
+    ready: impl FnOnce(String),
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _warnings = kura_core::set_warning_sink(Box::new(|message| eprintln!("kura-server: {message}")));
     let pictures = paths.pictures.clone();
@@ -129,9 +142,8 @@ pub async fn run(
     let mut sync_ready = None;
     if args.sync {
         let link = tailnet::Link::real(config_file);
-        match sync::start(library.clone(), &device_dir, args.sync_bind, Duration::from_secs(args.sync_every), link)
-            .await
-        {
+        let every = Duration::from_secs(args.sync_every);
+        match sync::start(library.clone(), &device_dir, args.sync_bind, every, link, args.control_on).await {
             Ok(started) => {
                 println!(
                     "kura-server: sync on {} for paired devices, as {} ({})",
@@ -139,11 +151,13 @@ pub async fn run(
                     started.name(),
                     started.short()
                 );
-                println!("kura-server: sync control at {}", started.control.display());
+                if args.control_on == sync::ControlOn::Socket {
+                    println!("kura-server: sync control at {}", started.control);
+                }
                 if let Some(e) = started.not_announced() {
                     eprintln!("kura-server: devices nearby can't find this one: {e}");
                 }
-                sync_ready = Some(SyncReady::Control(started.control.display().to_string()));
+                sync_ready = Some(SyncReady::Control(started.control.clone()));
                 syncing = Some(started);
             }
             Err(e) => {
@@ -155,7 +169,7 @@ pub async fn run(
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     let url = format!("http://{}", listener.local_addr()?);
     println!("kura-server listening on {url}");
-    println!("kura-server ready {}", serde_json::to_string(&Ready { url, sync: sync_ready })?);
+    ready(serde_json::to_string(&Ready { url, sync: sync_ready })?);
     let serving = async {
         tokio::select! {
             served = axum::serve(listener, app).into_future() => served,

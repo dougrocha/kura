@@ -439,6 +439,14 @@ fn write_private(dir: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
     fs::rename(&temp, file).map_err(|e| setup(file, e))
 }
 
+/// iOS gives every app the host name `localhost`, and the phone's own name only
+/// to apps Apple grants it to.
+#[cfg(target_os = "ios")]
+fn host_name() -> String {
+    "iPhone".to_owned()
+}
+
+#[cfg(not(target_os = "ios"))]
 fn host_name() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: gethostname writes at most `buf.len()` bytes into `buf`.

@@ -3,17 +3,18 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
-    @State private var pane: Pane? = .server
+    @State private var pane: Pane? = .library
     @State private var search = ""
+    @State private var deviceCount: Int?
 
     enum Pane: String, CaseIterable, Identifiable {
-        case server, general, devices
+        case library, general, devices
 
         var id: Self { self }
 
         var title: String {
             switch self {
-            case .server: "Server"
+            case .library: "Library"
             case .general: "General"
             case .devices: "Devices"
             }
@@ -21,7 +22,7 @@ struct SettingsView: View {
 
         var symbol: String {
             switch self {
-            case .server: "archivebox.fill"
+            case .library: "photo.stack"
             case .general: "gearshape.fill"
             case .devices: "laptopcomputer.and.iphone"
             }
@@ -29,7 +30,7 @@ struct SettingsView: View {
 
         var color: Color {
             switch self {
-            case .server: .indigo
+            case .library: .indigo
             case .general: .gray
             case .devices: .green
             }
@@ -37,9 +38,9 @@ struct SettingsView: View {
 
         var keywords: String {
             switch self {
-            case .server: "restart running address port tailscale remote"
-            case .general: "version update check install relaunch copy close hide pick return double-click library folder images location finder"
-            case .devices: "sync pair devices nearby code remove tailscale"
+            case .library: "kura images synced restart address server folder version tailscale"
+            case .general: "updates version check install relaunch copy close hide return double-click library folder finder"
+            case .devices: "sync pair add device code qr remove iphone mac"
             }
         }
     }
@@ -55,21 +56,22 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $pane) {
-                if panes.contains(.server) {
-                    ServerSidebarRow().tag(Pane.server)
+                if panes.contains(.library) {
+                    LibrarySummaryRow().tag(Pane.library)
                 }
                 Section {
-                    ForEach(panes.filter { $0 != .server }) { pane in
+                    ForEach(panes.filter { $0 != .library }) { pane in
                         Label {
                             Text(pane.title)
                         } icon: {
                             SettingsIcon(symbol: pane.symbol, color: pane.color)
                         }
+                        .badge(pane == .devices ? deviceCount ?? 0 : 0)
                         .tag(pane)
                     }
                 }
             }
-            .searchable(text: $search, placement: .sidebar, prompt: "Search Settings")
+            .searchable(text: $search, placement: .sidebar, prompt: "Search")
             .navigationSplitViewColumnWidth(220)
             .toolbar(removing: .sidebarToggle)
         } detail: {
@@ -85,76 +87,51 @@ struct SettingsView: View {
         .frame(width: 720, height: 500)
         .onChange(of: search) { if let first = panes.first, !panes.contains(pane ?? first) { pane = first } }
         .task { await library.refreshConfig() }
+        .task(id: RecountWhenChanged(sync: library.sync, pane: pane)) { await countDevices() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await library.refreshConfig() }
+            Task {
+                await library.refreshConfig()
+                await countDevices()
+            }
         }
     }
 
     @ViewBuilder private func detail(for pane: Pane) -> some View {
         switch pane {
-        case .server: ServerPane()
+        case .library: LibraryDetail()
         case .devices: DevicesDetail()
         case .general:
             if let config = library.config {
                 GeneralPane(config: config)
+            } else if library.isStarting {
+                ProgressView("Starting…")
             } else {
                 ContentUnavailableView(
-                    "Settings Aren't Available",
+                    "Settings Unavailable",
                     systemImage: "gearshape",
                     description: Text(
                         library.serverStartedAt == nil && library.client != nil
-                            ? "Settings aren't available while Kura uses a server it didn't start."
-                            : "Kura's server isn't running."
+                            ? "This library was opened outside Kura."
+                            : "Kura can't open the library."
                     )
                 )
             }
         }
     }
-}
 
-private struct ServerPane: View {
-    @Environment(LibraryModel.self) private var library
+    private struct RecountWhenChanged: Equatable {
+        let sync: SyncStatus
+        let pane: Pane?
+    }
 
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    SettingsIcon(symbol: "archivebox.fill", color: .indigo, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Kura Server").font(.headline)
-                        ServerStatus().foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Restart") { Task { await library.restartServer() } }
-                        .disabled(library.serverStartedAt == nil && library.error == nil)
-                }
-                .padding(.vertical, 4)
-
-                if let client = library.client {
-                    LabeledContent {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(client.baseURL.absoluteString, forType: .string)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                        }
-                        .help("Copy Address")
-                    } label: {
-                        Text("Address")
-                        Text(client.baseURL.absoluteString).textSelection(.enabled)
-                    }
-                }
-            } footer: {
-                Text("Kura runs its own server on this Mac and stops it when you quit.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if case .control(let socket) = library.sync {
-                TailscaleSection(control: SyncControl(socket: socket)).id(socket)
-            }
+    private func countDevices() async {
+        guard let socket = library.syncSocket else {
+            deviceCount = nil
+            return
         }
-        .formStyle(.grouped)
+        if let devices = try? await SyncControl(address: socket).devices() {
+            deviceCount = devices.count
+        }
     }
 }
 
@@ -167,9 +144,9 @@ private struct GeneralPane: View {
             UpdatesSection(config: config)
 
             Section("Copying") {
-                Toggle(isOn: setting("pick.close_after_copy", config.closeAfterCopy)) {
+                Toggle(isOn: library.setting("pick.close_after_copy", config.closeAfterCopy)) {
                     Text("Close after copying")
-                    Text("Return or double-click hides Kura, so you can paste right away.")
+                    Text("Return or double-click hides Kura.")
                 }
             }
 
@@ -179,30 +156,29 @@ private struct GeneralPane: View {
                         Button("Show in Finder") {
                             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
                         }
-                        Button("Choose…", action: choose)
+                        Button("Change…", action: choose)
                         if config.library != nil {
                             Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
                         }
                     }
                 } label: {
-                    Text("Library folder")
+                    Text("Folder")
                     Text(tildePath(config.libraryFolder))
                         .truncationMode(.middle)
                         .lineLimit(1)
                         .textSelection(.enabled)
                 }
+            } header: {
+                Text("Library")
             } footer: {
-                Text("A chosen folder holds the images, database and previews together. Changing it restarts the server and doesn't move existing images.")
+                Text("Changing it doesn't move existing images.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
             ConfigErrorSection()
         }
         .formStyle(.grouped)
-    }
-
-    private func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
-        library.setting(key, value)
     }
 
     private func choose() {
@@ -223,93 +199,35 @@ private struct UpdatesSection: View {
     let config: KuraConfig
 
     var body: some View {
-        Section {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Kura \(Self.info("CFBundleShortVersionString") ?? "dev")").font(.headline)
-                    Text(status).foregroundStyle(.secondary)
-                }
-                Spacer()
+        Section("Updates") {
+            LabeledContent {
                 Button("Check Now") { updater.checkForUpdates() }
+            } label: {
+                Text("Kura \(Self.info("CFBundleShortVersionString") ?? "dev")")
+                Text(status)
             }
-            .padding(.vertical, 4)
 
             Toggle(isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)) {
-                Text("Install updates automatically")
-                Text("Kura relaunches into a new build once it's hidden.")
+                Text("Install automatically")
+                Text("Kura relaunches once it's hidden.")
             }
         }
     }
 
     private var status: String {
         switch updater.phase {
-        case .available: "An update is available"
-        case .downloading: "Downloading an update"
-        case .ready: "An update is ready"
+        case .available: "Update available"
+        case .downloading: "Downloading update…"
+        case .ready: "Update ready"
         case .waitingForIdle: "Relaunches when hidden"
-        case .relaunching: "Relaunching"
-        case .current, .upToDate: Self.info("CFBundleVersion").map { "Build \($0)" } ?? "Running from source"
+        case .relaunching: "Relaunching…"
+        case .upToDate: "Up to date"
+        case .current: Self.info("CFBundleVersion").map { "Build \($0)" } ?? "Running from source"
         }
     }
 
     private static func info(_ key: String) -> String? {
         Bundle.main.infoDictionary?[key] as? String
-    }
-}
-
-private struct ServerSidebarRow: View {
-    var body: some View {
-        HStack(spacing: 10) {
-            SettingsIcon(symbol: "archivebox.fill", color: .indigo, size: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Kura Server").font(.headline)
-                ServerStatus(short: true).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-private struct ServerStatus: View {
-    @Environment(LibraryModel.self) private var library
-    var short = false
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            Text(text(now: context.date))
-        }
-    }
-
-    private func text(now: Date) -> String {
-        if library.error != nil { return "Stopped" }
-        if library.client != nil && library.serverStartedAt == nil { return "External server" }
-        guard let started = library.serverStartedAt else { return "Starting…" }
-        if short { return "Running" }
-        let seconds = now.timeIntervalSince(started)
-        if seconds < 60 { return "Running, just started" }
-        let duration = Duration.seconds(seconds)
-            .formatted(.units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2))
-        return "Running for \(duration)"
-    }
-}
-
-struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-    var size: CGFloat = 22
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(color.gradient)
-            .overlay {
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: size, height: size)
     }
 }
 

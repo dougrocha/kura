@@ -2,12 +2,12 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 use jiff::Timestamp;
-use kura_core::{ConfigFile, Error, ImageFilter, ImageName, Library, LibraryPaths, Limits, Source};
+use kura_core::{ConfigFile, Error, ImageFilter, ImageName, Library, LibraryPaths, Limits, Source, Tag};
 use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::{Syncing, start},
+    sync::{ControlOn, Syncing, start},
     tailnet::{Link, Node as TsNode, Tailnet, Tailscale},
 };
 use rustls::{
@@ -58,7 +58,16 @@ impl Node {
         let device = Arc::new(Device::open(&paths.device).unwrap());
         let lib = Library::open_with(paths, quick()).await.unwrap();
         let local = "127.0.0.1:0".parse().unwrap();
-        let server = kura_server::sync::listen(local, device.clone(), lib.clone(), None, link).await.unwrap();
+        let server = kura_server::sync::listen(
+            local,
+            device.clone(),
+            lib.clone(),
+            None,
+            link,
+            kura_server::sync::ControlOn::Socket,
+        )
+        .await
+        .unwrap();
         Self { lib, device, address: server.address.to_string(), _syncing: server }
     }
 
@@ -77,6 +86,10 @@ impl Node {
 
     fn to(&self, other: &Node) -> HttpPeer {
         HttpPeer::connect(&other.address, &self.device).unwrap()
+    }
+
+    fn to_address(&self, address: &str) -> HttpPeer {
+        HttpPeer::connect(address, &self.device).unwrap()
     }
 
     async fn window(&self) -> Code {
@@ -281,16 +294,95 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     let (paths, link) = Node::open(&tmp.path().join("arsene"));
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
-    let arsene = start(lib, &paths.device, local, Duration::from_secs(3600), link).await.unwrap();
+    let arsene = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Socket).await.unwrap();
     let theirs = arsene.device().key.fingerprint();
     arsene.device().paired.add(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
     mac.device.paired.add(record(theirs, Some(arsene.address.to_string()))).unwrap();
 
-    let client = reqwest::Client::builder().unix_socket(arsene.control.as_path()).no_proxy().build().unwrap();
+    let client = reqwest::Client::builder().unix_socket(arsene.control.as_str()).no_proxy().build().unwrap();
     let response = client.post("http://kura/sync/now").send().await.unwrap();
     assert_eq!(response.status(), 200);
     let body: serde_json::Value = response.json().await.unwrap();
     let [one] = body["paired"].as_array().unwrap().as_slice() else { panic!("{body}") };
     assert_eq!(one["fingerprint"], mac.fingerprint().to_string());
     assert!(one["last_synced"].is_string() && one["last_error"].is_null(), "{one}");
+}
+
+#[tokio::test]
+async fn the_control_routes_on_loopback_answer_only_with_the_token() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (paths, link) = Node::open(&tmp.path().join("phone"));
+    let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
+    let local = "127.0.0.1:0".parse().unwrap();
+    let phone = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Loopback).await.unwrap();
+    let (token, at) = phone.control.strip_prefix("tcp://").unwrap().split_once('@').unwrap();
+    assert!(!paths.device.join("sync.sock").exists());
+
+    let url = format!("http://{at}/sync/device");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for wrong in [None, Some("Bearer nope")] {
+        let mut request = client.get(&url);
+        if let Some(wrong) = wrong {
+            request = request.header("Authorization", wrong);
+        }
+        assert_eq!(request.send().await.unwrap().status(), 401);
+    }
+    let response = client.get(&url).bearer_auth(token).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
+async fn edits_made_on_a_device_with_loopback_control_reach_the_mac_and_come_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let (paths, link) = Node::open(&tmp.path().join("phone"));
+    let phone_lib = Library::open_with(paths.clone(), quick()).await.unwrap();
+    let local = "127.0.0.1:0".parse().unwrap();
+    let phone = start(phone_lib.clone(), &paths.device, local, Duration::from_secs(3600), link, ControlOn::Loopback)
+        .await
+        .unwrap();
+    let (token, at) = phone.control.strip_prefix("tcp://").unwrap().split_once('@').unwrap();
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let control =
+        |method: reqwest::Method, path: &str| http.request(method, format!("http://{at}{path}")).bearer_auth(token);
+
+    let opened: serde_json::Value =
+        control(reqwest::Method::POST, "/sync/pairing").send().await.unwrap().json().await.unwrap();
+    let mac_port = mac.address.parse::<std::net::SocketAddr>().unwrap().port();
+    pair_with(
+        &phone.address.to_string(),
+        &mac.device,
+        opened["code"].as_str().unwrap().parse().unwrap(),
+        Some(mac_port),
+    )
+    .await
+    .unwrap();
+
+    let tag = |t: &str| Tag::parse(t).unwrap();
+    let hash = phone_lib
+        .add(Source::bytes(png(7), None), ImageName::parse("snap").unwrap(), &[tag("cat")], None)
+        .await
+        .unwrap()
+        .image()
+        .hash()
+        .clone();
+    let to_phone = mac.lib.pull_from(&mac.to_address(&phone.address.to_string())).await.unwrap();
+    assert_eq!(to_phone.files, 1);
+    assert_eq!(names(&mac.lib).await, [("snap".to_string(), vec!["cat".to_string()])]);
+
+    let _ = phone_lib.rename(hash.clone(), ImageName::parse("renamed").unwrap()).await.unwrap();
+    let _ = phone_lib.tag(hash.clone(), &[tag("dog"), tag("bird")]).await.unwrap();
+    let _ = phone_lib.untag(hash.clone(), &tag("cat")).await.unwrap();
+    mac.lib.pull_from(&mac.to_address(&phone.address.to_string())).await.unwrap();
+    assert_eq!(names(&mac.lib).await, [("renamed".to_string(), vec!["bird".to_string(), "dog".to_string()])]);
+
+    let _ = mac.lib.rename(hash.clone(), ImageName::parse("from-mac").unwrap()).await.unwrap();
+    let round: serde_json::Value =
+        control(reqwest::Method::POST, "/sync/now").send().await.unwrap().json().await.unwrap();
+    assert!(round["paired"][0]["last_error"].is_null(), "{round}");
+    assert_eq!(names(&phone_lib).await, names(&mac.lib).await);
+
+    let _ = phone_lib.delete(hash).await.unwrap();
+    mac.lib.pull_from(&mac.to_address(&phone.address.to_string())).await.unwrap();
+    assert!(names(&mac.lib).await.is_empty());
 }

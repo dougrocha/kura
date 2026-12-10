@@ -247,8 +247,17 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
         }
         SyncAction::Pair { address: None, .. } => {
             let window = kura_server::pair::open_window(dir).await?;
-            println!("Type this code on the other device: {}", window.code);
-            println!("It works once, for {} minutes.", window.seconds / 60);
+            let qr = window.link.as_deref().and_then(terminal_qr_on_dark_background);
+            let address = window.link.as_deref().and_then(address_in_pair_link);
+            match (qr, address) {
+                (Some(qr), Some(address)) => {
+                    print!("{qr}");
+                    println!("Scan with Kura on your iPhone: Settings › Devices › Add Device.");
+                    println!("Or enter {address} and code {}.", window.code);
+                }
+                _ => println!("Enter code {} on the other device.", window.code),
+            }
+            println!("Expires in {} minutes.", window.seconds / 60);
         }
         SyncAction::Pair { address: Some(address), code, .. } => {
             let device = Device::open(dir)?;
@@ -555,4 +564,16 @@ async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {
         println!("Run `kura doctor --fix` to clean up.");
     }
     Ok(())
+}
+
+/// `100.64.0.7:7879` out of `kura://pair?address=100.64.0.7:7879&code=482913`.
+fn address_in_pair_link(link: &str) -> Option<&str> {
+    link.split(['?', '&']).find_map(|pair| pair.strip_prefix("address="))
+}
+
+fn terminal_qr_on_dark_background(text: &str) -> Option<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(text).ok()?;
+    let (blank, block) = (Dense1x2::Light, Dense1x2::Dark);
+    Some(code.render::<Dense1x2>().dark_color(blank).light_color(block).quiet_zone(true).build() + "\n")
 }

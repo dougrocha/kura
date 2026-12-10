@@ -1,4 +1,4 @@
--- Sync between devices (docs/sync.md). Additive: no existing table changes.
+-- Sync between devices. Additive: no existing table changes.
 --
 -- The replicated state of each image lives in `sync_docs`; `images`, `tags` and
 -- `captions` are rebuilt from it after every edit, local or remote. `sync_ops` and
@@ -52,7 +52,7 @@ CREATE TABLE sync_peers (
 
 -- Values that ops cut from a fork wrote and that still show, kept until they're
 -- re-sent as edits from this library. That happens after the pull that brings in
--- the history the fork replaced (docs/sync.md, "Repairing a fork").
+-- the history the fork replaced.
 CREATE TABLE sync_reassert (
     image_hash TEXT NOT NULL,
     stamp      TEXT NOT NULL,

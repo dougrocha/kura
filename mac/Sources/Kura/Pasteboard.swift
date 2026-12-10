@@ -29,6 +29,11 @@ enum Pasteboard {
         pasteboard.writeObjects([item])
     }
 
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     static func fileName(_ name: String) -> String {
         var cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         while cleaned.utf16.count > 200 { cleaned.removeLast() }

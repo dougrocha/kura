@@ -1,0 +1,17 @@
+[package]
+name = "kura-ios"
+description = "kura-server as a static library, for the iPhone app, which can't start processes"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+kura-core = { workspace = true }
+kura-server = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

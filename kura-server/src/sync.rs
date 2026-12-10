@@ -98,14 +98,25 @@ pub enum SyncEvent {
     },
 }
 
-/// Sync running: the sync port, its control socket and, when it came from
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ControlOn {
+    #[default]
+    Socket,
+    /// A port on 127.0.0.1 that answers only requests that bear a random token,
+    /// for the iPhone app: its container's paths are longer than a socket's
+    /// path may be (104 bytes).
+    Loopback,
+}
+
+/// Sync running: the sync port, its control routes and, when it came from
 /// [`start`], the announcement on the network and the loop pulling from paired
 /// devices. Dropping it stops all of them and removes the control socket.
 pub struct Syncing {
     pub address: SocketAddr,
-    /// The control socket in the device folder.
-    pub control: PathBuf,
-    control_file: FileId,
+    /// Where the control routes answer: the socket's path, or with
+    /// [`ControlOn::Loopback`], `tcp://TOKEN@127.0.0.1:PORT`.
+    pub control: String,
+    socket: Option<(PathBuf, FileId)>,
     ctx: Arc<Context>,
     events: broadcast::Receiver<SyncEvent>,
     tasks: Vec<AbortHandle>,
@@ -153,8 +164,10 @@ impl Drop for Syncing {
         for task in &self.tasks {
             task.abort();
         }
-        if file_id(&self.control).is_ok_and(|now| now == self.control_file) {
-            let _ = fs::remove_file(&self.control);
+        if let Some((path, claimed)) = &self.socket
+            && file_id(path).is_ok_and(|now| now == *claimed)
+        {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -182,6 +195,7 @@ pub async fn start(
     bind: SocketAddr,
     every: Duration,
     link: Link,
+    control_on: ControlOn,
 ) -> kura_core::Result<Syncing> {
     let device = Arc::new(Device::open(device_dir)?);
     let announcing = !bind.ip().is_loopback();
@@ -189,7 +203,7 @@ pub async fn start(
         Ok(discovery) => (Some(discovery), None),
         Err(e) => (None, announcing.then(|| e.to_string())),
     };
-    let mut syncing = listen(bind, device, library.clone(), discovery, link).await?;
+    let mut syncing = listen(bind, device, library.clone(), discovery, link, control_on).await?;
     if let Some(discovery) = syncing.ctx.discovery.as_ref().filter(|_| announcing) {
         not_announced = discovery.announce(&syncing.ctx.device, syncing.address.port()).err().map(|e| e.to_string());
     }
@@ -433,42 +447,91 @@ impl Drop for Looping {
 
 /// Starts serving `library` on `address`: sync to paired devices and to the
 /// user's own devices on Tailscale, and pairing to anyone while a window is open. Also serves the control routes (see the
-/// `control` module) on a Unix socket in the device folder. It doesn't pull: that is [`start`].
+/// `control` module) where `control_on` says. It doesn't pull: that is [`start`].
 pub async fn listen(
     address: SocketAddr,
     device: Arc<Device>,
     library: Library,
     discovery: Option<Discovery>,
     link: Link,
+    control_on: ControlOn,
 ) -> kura_core::Result<Syncing> {
     let config = tls::server_config(&device.key)?;
     let listener = TcpListener::bind(address).await.map_err(|e| bind_error(address, e))?;
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
 
-    let socket = std::path::absolute(device::socket_path(&device.dir)).map_err(|e| socket_error(&device.dir, e))?;
-    let dir = device.dir.clone();
-    let claimed = socket.clone();
-    let (control, control_file) = blocking(move || claim_socket(&dir, &claimed)).await?;
-    let control = UnixListener::from_std(control).map_err(|e| socket_error(&socket, e))?;
+    let (control_listener, control, socket) = match control_on {
+        ControlOn::Socket => {
+            let socket =
+                std::path::absolute(device::socket_path(&device.dir)).map_err(|e| socket_error(&device.dir, e))?;
+            let dir = device.dir.clone();
+            let claimed = socket.clone();
+            let (listener, file) = blocking(move || claim_socket(&dir, &claimed)).await?;
+            let listener = UnixListener::from_std(listener).map_err(|e| socket_error(&socket, e))?;
+            (ControlListener::Socket(listener), socket.display().to_string(), Some((socket, file)))
+        }
+        ControlOn::Loopback => {
+            let at = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
+            let listener = TcpListener::bind(at).await.map_err(|e| bind_error(at, e))?;
+            let port = listener.local_addr().map_err(|e| bind_error(at, e))?.port();
+            let token = control_token();
+            let control = format!("tcp://{token}@127.0.0.1:{port}");
+            (ControlListener::Loopback(listener, token.into()), control, None)
+        }
+    };
 
     let ctx = Context::new(device, link, SyncStatus::listening_on(local.port()), discovery);
     let app = router(ctx.clone()).merge(pair::router(ctx.pairing.clone())).with_state(library);
     let serving = tokio::spawn(tls::serve(listener, config, app, ctx.link.clone()));
     let routes = control::router(ctx.clone());
     let controlling = tokio::spawn(async move {
-        if let Err(e) = axum::serve(control, routes).await {
-            kura_core::warn(format!("the sync control socket stopped: {e}"));
+        let served = match control_listener {
+            ControlListener::Socket(listener) => axum::serve(listener, routes).await,
+            ControlListener::Loopback(listener, token) => {
+                axum::serve(listener, routes.layer(middleware::from_fn_with_state(token, require_token))).await
+            }
+        };
+        if let Err(e) = served {
+            kura_core::warn(format!("the sync control routes stopped: {e}"));
         }
     });
     Ok(Syncing {
         address: local,
-        control: socket,
-        control_file,
+        control,
+        socket,
         events: ctx.status.events(),
         ctx,
         tasks: vec![serving.abort_handle(), controlling.abort_handle()],
         not_announced: None,
     })
+}
+
+enum ControlListener {
+    Socket(UnixListener),
+    Loopback(TcpListener, Arc<str>),
+}
+
+fn control_token() -> String {
+    let mut bytes = [0u8; 32];
+    aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source works");
+    hex::encode(bytes)
+}
+
+async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
+    let given = request
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+    match given {
+        Some(given)
+            if aws_lc_rs::constant_time::verify_slices_are_equal(given.as_bytes(), token.as_bytes()).is_ok() =>
+        {
+            next.run(request).await
+        }
+        _ => ApiError::request(StatusCode::UNAUTHORIZED, "unauthorized", "these routes need the control token")
+            .into_response(),
+    }
 }
 
 /// A crashed run leaves its socket file behind: it refuses connections, and
@@ -836,7 +899,7 @@ mod tests {
         let device = Arc::new(Device::open(dir).unwrap());
         let settings = kura_core::ConfigFile::at(dir.join("config.toml"));
         let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
-        listen(local, device, library.clone(), None, Link::real(settings)).await
+        listen(local, device, library.clone(), None, Link::real(settings), ControlOn::Socket).await
     }
 
     async fn answers(dir: &std::path::Path) -> bool {
@@ -943,9 +1006,9 @@ mod tests {
         let library = Library::open_with(paths, quick()).await.unwrap();
 
         let first = listen_as(&dir, &library).await.unwrap();
-        let socket_before = file_id(&first.control).unwrap();
+        let socket_before = file_id(first.control.as_ref()).unwrap();
         assert!(listen_as(&dir, &library).await.is_err(), "the folder's socket is in use");
-        assert_eq!(file_id(&first.control).unwrap(), socket_before, "the socket was replaced");
+        assert_eq!(file_id(first.control.as_ref()).unwrap(), socket_before, "the socket was replaced");
         assert!(answers(&dir).await);
 
         drop(first);

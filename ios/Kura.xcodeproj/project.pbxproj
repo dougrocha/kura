@@ -1,0 +1,482 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		DB6F2B384E9BFD9571E3B3F4 /* KuraPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E54A3E0736E77B8855CDA4C /* KuraPhoneApp.swift */; };
+		30F4FAC2535DBBB7C6882720 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D30E16BA08CAAF1B98AC207 /* LibraryView.swift */; };
+		91CEF131D83A9499B60AB54D /* EmbeddedServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410F774A3D65F930D7B48150 /* EmbeddedServer.swift */; };
+		8EAC15F4C54F23FE4A76C6C6 /* Pasteboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A134CAB54D665A00A77FE5F4 /* Pasteboard.swift */; };
+		AB9F49C032C2C6B00E05E760 /* CodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A5AE33D4E450A96423F58EC /* CodeScanner.swift */; };
+		6982E82384482ED911122DD0 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 089121AD81ED557CB3BA35D5 /* SettingsView.swift */; };
+		4D2669D433FB2E6290074DAC /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2197F83EE7017C07D6388F1 /* DevicesView.swift */; };
+		08224E99ABDAAED20E8AD799 /* CopyBurst.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC49093DDA793F929708358A /* CopyBurst.swift */; };
+		DD266CF9D2CCACD9DCFF6568 /* AnimatedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DAD99FE5C5C5D6B9585CA5 /* AnimatedImage.swift */; };
+		D89861807EDB7513A6BC2680 /* ImageEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */; };
+		497819307542602BD6567900 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B61A33538951D56F5A76F56 /* AddDeviceView.swift */; };
+		C94FFD021CF9059B581B0791 /* TailnetStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 377A02BC50DBD6B48932DC79 /* TailnetStatus.swift */; };
+		0754CD1A6AACC4DB96CB9562 /* KuraClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0707B3B970F9427DEB694C06 /* KuraClient.swift */; };
+		5D112224EBC7DC66928F6098 /* NewImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C919FEEB99201F431CF40FDD /* NewImage.swift */; };
+		DF26A73E6781C3409AE8B10D /* VideoGIF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB6C97364C8BA9CC962005C /* VideoGIF.swift */; };
+		9EF30BE305095DA2D4DE2FEF /* Coalescing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B982294D129074F3E29478 /* Coalescing.swift */; };
+		65A70C04493CC7FDC1E6B1D8 /* SyncControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B4B69CCFBA5247D7ED8B22 /* SyncControl.swift */; };
+		B172D86BEAC6BDFA8BF8D87F /* Captioner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E116F5D9C5D787B13E92E511 /* Captioner.swift */; };
+		54EDD420275C13D182D880B4 /* CaptionQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71EE0DDB116D733C2E402EE3 /* CaptionQueue.swift */; };
+		202628C9AA3691132E586767 /* LibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2CE8BFCB4DEEBB5AABDB3CA /* LibraryModel.swift */; };
+		E9B36D2863D7DB6EB97B9A61 /* Usage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05965DD118201709EC6810FF /* Usage.swift */; };
+		7EE8C0ACDF2E5E29D9DD3A88 /* DevicesPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7490B6090AE640078BC0635 /* DevicesPane.swift */; };
+		F75AC58CF509A409A72A3D7C /* ServerPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 254E3088EE9672DCF230E1FA /* ServerPane.swift */; };
+		825FBE7CE14E20F9A245412C /* TailscaleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01DC6ECA593E0FAB48A6104 /* TailscaleCard.swift */; };
+		A6CA853E3D3DEF8EF7C59540 /* PairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FE2133C5A228956CC4C5D7 /* PairingSheet.swift */; };
+		26BB56C89F38FD92071E5F36 /* AppIconImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4258904B3F85B9BD2A249B53 /* AppIconImage.swift */; };
+		F792D0EFB1418B626276BBF4 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3AECC07DAA4BDAEB39CA36DA /* AppIcon.icon */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		3E54A3E0736E77B8855CDA4C /* KuraPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KuraPhoneApp.swift; sourceTree = "<group>"; };
+		1D30E16BA08CAAF1B98AC207 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		410F774A3D65F930D7B48150 /* EmbeddedServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedServer.swift; sourceTree = "<group>"; };
+		A134CAB54D665A00A77FE5F4 /* Pasteboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pasteboard.swift; sourceTree = "<group>"; };
+		7A5AE33D4E450A96423F58EC /* CodeScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeScanner.swift; sourceTree = "<group>"; };
+		089121AD81ED557CB3BA35D5 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A2197F83EE7017C07D6388F1 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		DC49093DDA793F929708358A /* CopyBurst.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyBurst.swift; sourceTree = "<group>"; };
+		B5DAD99FE5C5C5D6B9585CA5 /* AnimatedImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedImage.swift; sourceTree = "<group>"; };
+		4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEditor.swift; sourceTree = "<group>"; };
+		4B61A33538951D56F5A76F56 /* AddDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDeviceView.swift; sourceTree = "<group>"; };
+		377A02BC50DBD6B48932DC79 /* TailnetStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailnetStatus.swift; sourceTree = "<group>"; };
+		0707B3B970F9427DEB694C06 /* KuraClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KuraClient.swift; sourceTree = "<group>"; };
+		C919FEEB99201F431CF40FDD /* NewImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewImage.swift; sourceTree = "<group>"; };
+		6CB6C97364C8BA9CC962005C /* VideoGIF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoGIF.swift; sourceTree = "<group>"; };
+		A0B982294D129074F3E29478 /* Coalescing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Coalescing.swift; sourceTree = "<group>"; };
+		13B4B69CCFBA5247D7ED8B22 /* SyncControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncControl.swift; sourceTree = "<group>"; };
+		E116F5D9C5D787B13E92E511 /* Captioner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Captioner.swift; sourceTree = "<group>"; };
+		71EE0DDB116D733C2E402EE3 /* CaptionQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionQueue.swift; sourceTree = "<group>"; };
+		B2CE8BFCB4DEEBB5AABDB3CA /* LibraryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryModel.swift; sourceTree = "<group>"; };
+		05965DD118201709EC6810FF /* Usage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Usage.swift; sourceTree = "<group>"; };
+		D7490B6090AE640078BC0635 /* DevicesPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesPane.swift; sourceTree = "<group>"; };
+		254E3088EE9672DCF230E1FA /* ServerPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerPane.swift; sourceTree = "<group>"; };
+		E01DC6ECA593E0FAB48A6104 /* TailscaleCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleCard.swift; sourceTree = "<group>"; };
+		D8FE2133C5A228956CC4C5D7 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
+		4258904B3F85B9BD2A249B53 /* AppIconImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconImage.swift; sourceTree = "<group>"; };
+		3AECC07DAA4BDAEB39CA36DA /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		A341DFF75DC558F46D77246E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		E8E306DCD5BFEC80896EA28D /* kura.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kura.h; sourceTree = "<group>"; };
+		EFE6E52CDBFD93F5D5BCA124 /* Kura.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kura.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0A489DC6C5C2EFC10E442565 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		77E5BCB1796AA308E4E3633C = {
+			isa = PBXGroup;
+			children = (
+				7FEF08511E91E53AA4E6147A,
+				1465F0D5689E092E86009941,
+				FE327CA3B2E41EE1F9D34690,
+				182D883481617DB79A71993F,
+				A341DFF75DC558F46D77246E,
+				EEFB3105186C0CA196E6B430,
+			);
+			sourceTree = "<group>";
+		};
+		7FEF08511E91E53AA4E6147A = {
+			isa = PBXGroup;
+			children = (
+				3E54A3E0736E77B8855CDA4C,
+				1D30E16BA08CAAF1B98AC207,
+				410F774A3D65F930D7B48150,
+				A134CAB54D665A00A77FE5F4,
+				7A5AE33D4E450A96423F58EC,
+				089121AD81ED557CB3BA35D5,
+				A2197F83EE7017C07D6388F1,
+				DC49093DDA793F929708358A,
+				B5DAD99FE5C5C5D6B9585CA5,
+				4BB8A3B38A96E4E6E89C4BD2,
+				4B61A33538951D56F5A76F56,
+				377A02BC50DBD6B48932DC79,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		1465F0D5689E092E86009941 /* Shared with the Mac */ = {
+			isa = PBXGroup;
+			children = (
+				0707B3B970F9427DEB694C06,
+				C919FEEB99201F431CF40FDD,
+				6CB6C97364C8BA9CC962005C,
+				A0B982294D129074F3E29478,
+				13B4B69CCFBA5247D7ED8B22,
+				E116F5D9C5D787B13E92E511,
+				71EE0DDB116D733C2E402EE3,
+				B2CE8BFCB4DEEBB5AABDB3CA,
+				05965DD118201709EC6810FF,
+				D7490B6090AE640078BC0635,
+				254E3088EE9672DCF230E1FA,
+				E01DC6ECA593E0FAB48A6104,
+				D8FE2133C5A228956CC4C5D7,
+				4258904B3F85B9BD2A249B53,
+			);
+			name = "Shared with the Mac";
+			path = ../mac/Sources/Kura;
+			sourceTree = "<group>";
+		};
+		FE327CA3B2E41EE1F9D34690 = {
+			isa = PBXGroup;
+			children = (
+				3AECC07DAA4BDAEB39CA36DA,
+			);
+			name = Resources;
+			path = ../mac/Resources;
+			sourceTree = "<group>";
+		};
+		182D883481617DB79A71993F = {
+			isa = PBXGroup;
+			children = (
+				E8E306DCD5BFEC80896EA28D,
+			);
+			name = kura-ios;
+			path = ../kura-ios/include;
+			sourceTree = "<group>";
+		};
+		EEFB3105186C0CA196E6B430 = {
+			isa = PBXGroup;
+			children = (
+				EFE6E52CDBFD93F5D5BCA124,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0E8A3AD980EC179856012B7E /* Kura */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9C2FC129DACA037F5852F556;
+			buildPhases = (
+				2150D576D0E82D393AD99456,
+				022F2255C58947B85A640D36,
+				0A489DC6C5C2EFC10E442565,
+				A0A9D3F8E5CC26D7889184E6,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Kura;
+			productName = Kura;
+			productReference = EFE6E52CDBFD93F5D5BCA124;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2720;
+			};
+			buildConfigurationList = 65A35781F2E85B26DF5AF44F;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 77E5BCB1796AA308E4E3633C;
+			productRefGroup = EEFB3105186C0CA196E6B430;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				0E8A3AD980EC179856012B7E,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A0A9D3F8E5CC26D7889184E6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F792D0EFB1418B626276BBF4,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		2150D576D0E82D393AD99456 /* Build kura-server (Rust) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build kura-server (Rust)";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$PROJECT_DIR/rust.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		022F2255C58947B85A640D36 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DB6F2B384E9BFD9571E3B3F4,
+				30F4FAC2535DBBB7C6882720,
+				91CEF131D83A9499B60AB54D,
+				8EAC15F4C54F23FE4A76C6C6,
+				AB9F49C032C2C6B00E05E760,
+				6982E82384482ED911122DD0,
+				4D2669D433FB2E6290074DAC,
+				08224E99ABDAAED20E8AD799,
+				DD266CF9D2CCACD9DCFF6568,
+				D89861807EDB7513A6BC2680,
+				497819307542602BD6567900,
+				C94FFD021CF9059B581B0791,
+				0754CD1A6AACC4DB96CB9562,
+				5D112224EBC7DC66928F6098,
+				DF26A73E6781C3409AE8B10D,
+				9EF30BE305095DA2D4DE2FEF,
+				65A70C04493CC7FDC1E6B1D8,
+				B172D86BEAC6BDFA8BF8D87F,
+				54EDD420275C13D182D880B4,
+				202628C9AA3691132E586767,
+				E9B36D2863D7DB6EB97B9A61,
+				7EE8C0ACDF2E5E29D9DD3A88,
+				F75AC58CF509A409A72A3D7C,
+				825FBE7CE14E20F9A245412C,
+				A6CA853E3D3DEF8EF7C59540,
+				26BB56C89F38FD92071E5F36,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B05BEBB064D0A38CFA49E7B1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		8C8F75B80E1CEC91DA7341A3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		258A38BC256D3BE0936BEE7F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				"KURA_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
+				"KURA_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_PREVIEWS = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../target/$(KURA_RUST_TARGET)/release";
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"-lkura_ios",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone;
+				PRODUCT_NAME = Kura;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/../kura-ios/include/kura.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		AF08645F33FB7E7450F93573 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				"KURA_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
+				"KURA_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				ENABLE_PREVIEWS = NO;
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../target/$(KURA_RUST_TARGET)/release";
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"-lkura_ios",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone;
+				PRODUCT_NAME = Kura;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/../kura-ios/include/kura.h";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		65A35781F2E85B26DF5AF44F = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B05BEBB064D0A38CFA49E7B1,
+				8C8F75B80E1CEC91DA7341A3,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9C2FC129DACA037F5852F556 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				258A38BC256D3BE0936BEE7F,
+				AF08645F33FB7E7450F93573,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+}

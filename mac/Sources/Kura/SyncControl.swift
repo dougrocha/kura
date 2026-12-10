@@ -106,7 +106,7 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
 
     @MainActor private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .full
+        formatter.unitsStyle = .short
         return formatter
     }()
 
@@ -140,6 +140,32 @@ struct NearbyDevice: Decodable, Equatable, Identifiable, Sendable {
 struct PairingCode: Decodable, Equatable, Sendable {
     let code: String
     let seconds: Int
+    var link: PairLink? = nil
+}
+
+struct PairLink: Decodable, Equatable, Sendable {
+    let text: String
+    let address: String
+    let code: String
+
+    init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        guard let link = PairLink(text) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a pairing link"))
+        }
+        self = link
+    }
+
+    init?(_ text: String) {
+        guard let link = URLComponents(string: text), link.scheme == "kura", link.host == "pair" else { return nil }
+        func value(_ name: String) -> String? { link.queryItems?.first { $0.name == name }?.value }
+        guard let address = value("address"), !address.isEmpty,
+            let code = value("code"), code.count == 6, code.allSatisfy(\.isASCII), code.allSatisfy(\.isNumber)
+        else { return nil }
+        self.text = text
+        self.address = address
+        self.code = code
+    }
 }
 
 struct HTTPResponse: Equatable, Sendable {
@@ -169,8 +195,13 @@ struct HTTPResponse: Equatable, Sendable {
 }
 
 struct SyncControl: Sendable {
-    let socket: String
-    var timeout: TimeInterval = 15
+    let endpoint: ControlEndpoint
+    var timeout: TimeInterval
+
+    init(address: String, timeout: TimeInterval = 15) {
+        endpoint = ControlEndpoint(address)
+        self.timeout = timeout
+    }
 
     func device() async throws -> ThisDevice {
         try await send("GET", "/sync/device")
@@ -209,7 +240,9 @@ struct SyncControl: Sendable {
     private static let syncNowTimeout = serverRoundWait + 5
 
     func syncNow() async throws -> [DeviceRow] {
-        try await SyncControl(socket: socket, timeout: Self.syncNowTimeout).send("POST", "/sync/now", as: Rows.self).paired
+        var patient = self
+        patient.timeout = Self.syncNowTimeout
+        return try await patient.send("POST", "/sync/now", as: Rows.self).paired
     }
 
     private struct Rows: Decodable { let paired: [DeviceRow] }
@@ -240,8 +273,26 @@ struct SyncControl: Sendable {
         let payload = try body.map { try JSONEncoder().encode($0) } ?? Data()
         var head = "\(method) \(path) HTTP/1.1\r\nHost: kura\r\nConnection: close\r\nAccept: application/json\r\n"
         if body != nil { head += "Content-Type: application/json\r\n" }
+        if let token = endpoint.token { head += "Authorization: Bearer \(token)\r\n" }
         head += "Content-Length: \(payload.count)\r\n\r\n"
-        return try await Exchange(socket: socket, timeout: timeout).run(Data(head.utf8) + payload)
+        return try await Exchange(to: endpoint.endpoint, timeout: timeout).run(Data(head.utf8) + payload)
+    }
+}
+
+struct ControlEndpoint: Equatable, Sendable {
+    let endpoint: NWEndpoint
+    let token: String?
+
+    init(_ address: String) {
+        guard let url = URL(string: address), url.scheme == "tcp", let host = url.host(), let port = url.port,
+            let port = NWEndpoint.Port(rawValue: UInt16(port))
+        else {
+            endpoint = .unix(path: address)
+            token = nil
+            return
+        }
+        endpoint = .hostPort(host: NWEndpoint.Host(host), port: port)
+        token = url.user(percentEncoded: false)
     }
 }
 
@@ -256,8 +307,8 @@ private final class Exchange: Sendable {
     private let timeout: TimeInterval
     private let state = Mutex(State())
 
-    init(socket: String, timeout: TimeInterval) {
-        connection = NWConnection(to: .unix(path: socket), using: .tcp)
+    init(to endpoint: NWEndpoint, timeout: TimeInterval) {
+        connection = NWConnection(to: endpoint, using: .tcp)
         self.timeout = timeout
     }
 

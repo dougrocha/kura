@@ -1,12 +1,13 @@
 import SwiftUI
 
+#if os(macOS)
 struct DevicesDetail: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
         switch library.sync {
         case .control(let socket):
-            DevicesPane(control: SyncControl(socket: socket)).id(socket)
+            DevicesPane(control: SyncControl(address: socket)).id(socket)
         case .off(let why):
             ContentUnavailableView("Sync Is Off", systemImage: "laptopcomputer.and.iphone", description: Text(why))
         case .unknown:
@@ -20,6 +21,7 @@ struct DevicesDetail: View {
         }
     }
 }
+#endif
 
 @MainActor
 @Observable
@@ -93,9 +95,7 @@ final class DevicesModel {
         } catch {
             self.error = error.localizedDescription
         }
-        async let refreshed: Void = refresh()
-        async let browsed: Void = browse()
-        _ = await (refreshed, browsed)
+        await refresh()
     }
 
     func pairOverTailscale(_ address: String) async throws {
@@ -125,7 +125,7 @@ final class DevicesModel {
     private func apply(_ rows: [DeviceRow]) {
         if let known {
             let new = Self.joined(rows, since: known).map(\.name)
-            if !new.isEmpty { joined = "Now syncing with \(new.formatted(.list(type: .and))) (Tailscale)" }
+            if !new.isEmpty { joined = "Now syncing with \(new.formatted(.list(type: .and)))" }
         }
         known = Set(rows.map(\.fingerprint))
         devices = rows
@@ -136,10 +136,81 @@ final class DevicesModel {
     }
 }
 
+extension DeviceRow {
+    var symbol: String {
+        let name = name.lowercased()
+        if name.contains("iphone") { return "iphone" }
+        if name.contains("ipad") { return "ipad" }
+        if name.contains("mac") { return "laptopcomputer" }
+        return "desktopcomputer"
+    }
+
+    @MainActor func status(now: Date = .now) -> String {
+        if !isSyncing { return "Not paired" }
+        if isFailing { return "Can't reach" }
+        return lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
+    }
+
+    var pairedBy: String {
+        switch (viaTailscale, viaCode) {
+        case (true, true): "Tailscale and code"
+        case (true, false): "Tailscale"
+        case (false, true): "Code"
+        case (false, false): "Not paired"
+        }
+    }
+}
+
+struct ErrorLabel: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+    }
+}
+
+struct DeviceInfo: View {
+    let device: DeviceRow
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(device.name, systemImage: device.symbol).font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Address").foregroundStyle(.secondary)
+                    Text(device.address ?? "Not known yet").monospaced().textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Fingerprint").foregroundStyle(.secondary)
+                    Text(device.short).monospaced().textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Paired by").foregroundStyle(.secondary)
+                    Text(device.pairedBy)
+                }
+            }
+            .font(.callout)
+            if let error = device.lastError {
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Remove…", role: .destructive, action: remove)
+        }
+        .padding(16)
+        .frame(width: 280, alignment: .leading)
+    }
+}
+
+#if os(macOS)
 struct DevicesPane: View {
     @State private var model: DevicesModel
     @State private var removing: DeviceRow?
     @State private var adding = false
+    @State private var enteringCode = false
     private let polling: Bool
 
     init(model: DevicesModel, polling: Bool = true) {
@@ -153,22 +224,20 @@ struct DevicesPane: View {
 
     var body: some View {
         Form {
-            Section {
-                HStack(spacing: 12) {
-                    SettingsIcon(symbol: "laptopcomputer", color: .green, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("This Mac").font(.headline)
-                        if let device = model.thisDevice {
-                            Text("\(device.name)  \(device.short)")
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        } else {
-                            Text("Loading…").foregroundStyle(.secondary)
-                        }
+            Section("This Mac") {
+                HStack(spacing: 10) {
+                    Image(systemName: "laptopcomputer")
+                        .font(.title2)
+                        .frame(width: 32)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.thisDevice?.name ?? "This Mac").font(.headline)
+                        Text(model.thisDevice.map { $0.tailscale.account?.address ?? $0.short } ?? "Loading…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
-                    Spacer()
                 }
-                .padding(.vertical, 4)
             }
 
             if let message = model.error {
@@ -180,36 +249,38 @@ struct DevicesPane: View {
                     HStack {
                         Label(joined, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         Spacer()
-                        Button {
-                            model.dismissJoined()
-                        } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Dismiss")
+                        Button("Dismiss", systemImage: "xmark") { model.dismissJoined() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .help("Dismiss")
                     }
                 }
             }
 
             Section {
                 if model.devices.isEmpty {
-                    Text("No other devices yet").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No devices yet")
+                        Text("Add your iPhone or another computer.").font(.callout).foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(model.devices) { device in
                     DeviceRowView(model: model, device: device) { removing = device }
                 }
+            } header: {
+                Text("Devices")
             } footer: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                HStack {
+                    if model.isSyncing { ProgressView().controlSize(.small) }
+                    Spacer()
+                    if model.devices.contains(where: \.isSyncing) {
                         Button("Sync Now") { Task { await model.syncNow() } }
-                            .disabled(!model.devices.contains(where: \.isSyncing) || model.isSyncing)
-                        Button("Add Device…") { adding = true }
-                        if model.isSyncing { ProgressView().controlSize(.small) }
+                            .disabled(model.isSyncing)
                     }
-                    Text("Devices signed in to your Tailscale appear here and sync on their own.")
-                        .foregroundStyle(.secondary)
+                    Button("Enter Code…") { enteringCode = true }
+                    Button("Add Device…") { adding = true }
+                        .buttonStyle(.borderedProminent)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .formStyle(.grouped)
@@ -220,27 +291,17 @@ struct DevicesPane: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .task { if polling { await model.browse() } }
-        .sheet(isPresented: $adding) {
-            AddDeviceSheet(model: model)
-        }
+        .sheet(isPresented: $adding) { PairingCodeSheet(model: model) }
+        .sheet(isPresented: $enteringCode) { EnterCodeSheet(model: model) }
         .confirmationDialog(
             "Remove \(removing?.name ?? "this device")?",
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { device in
             Button("Remove", role: .destructive) { Task { await model.remove(device) } }
-        } message: { device in
-            Text("\(device.name) and this Mac stop syncing, even over Tailscale. You can bring it back with Sync Again.")
+        } message: { _ in
+            Text("It stops syncing with this Mac until you pair the two again.")
         }
-    }
-}
-
-struct ErrorLabel: View {
-    let message: String
-
-    var body: some View {
-        Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
     }
 }
 
@@ -258,57 +319,58 @@ private struct DeviceRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
-                SettingsIcon(symbol: "laptopcomputer", color: device.isSyncing ? .green : .gray, size: 28)
+            HStack(spacing: 10) {
+                Image(systemName: device.symbol)
+                    .font(.title2)
+                    .foregroundStyle(device.isSyncing ? .primary : .secondary)
+                    .frame(width: 32)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(device.name)
-                    TimelineView(.periodic(from: .now, by: 15)) { context in
-                        Text(device.subtitle(now: context.date))
+                    Text(device.name).font(.headline).lineLimit(1)
+                    if let address = device.address {
+                        Text(address)
                             .font(.callout)
-                            .foregroundStyle(device.isFailing ? AnyShapeStyle(.red.secondary) : AnyShapeStyle(.secondary))
-                            .lineLimit(2)
-                            .help(device.lastError ?? "")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
                 Spacer()
-                if device.isSyncing {
-                    Button {
-                        showingInfo = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
+                if working { ProgressView().controlSize(.small) }
+                TimelineView(.periodic(from: .now, by: 15)) { context in
+                    Text(device.status(now: context.date))
+                        .foregroundStyle(device.isFailing ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .help(device.lastError ?? "")
+                }
+                if !device.isSyncing {
+                    Button("Pair", action: pairAgain).disabled(working || asking)
+                }
+                Button("Details", systemImage: "info.circle") { showingInfo = true }
+                    .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help("About This Device")
+                    .help("Details")
                     .popover(isPresented: $showingInfo, arrowEdge: .trailing) {
                         DeviceInfo(device: device) {
                             showingInfo = false
                             remove()
                         }
                     }
-                } else {
-                    if working { ProgressView().controlSize(.small) }
-                    Button("Sync Again", action: syncAgain)
-                        .disabled(working || asking)
-                }
             }
             if asking {
                 HStack {
-                    TextField("6-digit code", text: $code)
-                        .font(.system(.body, design: .monospaced))
+                    TextField("Code", text: $code, prompt: Text("6-digit code from \(device.name)"))
+                        .monospaced()
                         .textFieldStyle(.roundedBorder)
                         .disabled(working)
-                        .onSubmit { if ready { syncAgain(code: code) } }
-                    Button("Pair") { syncAgain(code: code) }
-                        .disabled(!ready || working)
+                        .onSubmit { if ready { pair(code: code) } }
                     Button("Cancel") {
                         asking = false
                         code = ""
                         failure = nil
                     }
+                    Button("Pair") { pair(code: code) }
+                        .disabled(!ready || working)
                 }
-                Text("\(device.name) isn't signed in to your Tailscale. Type the code it shows under Pair… in its Server settings.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
             if let failure {
                 ErrorLabel(message: failure)
@@ -317,11 +379,11 @@ private struct DeviceRowView: View {
         .padding(.vertical, 2)
     }
 
-    private func syncAgain() {
+    private func pairAgain() {
         attempt({ try await model.pairOverTailscale(device.name) }, ifCodeNeeded: { asking = true })
     }
 
-    private func syncAgain(code: String) {
+    private func pair(code: String) {
         attempt({ try await model.pair(device.name, code: code) })
     }
 
@@ -345,42 +407,11 @@ private struct DeviceRowView: View {
     }
 }
 
-struct DeviceInfo: View {
-    let device: DeviceRow
-    let remove: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(device.name).font(.headline)
-            VStack(alignment: .leading, spacing: 4) {
-                if device.viaTailscale {
-                    Label("Signed in to Tailscale as you", systemImage: "checkmark.shield")
-                }
-                if device.viaCode {
-                    Label("Paired with a code", systemImage: "number")
-                }
-            }
-            Divider()
-            LabeledContent("Address") {
-                Text(device.address ?? "Not known yet").font(.callout.monospaced()).textSelection(.enabled)
-            }
-            LabeledContent("Fingerprint") {
-                Text(device.short).font(.callout.monospaced()).textSelection(.enabled)
-            }
-            Divider()
-            Button("Remove…", role: .destructive, action: remove)
-        }
-        .padding(16)
-        .frame(width: 280)
-    }
-}
-
-private struct AddDeviceSheet: View {
+private struct EnterCodeSheet: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
     @State private var code = ""
-    @State private var needsCode = false
     @State private var working = false
     @State private var failure: String?
     @FocusState private var focus: Field?
@@ -388,68 +419,33 @@ private struct AddDeviceSheet: View {
     private enum Field { case address, code }
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var ready: Bool { !target.isEmpty && (!needsCode || code.filter(\.isNumber).count == 6) }
+    private var digits: String { code.filter(\.isNumber) }
+    private var ready: Bool { !target.isEmpty && (digits.isEmpty || digits.count == 6) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add Device").font(.headline)
-            Text("Devices signed in to your Tailscale sync on their own. Add one that isn't, or one you removed.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Text("Nearby").font(.subheadline.weight(.semibold))
-                Spacer()
-                if model.isBrowsing { ProgressView().controlSize(.small) }
-                Button {
-                    Task { await model.browse() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .disabled(model.isBrowsing)
-                .help("Look Again")
-            }
-            List {
-                if model.nearby.isEmpty {
-                    Text(model.isBrowsing ? "Looking…" : "No other devices found").foregroundStyle(.secondary)
-                }
-                ForEach(model.nearby) { device in
-                    Button {
-                        address = device.name
-                    } label: {
-                        HStack {
-                            Text(device.name)
-                            Text(device.short).font(.callout.monospaced()).foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .listStyle(.bordered)
-            .frame(height: 100)
-
-            TextField("Address or name", text: $address, prompt: Text("arsene or 192.168.1.5:7879"))
+            Text("Enter Code").font(.headline)
+            TextField("Address", text: $address, prompt: Text("arsene or 192.168.1.5:7879"))
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: .address)
                 .disabled(working)
-                .onSubmit(add)
-                .onChange(of: address) { needsCode = false }
-
-            if needsCode {
-                TextField("Code", text: $code, prompt: Text("6-digit code"))
-                    .font(.system(size: 20, design: .monospaced))
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focus, equals: .code)
-                    .disabled(working)
-                    .onSubmit(add)
-                Text("\(target) isn't signed in to your Tailscale. Type the code it shows under Pair… in its Server settings.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                .onSubmit(pair)
+                .onChange(of: address) {
+                    if let link = PairLink(target) {
+                        address = link.address
+                        code = link.code
+                    }
+                }
+            TextField("Code", text: $code, prompt: Text("6-digit code"))
+                .font(.title3.monospaced())
+                .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: .code)
+                .disabled(working)
+                .onSubmit(pair)
+            Text("Shown under Add Device on a Mac, or by `kura sync pair` on Linux.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let failure {
                 ErrorLabel(message: failure)
             }
@@ -458,32 +454,31 @@ private struct AddDeviceSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Add", action: add)
+                Button("Pair", action: pair)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ready || working)
             }
         }
         .padding(20)
-        .frame(width: 400)
+        .frame(width: 340)
         .onAppear { focus = .address }
-        .task { await model.browse() }
     }
 
-    private func add() {
+    private func pair() {
         guard ready, !working else { return }
         working = true
         failure = nil
         Task {
             defer { working = false }
             do {
-                if needsCode {
-                    try await model.pair(target, code: code)
-                } else {
+                if digits.isEmpty {
                     try await model.pairOverTailscale(target)
+                } else {
+                    try await model.pair(target, code: digits)
                 }
                 dismiss()
-            } catch let error as KuraError where error.needsCode && !needsCode {
-                needsCode = true
+            } catch let error as KuraError where error.needsCode && digits.isEmpty {
+                failure = "\(target) needs a code."
                 focus = .code
             } catch {
                 failure = error.localizedDescription
@@ -491,3 +486,4 @@ private struct AddDeviceSheet: View {
         }
     }
 }
+#endif
