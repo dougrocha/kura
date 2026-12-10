@@ -579,7 +579,7 @@ async fn hello(State(lib): State<Library>) -> ApiResult<Json<Hello>> {
 }
 
 async fn pull(State(lib): State<Library>, JsonBody(body): JsonBody<PullRequest>) -> ApiResult<Json<PullReply>> {
-    Ok(Json(lib.sync_pull(&body.have, body.limit.unwrap_or(500)).await?))
+    Ok(Json(lib.sync_pull(&body.have, body.limit).await?))
 }
 
 async fn file(State(lib): State<Library>, Path(hash): Path<String>, headers: HeaderMap) -> ApiResult<Response> {

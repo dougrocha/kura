@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use scuttle_sync::{
-    Clock, Head, LogError, LogParts, Merge, Op, OpLog, Pull, Received, ReplicaId, Stamp, VersionVector,
+    Clock, Head, LogError, Merge, Op, OpLog, Pull, Received, ReplicaId, Stamp, VersionVector,
 };
 
 use super::{
@@ -10,9 +10,13 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    library::Library,
+    library::{Library, Limits},
     model::ImageHash,
-    store::{Tx, files::Staged, sync::ReplicaRow},
+    store::{
+        Tx,
+        files::Staged,
+        sync::{ReplicaRow, Stored},
+    },
 };
 
 pub(crate) const MAX_PAGE: usize = 2000;
@@ -21,7 +25,7 @@ const MAX_BODY: usize = 64 * 1024;
 
 struct Loaded {
     replica: ReplicaRow,
-    parts: LogParts<RawEdit>,
+    stored: Stored,
     log: OpLog<RawEdit>,
     clock: Clock,
 }
@@ -29,14 +33,15 @@ struct Loaded {
 async fn load(tx: &mut Tx) -> Result<Loaded> {
     let replica = tx.replica().await?.ok_or_else(|| Error::Setup("the library has no replica ID".into()))?;
     let parts = tx.load_log(replica).await?;
-    let log = OpLog::from_parts(parts.clone()).map_err(sync_error)?;
-    Ok(Loaded { replica, parts, log, clock: Clock::resume(replica.clock) })
+    let stored = Stored::of(&parts);
+    let log = OpLog::from_parts(parts).map_err(sync_error)?;
+    Ok(Loaded { replica, stored, log, clock: Clock::resume(replica.clock) })
 }
 
 impl Loaded {
     async fn save(self, tx: &mut Tx) -> Result<ReplicaRow> {
         let after = self.log.into_parts();
-        tx.save_log(&self.parts, &after).await?;
+        tx.save_log(&self.stored, &after).await?;
         let replica = ReplicaRow { me: after.me, clock: self.clock.last(), restored: after.restored };
         tx.put_replica(replica).await?;
         Ok(replica)
@@ -55,7 +60,9 @@ impl Library {
         Ok(load(&mut tx).await?.log.vector())
     }
 
-    pub async fn sync_pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
+    /// A page of the edits `have` lacks. `limit` is the most to send; without one, a page of
+    /// the default size, [`Limits::default`]'s `pull_page`.
+    pub async fn sync_pull(&self, have: &VersionVector, limit: Option<usize>) -> Result<PullReply> {
         let mut tx = self.store().begin_read().await?;
         let loaded = load(&mut tx).await?;
         loaded.log.check_pull(have).map_err(|e| match e {
@@ -71,7 +78,7 @@ impl Library {
             )),
             e => sync_error(e),
         })?;
-        Ok(match loaded.log.ops_since(have, limit.clamp(1, MAX_PAGE)) {
+        Ok(match loaded.log.ops_since(have, limit.unwrap_or(Limits::default().pull_page).clamp(1, MAX_PAGE)) {
             Pull::Ops { ops, complete } => PullReply::Ops { ops, complete },
             Pull::Snapshot => PullReply::Snapshot(Snapshot { vector: loaded.log.vector(), docs: tx.all_docs().await? }),
         })
@@ -145,29 +152,31 @@ impl Library {
 
         let page = self.limits().pull_page.clamp(1, MAX_PAGE);
         let mut complete = false;
+        // Each page's write hands back the vector it left, so the log is read once for it.
+        let mut have = self.vector().await?;
         for _ in 0..MAX_PAGES {
-            let have = self.vector().await?;
             match peer.pull(&have, page).await? {
                 PullReply::Ops { ops, complete: last } => {
                     if ops.len() > page {
                         return Err(Error::Sync(format!("the peer sent {} edits when asked for {page}", ops.len())));
                     }
                     let empty = ops.is_empty();
-                    self.receive_ops(peer, ops, &mut report).await?;
+                    let now = self.receive_ops(peer, ops, &mut report).await?;
                     if last {
                         complete = true;
                         break;
                     }
-                    if empty || self.vector().await? == have {
+                    if empty || now == have {
                         return Err(Error::Sync("the peer keeps saying it has more but sends nothing new".into()));
                     }
+                    have = now;
                 }
                 PullReply::Snapshot(snapshot) => {
                     if report.snapshot {
                         return Err(Error::Sync("the peer sent a second snapshot".into()));
                     }
                     report.snapshot = true;
-                    self.receive_snapshot(peer, snapshot, &mut report).await?;
+                    have = self.receive_snapshot(peer, snapshot, &mut report).await?;
                 }
             }
         }
@@ -191,7 +200,13 @@ impl Library {
         Ok(report)
     }
 
-    async fn receive_ops(&self, peer: &impl Peer, ops: Vec<Op<RawEdit>>, report: &mut PullReport) -> Result<()> {
+    /// Apply a page of the peer's edits. Returns the version vector it leaves.
+    async fn receive_ops(
+        &self,
+        peer: &impl Peer,
+        ops: Vec<Op<RawEdit>>,
+        report: &mut PullReport,
+    ) -> Result<VersionVector> {
         if let Some(op) = ops.iter().find(|op| op.body.get().len() > MAX_BODY) {
             return Err(Error::Sync(format!("edit #{} from {} is larger than {MAX_BODY} bytes", op.seq, op.origin)));
         }
@@ -205,11 +220,24 @@ impl Library {
 
         let mut tx = self.store().begin_write().await?;
         let promoted = self.promote_all(staged, report).await?;
-        match self.apply_ops(&mut tx, ops, report).await {
-            Ok(dropped) => {
+        let applied = self.apply_ops(&mut tx, ops, report).await;
+        self.settle(tx, applied, promoted).await
+    }
+
+    /// Commit what `applied` did in `tx`, then collect the files it dropped and the
+    /// `promoted` ones nothing references any more. If it failed, roll it back and
+    /// collect the promoted files, which no row will claim now.
+    async fn settle<T>(
+        &self,
+        tx: Tx,
+        applied: Result<(Vec<(ImageHash, String)>, T)>,
+        promoted: Vec<(ImageHash, String)>,
+    ) -> Result<T> {
+        match applied {
+            Ok((dropped, out)) => {
                 tx.commit().await?;
                 self.tidy(dropped, promoted).await;
-                Ok(())
+                Ok(out)
             }
             Err(e) => {
                 drop(tx);
@@ -224,7 +252,7 @@ impl Library {
         tx: &mut Tx,
         ops: Vec<Op<RawEdit>>,
         report: &mut PullReport,
-    ) -> Result<Vec<(ImageHash, String)>> {
+    ) -> Result<(Vec<(ImageHash, String)>, VersionVector)> {
         let mut loaded = load(tx).await?;
         let mut projected = Projected::default();
         for op in ops {
@@ -242,11 +270,18 @@ impl Library {
                 },
             }
         }
+        let vector = loaded.log.vector();
         loaded.save(tx).await?;
-        Ok(projected.dropped)
+        Ok((projected.dropped, vector))
     }
 
-    async fn receive_snapshot(&self, peer: &impl Peer, snapshot: Snapshot, report: &mut PullReport) -> Result<()> {
+    /// Merge the peer's snapshot. Returns the version vector it leaves.
+    async fn receive_snapshot(
+        &self,
+        peer: &impl Peer,
+        snapshot: Snapshot,
+        report: &mut PullReport,
+    ) -> Result<VersionVector> {
         if let Some((hash, _)) = snapshot.docs.iter().find(|(_, doc)| !doc.is_valid()) {
             return Err(Error::Sync(format!("the peer's snapshot has an invalid doc for {hash}")));
         }
@@ -280,17 +315,15 @@ impl Library {
                 report.applied += 1;
             }
         }
+        let vector = loaded.log.vector();
         loaded.save(&mut tx).await?;
         tx.commit().await?;
         self.tidy(dropped, promoted).await;
-        Ok(())
+        Ok(vector)
     }
 
     async fn fetch_waiting(&self, peer: &impl Peer, report: &mut PullReport) -> Result<()> {
-        let waiting = {
-            let mut tx = self.store().begin_write().await?;
-            tx.waiting_for_files().await?
-        };
+        let waiting = self.store().begin_read().await?.waiting_for_files().await?;
         let mut found = Vec::new();
         for (hash, doc) in waiting {
             let Some(extension) = doc.fixed.as_ref().map(|f| f.extension.clone()) else { continue };
@@ -304,14 +337,16 @@ impl Library {
 
         let mut tx = self.store().begin_write().await?;
         let promoted = self.promote_all(found, report).await?;
-        for (hash, _) in &promoted {
-            if let Some(doc) = tx.doc(hash).await? {
-                record::project(&mut tx, self.layout(), hash, &doc).await?;
+        let projected = async {
+            for (hash, _) in &promoted {
+                if let Some(doc) = tx.doc(hash).await? {
+                    record::project(&mut tx, self.layout(), hash, &doc).await?;
+                }
             }
+            Ok((Vec::new(), ()))
         }
-        tx.commit().await?;
-        self.tidy(Vec::new(), promoted).await;
-        Ok(())
+        .await;
+        self.settle(tx, projected, promoted).await
     }
 
     /// The peer's ops of `origin` from just past `base`, or `None` if they can't be
@@ -396,8 +431,7 @@ impl Library {
         let (base, floor) = {
             let mut tx = self.store().begin_read().await?;
             let loaded = load(&mut tx).await?;
-            let base = loaded.parts.runs.iter().find(|r| r.origin == origin).and_then(|r| r.base);
-            (base, loaded.log.floor(origin))
+            (loaded.stored.base(origin), loaded.log.floor(origin))
         };
         // A peer whose head is below this library's floor can't show where the two
         // part, so the whole run goes and the peer's history follows from scratch.
@@ -457,18 +491,17 @@ impl Library {
     /// Re-send, as this library's edits, the queued values a cut fork wrote that still
     /// show. Runs after every pull, so a repair cut short finishes on the next one.
     async fn reassert(&self) -> Result<usize> {
+        // Nearly every pull queues nothing: look first, without the write lock or the log.
+        if self.store().begin_read().await?.queued_reassert().await?.is_empty() {
+            return Ok(0);
+        }
         let mut tx = self.store().begin_write().await?;
         let queued = tx.take_reassert().await?;
-        let loaded = load(&mut tx).await?;
-        let held: BTreeSet<Stamp> = loaded
-            .parts
-            .runs
-            .iter()
-            .flat_map(|r| r.base.map(|b| b.stamp).into_iter().chain(r.ops.iter().map(|op| op.stamp)))
-            .collect();
         if queued.is_empty() {
             return Ok(0);
         }
+        let loaded = load(&mut tx).await?;
+        let held: BTreeSet<Stamp> = loaded.stored.stamps().collect();
         let mut sent = 0;
         let mut dropped = Vec::new();
         for (image, stamps) in queued {
@@ -547,7 +580,7 @@ impl Peer for Library {
     }
 
     async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        self.sync_pull(have, limit).await
+        self.sync_pull(have, Some(limit)).await
     }
 
     async fn file(&self, hash: &ImageHash) -> Result<Option<crate::source::Source>> {
