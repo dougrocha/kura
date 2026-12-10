@@ -73,8 +73,6 @@ async fn main() -> Result<()> {
     }
 }
 
-/// What every command starts from. `kura config` reads only the config file,
-/// so a broken config can still be fixed; the rest load it when they need it.
 struct Setup {
     library: Option<PathBuf>,
     state: Option<PathBuf>,
@@ -117,8 +115,6 @@ async fn browse(setup: Setup, mode: Mode, bind: std::net::SocketAddr) -> Result<
     ran.into_diagnostic()
 }
 
-/// Sync for as long as the TUI is open. `kura pick` is a quick lookup that
-/// exits, so only browsing starts it.
 fn sync_for(
     mode: Mode,
     lib: Library,
@@ -260,8 +256,6 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
         }
         SyncAction::Pair { address: Some(address), code, .. } => {
             let device = Device::open(dir)?;
-            // A device of yours on Tailscale needs no code. It is dialed on the port this
-            // device's own server listens on, which a running server can say.
             if code.is_none() {
                 let port = running_port(dir).await;
                 let link = Link::real(config_file.clone());
@@ -292,7 +286,6 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
         SyncAction::Devices => {
             let device = Device::open(dir)?;
             println!("This device: {} ({})", device.key.name(), device.key.fingerprint().short());
-            // A running server alone knows which devices Tailscale showed it.
             let running = kura_server::control::running_device(dir).await?;
             let rows = match &running {
                 Some(_) => kura_server::control::running_devices(dir).await?.map(|rows| rows.paired),
@@ -332,7 +325,6 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
             }
         }
         SyncAction::Unpair { device: which } => {
-            // A running server also knows the devices only Tailscale vouches for.
             if let Some(rows) = kura_server::control::running_devices(dir).await? {
                 let (name, fingerprint) = pick(&rows.paired, &which)?;
                 kura_server::control::running_remove(dir, fingerprint).await?;
@@ -352,14 +344,11 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
     Ok(())
 }
 
-/// The sync port a running server on this device listens on, or the usual one.
 async fn running_port(dir: &Path) -> u16 {
     let running = kura_server::control::running_device(dir).await.ok().flatten();
     running.map_or(SYNC_PORT, |r| r.port)
 }
 
-/// Says how this device stands with Tailscale: from the running server if there
-/// is one, else from Tailscale directly.
 async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile) {
     let (enabled, state) = match running {
         Some(running) => (running.tailscale.enabled, None),
@@ -386,7 +375,6 @@ async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile)
     }
 }
 
-/// How a device is trusted and how it is going, in a few words.
 fn describe(row: &Row) -> String {
     if row.blocked {
         return format!("removed, not syncing (`kura sync pair {}` brings it back)", row.who.name);
@@ -415,8 +403,6 @@ fn ago(at: &jiff::Timestamp) -> String {
     }
 }
 
-/// The one device in `rows` that `which` names, as [`name_match`] reads it. Removed
-/// devices aren't picked: they are already out.
 fn pick(rows: &[Row], which: &str) -> kura_core::Result<(String, Fingerprint)> {
     let live = rows.iter().filter(|r| !r.blocked);
     match name_match(live, which, |r| (&r.who.name, r.who.fingerprint))? {
@@ -436,14 +422,11 @@ fn ask(prompt: &str) -> kura_core::Result<String> {
     Ok(line.trim().to_owned())
 }
 
-/// The device nearby that `which` names, when it isn't an IP address and a device
-/// there has exactly that name. `None` means `which` is the address to use as given.
 async fn address_of(device: &Device, which: &str) -> kura_core::Result<Option<Nearby>> {
     let is_ip = which.parse::<std::net::IpAddr>().is_ok() || which.parse::<std::net::SocketAddr>().is_ok();
     if is_ip {
         return Ok(None);
     }
-    // Discovery is a convenience: when it fails, `which` is still tried as a host name.
     let mut named: Vec<Nearby> = nearby_devices(None, device).await.unwrap_or_default();
     named.retain(|n| n.name == which);
     match named.len() {
@@ -459,8 +442,6 @@ async fn address_of(device: &Device, which: &str) -> kura_core::Result<Option<Ne
     }
 }
 
-/// Pulls from `which`: a paired device, reached at the address kept for it or
-/// else found on this network, or else an address, which any paired device may answer.
 async fn pull(lib: &Library, dir: &Path, which: &str, repair: bool) -> kura_core::Result<()> {
     let device = Device::open(dir)?;
     let report = match device.paired.find(which)? {

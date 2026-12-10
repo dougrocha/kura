@@ -87,12 +87,9 @@ pub struct ServeArgs {
     pub config_api: bool,
 }
 
-/// What the one machine-readable line, `kura-server ready {json}`, says once the
-/// server is ready for requests. The Mac app reads this line and no other.
 #[derive(Serialize)]
 struct Ready {
     url: String,
-    /// Left out when `--sync` wasn't given.
     #[serde(skip_serializing_if = "Option::is_none")]
     sync: Option<SyncReady>,
 }
@@ -100,9 +97,7 @@ struct Ready {
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum SyncReady {
-    /// The control socket's path.
     Control(String),
-    /// Why sync isn't running.
     Off(String),
 }
 
@@ -111,7 +106,6 @@ pub async fn run(
     config_file: kura_core::ConfigFile,
     args: ServeArgs,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    // Whoever runs the server, `kura serve` or `kura-server`, sees its warnings as the server's.
     let _warnings = kura_core::set_warning_sink(Box::new(|message| eprintln!("kura-server: {message}")));
     let pictures = paths.pictures.clone();
     let device_dir = paths.device.clone();
@@ -128,16 +122,12 @@ pub async fn run(
         );
     }
     let mut app = router(library.clone());
-    // The config routes can fail to set up, which must happen before anything says ready.
     if args.config_api {
         app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures }));
     }
-    // Held until the server stops: dropping it takes this device off the network.
     let mut syncing = None;
     let mut sync_ready = None;
     if args.sync {
-        // Sync failing to start, say because another Kura holds the port,
-        // leaves the library itself served: the app still works without it.
         let link = tailnet::Link::real(config_file);
         match sync::start(library.clone(), &device_dir, args.sync_bind, Duration::from_secs(args.sync_every), link)
             .await
@@ -166,7 +156,6 @@ pub async fn run(
     let url = format!("http://{}", listener.local_addr()?);
     println!("kura-server listening on {url}");
     println!("kura-server ready {}", serde_json::to_string(&Ready { url, sync: sync_ready })?);
-    // Stopping through here, not `process::exit`, lets `syncing` drop: the goodbye on the network, and the socket removed.
     let serving = async {
         tokio::select! {
             served = axum::serve(listener, app).into_future() => served,
@@ -174,7 +163,6 @@ pub async fn run(
         }
     };
     let served = match &mut syncing {
-        // The loop outlives the server, so the second branch never wins.
         Some(syncing) => tokio::select! { served = serving => served, () = report(syncing) => Ok(()) },
         None => serving.await,
     };
@@ -182,7 +170,6 @@ pub async fn run(
     Ok(served?)
 }
 
-/// Resolves when stdin closes, which is how the Mac app says to stop. Never, when `watch` is off.
 async fn stdin_closed(watch: bool) {
     if watch {
         let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
@@ -191,7 +178,6 @@ async fn stdin_closed(watch: bool) {
     }
 }
 
-/// Prints what the pull loop reports, for as long as it runs.
 async fn report(syncing: &mut sync::Syncing) {
     while let Some(event) = syncing.next_event().await {
         match event {

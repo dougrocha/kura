@@ -10,7 +10,6 @@ hako = { git = "ssh://git@github.com/dougrocha/hako.git", rev = "b6ea976", defau
 kura-core = { path = "kura-core" }
 kura-server = { path = "kura-server" }
 mdns-sd = "0.22.1"
-# Replication core: clocks, op logs, merge types. Lives in the scuttle-db repo.
 scuttle-sync = { git = "https://github.com/dougrocha/scuttle-db", rev = "a839062" }
 
 aws-lc-rs = "1.19.0"

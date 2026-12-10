@@ -94,8 +94,6 @@ impl Thumbs {
                 (jpg_path, MediaType::Jpeg, ImageFormat::Jpeg, thumb.to_rgb8().into())
             };
 
-            // Its own temp file, so requests for the same thumbnail at once
-            // don't write into each other's.
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let temp =
                 path.with_extension(format!("tmp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));

@@ -87,7 +87,6 @@ pub struct UploadQuery {
     pub created_at: Option<String>,
 }
 
-/// `POST /imports`: add an image from a public URL.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Import {
     pub url: String,
@@ -108,7 +107,6 @@ pub struct AddTag {
     pub tag: String,
 }
 
-/// `PUT /images/{id}/captions/{source}`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaptionBody {
@@ -119,7 +117,6 @@ pub struct CaptionBody {
     pub engine: Option<String>,
 }
 
-/// `GET /search?q=`
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
     #[serde(default)]

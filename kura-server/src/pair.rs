@@ -1,28 +1,3 @@
-//! Pairing two devices with a 6-digit code.
-//!
-//! Device S runs `kura sync pair` and shows a code. On device C you type it.
-//! C connects to S's sync port over TLS, where each side sees the other's
-//! certificate but trusts neither yet. Then:
-//!
-//! 1. `POST /pair/hello`: C sends its SPAKE2 message and name; S answers with
-//!    its own. Each side turns the code and the other's message into a key. The
-//!    keys match only if both used the same code, and someone watching can't
-//!    test codes against what they saw.
-//! 2. `POST /pair/confirm`: C sends a proof: an HMAC, under that key, of both
-//!    fingerprints and both names as C saw them on its TLS connection. S checks
-//!    it against what it saw on its own, saves C, and answers with its proof.
-//!    C checks that and saves S. A wrong proof costs one try.
-//!
-//! The two proofs carry different labels, so neither side can send the other's
-//! proof back as its own. They name the certificates each side saw, so a device
-//! that passes messages between C and S, with its own certificate on each side,
-//! fails S's check. Each window has one code, lasts two minutes and allows
-//! three tries; up to eight devices can be partway through at once, and one
-//! device's exchange never touches another's.
-//!
-//! The window is opened over a Unix socket in the device folder (`kura sync
-//! pair` on S), which only this user can reach and no web page can.
-
 use std::{
     collections::HashMap,
     fmt,
@@ -61,8 +36,6 @@ pub struct Code(u32);
 
 impl Code {
     fn random() -> Self {
-        // 4,294,000,000 is the largest multiple of a million below 2^32, so
-        // rejecting draws above it keeps every code equally likely.
         loop {
             let mut bytes = [0; 4];
             aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source works");
@@ -105,14 +78,12 @@ impl FromStr for Code {
     }
 }
 
-/// Which side a proof comes from. Each signs with its own label.
 #[derive(Clone, Copy)]
 enum Side {
     Server,
     Client,
 }
 
-/// What both sides prove they agree on: the two certificates and the two names.
 fn transcript(server: Fingerprint, client: Fingerprint, server_name: &str, client_name: &str) -> Vec<u8> {
     let mut out = b"kura pairing v1".to_vec();
     out.extend_from_slice(server.as_bytes());
@@ -136,7 +107,6 @@ fn proof(key: &[u8], side: Side, transcript: &[u8]) -> String {
     hex::encode(hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), &signed(side, transcript)))
 }
 
-/// Whether `given` is the proof `side` should have sent, compared in constant time.
 fn proves(key: &[u8], side: Side, transcript: &[u8], given: &str) -> bool {
     let Ok(given) = hex::decode(given) else { return false };
     hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, key), &signed(side, transcript), &given).is_ok()
@@ -158,7 +128,6 @@ pub(crate) struct Confirm {
     proof: String,
 }
 
-/// The pairing window on the device that shows the code. Cloning shares it.
 #[derive(Clone)]
 pub(crate) struct Pairing(Arc<Inner>);
 
@@ -171,7 +140,6 @@ struct Window {
     code: Code,
     closes: Instant,
     tries_left: u8,
-    /// Each device's exchange between its hello and its confirm.
     pending: HashMap<Fingerprint, Pending>,
 }
 
@@ -186,7 +154,6 @@ impl Pairing {
         Self(Arc::new(Inner { device, window: Mutex::new(None) }))
     }
 
-    /// Opens a window with a fresh code, closing any earlier one.
     fn open(&self) -> Code {
         let code = Code::random();
         *self.lock() =
@@ -198,8 +165,6 @@ impl Pairing {
         self.0.window.lock().expect("no panics while held")
     }
 
-    /// Answers a hello. It needs an open window with tries left, but costs none:
-    /// a try is spent when a proof turns out wrong.
     fn hello(&self, caller: &Caller, hello: &Hello) -> ApiResult<Hello> {
         let mut window = self.lock();
         let open = window.as_mut().filter(|w| w.tries_left > 0 && Instant::now() < w.closes);
@@ -229,7 +194,6 @@ impl Pairing {
             *window = None;
             return Err(no_window());
         }
-        // A device with no exchange of its own changes nothing for the others.
         let Some(pending) = open.pending.remove(&caller.fingerprint) else {
             return Err(refused("bad_pairing", "pair again from the start"));
         };
@@ -250,7 +214,6 @@ impl Pairing {
             paired_at: Timestamp::now(),
             address: Some(SocketAddr::new(caller.address.ip(), pending.port.unwrap_or(SYNC_PORT)).to_string()),
         };
-        // A code is the user's say-so: it brings back a device that was removed.
         self.0.device.blocked.lift_certificate(caller.fingerprint)?;
         self.0.device.paired.add(device)?;
         Ok(Confirm { proof: proof(&pending.key, Side::Server, &seen) })
@@ -274,13 +237,11 @@ pub struct OpenedWindow {
 }
 
 impl Pairing {
-    /// Opens a window, as `POST /sync/pairing` does, and says what to type.
     pub(crate) fn open_window(&self) -> OpenedWindow {
         OpenedWindow { code: self.open().to_string(), seconds: WINDOW.as_secs() }
     }
 }
 
-/// `/pair/hello` and `/pair/confirm`, open to devices that aren't paired yet.
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(pairing: Pairing) -> Router<S> {
     Router::new().route("/pair/hello", post(hello)).route("/pair/confirm", post(confirm)).with_state(pairing)
 }
@@ -298,7 +259,6 @@ async fn confirm(
     Extension(caller): Extension<Caller>,
     Json(body): Json<Confirm>,
 ) -> ApiResult<Json<Confirm>> {
-    // Saving the new device writes a file, so it runs off the async threads.
     Ok(Json(blocking(move || pairing.confirm(&caller, &body)).await?))
 }
 
@@ -352,7 +312,6 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
     Ok(found)
 }
 
-/// A device of the user's that [`pair_over_tailnet`] found.
 #[derive(Debug, Clone)]
 pub struct Found {
     pub name: String,
@@ -382,7 +341,6 @@ pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port
     let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Some(local))?;
     kura_core::Peer::hello(&peer).await?;
     let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
-    // It may be a reinstall that was removed under its old certificate too.
     let blocked = device.blocked.clone();
     blocking(move || blocked.lift_certificate(fingerprint)).await?;
     Ok(Some(Found { name: node.name.clone(), fingerprint, node: node.id.clone(), address: remote }))
@@ -428,8 +386,6 @@ mod tests {
         let (spake, message) =
             Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
         let reply = ok(pairing.hello(&real, &Hello { spake: hex::encode(message), name: "arsene".into(), port: None }));
-        // The other device never said hello, so its confirm changes nothing, and neither
-        // does a hello from it that it never finishes.
         assert!(pairing.confirm(&other, &Confirm { proof: "00".into() }).is_err());
         let (_, junk) =
             Spake2::<Ed25519Group>::start_b(&Password::new("0"), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));

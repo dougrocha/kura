@@ -28,7 +28,6 @@ struct Captioner: Sendable {
         let box: CGRect
     }
 
-    /// Reads one frame's lines in order. Vision unless a test passes its own.
     let recognize: @Sendable (CGImage) throws -> [String]
 
     init(recognize: @escaping @Sendable (CGImage) throws -> [String] = Captioner.vision) {

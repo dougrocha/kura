@@ -216,8 +216,6 @@ async fn events(
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
-/// The events of `feed` up to its first error, which is warned about and ends
-/// the stream: the client reconnects with the last id it saw.
 fn until_failed(feed: impl Stream<Item = kura_core::Result<WatchEvent>>) -> impl Stream<Item = WatchEvent> {
     feed.take_while(|event| {
         if let Err(e) = event {

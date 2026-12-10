@@ -12,9 +12,6 @@ pub(crate) enum ApiError {
     Request { status: StatusCode, code: &'static str, message: String },
 }
 
-// No `From` impls for axum's rejection types: this blanket impl would overlap
-// them (kura-core could add `From<JsonRejection> for Error`), so rejections go
-// through `ApiError::request` instead.
 impl<E: Into<Error>> From<E> for ApiError {
     fn from(err: E) -> Self {
         Self::Core(err.into())
@@ -59,10 +56,6 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Runs `work`, which reads or writes files, off the async threads.
-///
-/// A task that panicked or was cancelled is a bug or a shutdown, not a problem
-/// with the setup, so it is an internal error.
 pub(crate) async fn blocking<T, E>(work: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, E>
 where
     T: Send + 'static,

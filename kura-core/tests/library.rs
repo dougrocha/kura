@@ -158,7 +158,6 @@ async fn destroy_refuses_while_open() {
 #[tokio::test]
 async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
     let tmp = tempfile::tempdir().unwrap();
-    // Like a real user's, the marks folder is shared by every library on the machine.
     let marks = tmp.path().join("marks");
     let paths = |root: &str| LibraryPaths { marks: marks.clone(), ..LibraryPaths::under(tmp.path().join(root)) };
     let marks_held = || std::fs::read_dir(&marks).map_or(0, Iterator::count);

@@ -30,7 +30,6 @@ async fn shown(lib: &Library) -> Vec<(String, String)> {
     v.sort();
     v
 }
-/// Three images are typed with the three suffixed forms of H's name; H and W both ask for `cat`, W newer.
 #[tokio::test]
 async fn a_typed_suffix_name_settles_in_any_order() {
     let tmp = tempfile::tempdir().unwrap();
@@ -58,7 +57,6 @@ async fn a_typed_suffix_name_settles_in_any_order() {
     p.pull_from(&d2).await.unwrap();
 }
 
-/// Rename an image to the name it is currently displayed under.
 #[tokio::test]
 async fn renaming_to_the_shown_suffixed_name_sticks() {
     let tmp = tempfile::tempdir().unwrap();

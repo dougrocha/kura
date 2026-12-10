@@ -23,7 +23,6 @@ async fn names(lib: &Library) -> Vec<String> {
     lib.list(&ImageFilter::all()).await.unwrap().iter().map(|i| i.name().to_string()).collect()
 }
 
-/// A real library behind a peer that rewrites its replies, and serves no files.
 struct Liar<'a> {
     inner: &'a Library,
     hello: fn(&mut Value),

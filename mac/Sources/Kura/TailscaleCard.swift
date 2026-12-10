@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The Server pane's Tailscale card: who this Mac is signed in as, the switch for
-/// syncing with your own devices with no code, and the address to pair one that
-/// isn't yours with a code.
 struct TailscaleSection: View {
     @State private var model: DevicesModel
     @State private var pending: Bool?
@@ -102,7 +99,6 @@ struct TailscaleSection: View {
     }
 }
 
-/// Tailscale's nine dots, on the same rounded square as the settings icons.
 struct TailscaleIcon: View {
     var size: CGFloat = 40
 
@@ -126,7 +122,6 @@ struct TailscaleIcon: View {
     }
 }
 
-/// Shows the 6-digit code to type on a device that isn't signed in to your Tailscale.
 private struct PairingCodeSheet: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
@@ -191,7 +186,6 @@ private struct PairingCodeSheet: View {
                 if remaining == 0 { return }
                 try await Task.sleep(for: .seconds(1))
                 tick += 1
-                // The other device pairs with this one, so the list is where it shows up.
                 if tick.isMultiple(of: 2) { await model.refresh() }
             }
         } catch is CancellationError {

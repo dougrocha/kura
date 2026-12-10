@@ -25,7 +25,6 @@ const MAX_SHOWN_ERROR: usize = 1000;
 pub struct HttpPeer {
     base: Url,
     client: Client,
-    /// The server certificate the last connection accepted.
     seen: Arc<Mutex<Option<Fingerprint>>>,
 }
 
@@ -43,11 +42,9 @@ impl HttpPeer {
         Self::build(address, device, tls::Pin::Exactly(fingerprint), None)
     }
 
-    /// A peer at `address` that `pin` says to trust. With `local` set, the connection
-    /// leaves from that address: for a Tailscale one, this device's own, so that if
-    /// Tailscale stops it fails, rather than reaching whoever answers that address on
-    /// a local network. WireGuard fixes which node answers a tailnet address, and
-    /// the device checks, on its side, that the caller is signed in as the same user.
+    /// With `local` set to this device's Tailscale address, the connection fails
+    /// if Tailscale stops, rather than reaching whoever answers that tailnet
+    /// address on a local network.
     pub(crate) fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
         let base = sync_url(address)?;
         let seen = Arc::new(Mutex::new(None));
@@ -68,7 +65,6 @@ impl HttpPeer {
         *self.seen.lock().expect("no panics while held")
     }
 
-    /// Posts `body` as JSON to `path` and reads the JSON reply.
     pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
         self.json(self.client.post(self.url(path)?).json(body)).await
     }
@@ -91,7 +87,6 @@ impl HttpPeer {
             if why.contains(NOT_PAIRED) {
                 Error::Sync(format!("{}: {NOT_PAIRED}; pair the two devices first", self.address()))
             } else if why.contains(NOT_THAT_DEVICE) {
-                // The device we want isn't at this address any more, so look for it elsewhere.
                 Error::Unreachable(format!("{}: {NOT_THAT_DEVICE}; its address may have changed", self.address()))
             } else if why.contains(REMOVED) {
                 Error::Sync(format!("{}: {REMOVED}; sync it again to bring it back", self.address()))
@@ -108,7 +103,6 @@ impl HttpPeer {
         })
     }
 
-    /// Sends `request` and reads the JSON reply.
     async fn json<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T> {
         let response = self.send(request).await?;
         let status = response.status();
@@ -164,7 +158,6 @@ fn not_an_address(address: &str) -> Error {
     })
 }
 
-/// `address` as a URL, and whether it names a port.
 fn parse_address(address: &str) -> Result<(Url, bool)> {
     if address.contains('/') {
         return Err(not_an_address(address));
@@ -178,7 +171,6 @@ fn parse_address(address: &str) -> Result<(Url, bool)> {
     Ok((base, port_named))
 }
 
-/// The host of `address` and the port it names, if it names one.
 pub(crate) fn host_and_port(address: &str) -> Result<(String, Option<u16>)> {
     let (base, port_named) = parse_address(address)?;
     let host = base.host_str().unwrap_or_default().to_owned();
@@ -198,8 +190,6 @@ async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>> {
     Ok(body)
 }
 
-/// A peer's error text, safe to print: control characters, newlines included, become
-/// spaces, runs of spaces collapse, and anything past [`MAX_SHOWN_ERROR`] is cut.
 fn printable(text: &str) -> String {
     let words: Vec<&str> =
         text.split(|c: char| c.is_control() || c.is_whitespace()).filter(|w| !w.is_empty()).collect();

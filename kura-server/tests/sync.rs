@@ -34,17 +34,13 @@ fn png(seed: u8) -> Vec<u8> {
     out.into_inner()
 }
 
-/// A Tailscale that says what the test tells it. Test addresses are on loopback, so
-/// "an address a tailnet hands out" is a loopback address, unless the test says otherwise.
 #[derive(Clone)]
 struct Fake(Arc<std::sync::Mutex<FakeState>>);
 
 struct FakeState {
     me: TsNode,
     peers: Vec<TsNode>,
-    /// Why Tailscale isn't running, when it isn't.
     off: Option<String>,
-    /// Whether peers' addresses count as tailnet addresses (condition 4).
     in_range: bool,
 }
 
@@ -54,7 +50,6 @@ impl Fake {
         Self(Arc::new(std::sync::Mutex::new(state)))
     }
 
-    /// A Tailscale that isn't there.
     fn off() -> Self {
         let fake = Self::new(&ts_node(1, "nobody"), &[]);
         fake.state().off = Some("Tailscale isn't installed".into());
@@ -97,7 +92,6 @@ impl Tailscale for Fake {
     }
 }
 
-/// A node of the fake tailnet, at 127.0.0.`n`, signed in as user 1.
 fn ts_node(n: u8, name: &str) -> TsNode {
     TsNode {
         id: NodeId(format!("node{n}")),
@@ -120,7 +114,6 @@ fn loopback_aliases() -> bool {
     true
 }
 
-/// A port that is free on 127.0.0.2 to 127.0.0.9: the tailnet dials every peer on its own port.
 fn shared_port() -> u16 {
     loop {
         let port = std::net::TcpListener::bind("127.0.0.2:0").unwrap().local_addr().unwrap().port();
@@ -130,16 +123,12 @@ fn shared_port() -> u16 {
     }
 }
 
-/// A library with its own device, serving sync on a free local port.
 struct Node {
     lib: Library,
     device: Arc<Device>,
     address: String,
-    /// The control socket.
     control: PathBuf,
-    /// The node's sync, which pulls from its paired devices by itself only when started with `start`.
     _syncing: Option<Syncing>,
-    /// Its view of the tailnet, and the settings file `sync.tailscale` is in.
     tailscale: Fake,
     settings: ConfigFile,
 }
@@ -162,12 +151,10 @@ impl Node {
         }
     }
 
-    /// Like [`Node::start`], but also pulling from paired devices every `every`.
     async fn start_syncing(root: &Path, every: Duration) -> Self {
         Self::start_on("127.0.0.1:0".parse().unwrap(), root, Fake::off(), every).await
     }
 
-    /// A node `me` of a tailnet with `others`, pulling every `every`, listening on `me`'s address at `port`.
     async fn on_tailnet(root: &Path, me: &TsNode, others: &[TsNode], port: u16, every: Duration) -> Self {
         let local = SocketAddr::new(me.ips[0], port);
         Self::start_on(local, root, Fake::new(me, others), every).await
@@ -176,7 +163,6 @@ impl Node {
     async fn start_on(local: SocketAddr, root: &Path, fake: Fake, every: Duration) -> Self {
         let (paths, link, tailscale, settings) = Self::open(root, fake);
         let device_dir = paths.device.clone();
-        // A node restarted on the folder and port it just left has to wait for the old one to go.
         let mut tries = 0;
         let (lib, syncing) = loop {
             let started = async {
@@ -228,12 +214,10 @@ impl Node {
         HttpPeer::connect(&other.address, &self.device).unwrap()
     }
 
-    /// A pairing code from this node's server, asked for the way `kura sync pair` does.
     async fn window(&self) -> Code {
         open_window(&self.device.dir).await.unwrap().code.parse().unwrap()
     }
 
-    /// A request on this node's control socket, the way the Mac app makes it.
     async fn control(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Control {
         let client = reqwest::Client::builder().unix_socket(self.control.as_path()).no_proxy().build().unwrap();
         let mut request = client.request(method, format!("http://kura{path}"));
@@ -308,7 +292,6 @@ async fn unpaired_devices_are_refused_both_ways() {
     let arsene = Node::start(&tmp.path().join("arsene")).await;
     arsene.trust(&mac);
 
-    // The mac never paired with arsene: it refuses arsene's requests...
     let err = arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap_err();
     let refusal = err.to_string();
     assert!(
@@ -316,11 +299,9 @@ async fn unpaired_devices_are_refused_both_ways() {
         "{refusal}"
     );
     assert!(!refusal.contains("answered 403"), "{refusal}");
-    // ...and won't send its own to arsene.
     let err = mac.lib.pull_from(&mac.to(&arsene)).await.unwrap_err();
     assert!(err.to_string().contains("isn't paired with this one"), "{err}");
 
-    // Unpairing takes effect on a server that's already running.
     mac.trust(&arsene);
     arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap();
     assert!(mac.device.paired.remove(arsene.fingerprint()).unwrap());
@@ -336,10 +317,8 @@ async fn a_stolen_certificate_without_its_key_is_refused() {
     let thief = Node::start(&tmp.path().join("thief")).await;
     mac.trust(&arsene);
 
-    // The raw client below gets an answer when it shows a real certificate and key...
     assert!(hello(&mac.address, arsene.cert(), arsene.private_key()).await.starts_with("HTTP/1.1 200"));
     assert!(hello(&mac.address, thief.cert(), thief.private_key()).await.starts_with("HTTP/1.1 403"));
-    // ...but none with arsene's certificate and the thief's key.
     let reply = hello(&mac.address, arsene.cert(), thief.private_key()).await;
     assert!(!reply.starts_with("HTTP"), "{reply}");
 }
@@ -351,7 +330,6 @@ async fn pairing_with_the_code_lets_both_devices_sync() {
     let arsene = Node::start(&tmp.path().join("arsene")).await;
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
 
-    // arsene listens on a port of its own and says so, so the mac records where it really is.
     let code = mac.window().await;
     let port = arsene.address.parse::<std::net::SocketAddr>().unwrap().port();
     assert_ne!(port, 7879);
@@ -392,30 +370,24 @@ async fn a_named_device_is_reached_only_at_its_own_certificate() {
     mac.trust(&other);
     other.trust(&mac);
 
-    // Every test device shares this machine's host name, so only the fingerprint tells them apart.
     let name = arsene.device.key.name().to_owned();
     assert!(mac.device.paired.find(&name).unwrap_err().to_string().contains("matches 2 devices"));
     let hex = arsene.fingerprint().to_string();
     let found = mac.device.paired.find(&hex[..6]).unwrap().unwrap();
     assert_eq!(found.fingerprint, arsene.fingerprint());
 
-    // The address kept for arsene now answers as the other device: refused, though it is paired too.
     mac.device.paired.set_address(arsene.fingerprint(), &other.address).unwrap();
     let stale = mac.device.paired.find(&hex[..6]).unwrap().unwrap();
     let peer = HttpPeer::connect_pinned(&stale.address.unwrap(), &mac.device, stale.fingerprint).unwrap();
     let err = mac.lib.pull_from(&peer).await.unwrap_err().to_string();
     assert!(err.contains("isn't the one you named"), "{err}");
-    // By address alone, any paired device will do.
     mac.lib.pull_from(&mac.to(&other)).await.unwrap();
 }
 
-/// `GET /sync/hello` from a bare TLS client that shows `cert` but signs with
-/// `key`, which Kura's own client would refuse to do. The reply, or nothing.
 async fn hello(address: &str, cert: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> String {
     hello_from(None, address, cert, key).await
 }
 
-/// Like [`hello`], from the local address `source`, as a device on the tailnet would come.
 async fn hello_from(
     source: Option<IpAddr>,
     address: &str,
@@ -502,7 +474,6 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     use reqwest::Method;
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    // A round an hour from now: only the first, and the one `/sync/now` asks for, happen in this test.
     let arsene = Node::start_syncing(&tmp.path().join("arsene"), Duration::from_secs(3600)).await;
     mac.trust(&arsene);
     arsene.trust(&mac);
@@ -516,12 +487,8 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "it answered before the pull was done");
 }
 
-// Tailscale: devices signed in as you find and trust each other with no code.
-
 const EVERY: Duration = Duration::from_millis(100);
 
-/// Two devices of the same user on a fake tailnet, `arsene` at 127.0.0.2 and `macbook`
-/// at 127.0.0.3, each pulling from the other, with nothing paired.
 struct Pair {
     tmp: tempfile::TempDir,
     arsene_ts: TsNode,
@@ -543,7 +510,6 @@ impl Pair {
     }
 }
 
-/// The device rows `node` lists.
 async fn rows(node: &Node) -> Vec<serde_json::Value> {
     let listed = node.control(reqwest::Method::GET, "/sync/devices", None).await;
     assert_eq!(listed.status, 200, "{}", listed.body);
@@ -563,7 +529,6 @@ async fn each_of_the_eight_conditions_broken_alone_refuses() {
     let accepted = |reply: String| reply.starts_with("HTTP/1.1 200");
     assert!(accepted(hello().await), "the baseline is accepted");
 
-    // 1. sync over Tailscale is on, as the Mac app's switch sets it
     let tailscale = |on: bool| {
         macbook.control(reqwest::Method::PUT, "/sync/settings", Some(serde_json::json!({ "tailscale": on })))
     };
@@ -572,50 +537,42 @@ async fn each_of_the_eight_conditions_broken_alone_refuses() {
     assert_eq!(tailscale(true).await.status, 200);
     assert!(accepted(hello().await));
 
-    // 2. Tailscale is running
     state().off = Some("Tailscale is turned off".into());
     assert!(!accepted(hello().await), "2");
     state().off = None;
     assert!(accepted(hello().await));
 
-    // 3. the connection came in on one of this device's Tailscale addresses
     let ips = std::mem::replace(&mut state().me.ips, vec!["127.0.0.9".parse().unwrap()]);
     assert!(!accepted(hello().await), "3");
     state().me.ips = ips;
     assert!(accepted(hello().await));
 
-    // 4. the caller's address is one a tailnet hands out
     state().in_range = false;
     assert!(!accepted(hello().await), "4");
     state().in_range = true;
     assert!(accepted(hello().await));
 
-    // 5. the caller is signed in as the same user
     macbook.tailscale.peer("arsene", |p| p.user = UserId(2));
     assert!(!accepted(hello().await), "5");
     macbook.tailscale.peer("arsene", |p| p.user = UserId(1));
     assert!(accepted(hello().await));
 
-    // 6. it isn't a tagged node
     macbook.tailscale.peer("arsene", |p| p.tagged = true);
     assert!(!accepted(hello().await), "6");
     macbook.tailscale.peer("arsene", |p| p.tagged = false);
     assert!(accepted(hello().await));
 
-    // 7. it isn't this device (another account on this machine)
     let me = state().me.id.clone();
     macbook.tailscale.peer("arsene", |p| p.id = me);
     assert!(!accepted(hello().await), "7");
     macbook.tailscale.peer("arsene", |p| p.id = pair.arsene_ts.id.clone());
     assert!(accepted(hello().await));
 
-    // Tailscale not knowing the address at all refuses too.
     let known = state().peers.pop().unwrap();
     assert!(!accepted(hello().await), "unknown to whois");
     state().peers.push(known);
     assert!(accepted(hello().await));
 
-    // 8. neither its certificate nor its node was removed
     let blocked = |fingerprint, node| kura_server::device::Blocked {
         fingerprint,
         node,
@@ -633,8 +590,6 @@ async fn each_of_the_eight_conditions_broken_alone_refuses() {
     assert!(accepted(hello().await));
 }
 
-/// Removing a device seen only over Tailscale blocks its node as well, so a reinstall
-/// with a new certificate on that node stays out.
 #[tokio::test]
 async fn removing_a_tailscale_device_blocks_its_node_too() {
     if !loopback_aliases() {
@@ -650,7 +605,6 @@ async fn removing_a_tailscale_device_blocks_its_node_too() {
         hello_from(Some(pair.arsene_ts.ips[0]), &macbook.address, cert, key).await
     };
     assert!(hello().await.starts_with("HTTP/1.1 200"), "Tailscale vouches for any certificate on arsene's node");
-    // A round, so the macbook has seen arsene over Tailscale.
     assert_eq!(macbook.control(Method::POST, "/sync/now", None).await.status, 200);
 
     let gone = format!("/sync/devices/{}", arsene.fingerprint());
@@ -680,19 +634,15 @@ async fn syncing_again_without_a_code_works_only_for_your_own_devices() {
         let refused = pair.macbook.control(Method::POST, "/sync/pair", pair_with(needs_a_code)).await;
         assert_eq!((refused.status, refused.body["code"].as_str()), (409, Some("code_needed")), "{needs_a_code}");
     }
-    // A blank code is no code.
     let blank = serde_json::json!({ "address": "stranger", "code": "  " });
     assert_eq!(pair.macbook.control(Method::POST, "/sync/pair", Some(blank)).await.status, 409);
-    // A bad address is a 400, not a request for a code.
     assert_eq!(pair.macbook.control(Method::POST, "/sync/pair", pair_with("not an address")).await.status, 400);
 
     let ok = pair.macbook.control(Method::POST, "/sync/pair", pair_with("ARSENE")).await;
     assert_eq!(ok.status, 200, "{}", ok.body);
     assert_eq!(ok.body["name"], "arsene");
-    // By its address, too.
     let ok = pair.macbook.control(Method::POST, "/sync/pair", pair_with("127.0.0.2")).await;
     assert_eq!(ok.status, 200, "{}", ok.body);
-    // With Tailscale off, nothing is vouched for.
     pair.macbook.settings.set("sync.tailscale", "false").unwrap();
     let off = pair.macbook.control(Method::POST, "/sync/pair", pair_with("arsene")).await;
     assert_eq!(off.status, 409);
@@ -716,7 +666,6 @@ async fn removing_a_code_pair_blocks_it_until_it_is_paired_with_a_code_again() {
     let [row] = rows(&arsene).await.try_into().unwrap();
     assert_eq!(row["blocked"], true);
 
-    // A code is the user's say-so: the block goes, and the pairing is back.
     let code = mac.window().await;
     pair_with(&mac.address, &arsene.device, code, None).await.unwrap();
     assert!(arsene.device.blocked.list().unwrap().is_empty());

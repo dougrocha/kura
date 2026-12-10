@@ -40,8 +40,6 @@ impl CaptionValue {
     }
 }
 
-/// A known media type, or a legacy library's lowercase alphanumeric extension: never
-/// anything that could reach outside the pictures folder as part of a file name.
 fn valid_extension(extension: &str) -> bool {
     MediaType::from_extension(extension).is_ok()
         || (1..=8).contains(&extension.len()) && extension.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
@@ -113,9 +111,6 @@ impl ImageDoc {
         })
     }
 
-    /// Edits that set again every field whose current value carries one of `stamps`.
-    /// Recording them changes no value here; it only gives those values new stamps
-    /// from this library, so they travel as its ops.
     pub(crate) fn reassert(&self, image: &ImageHash, stamps: &std::collections::BTreeSet<Stamp>) -> Vec<Edit> {
         let ours = |stamp: Stamp| stamps.contains(&stamp);
         let mut edits = Vec::new();
@@ -312,10 +307,6 @@ mod tests {
         assert!(serde_json::from_str::<Edit>(r#"{"kind":"delete","image":"../etc"}"#).is_err());
     }
 
-    /// `store/sync.rs` finds docs with SQL `json_extract` paths into the stored JSON
-    /// (`$.name.value`, `$.present.value`), which sqlx can't check against this struct. A
-    /// renamed field, or a change to how `Lww` serializes, must fail here instead of
-    /// leaving name clashes and missing files undetected.
     #[test]
     fn the_stored_doc_has_the_paths_the_sql_reads() {
         let json = serde_json::to_value(add("cat", 100, MAC)).unwrap();

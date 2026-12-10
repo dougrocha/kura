@@ -145,8 +145,6 @@ impl Layout {
         Ok(scan)
     }
 
-    /// Hard-link every stored picture into `dir`, so a backup of the database
-    /// keeps the files its rows point at after a sync removes them.
     pub(crate) async fn link_images_into(&self, dir: &Path) -> Result<()> {
         let stored = self.scan().await?.stored;
         let dir = dir.to_owned();

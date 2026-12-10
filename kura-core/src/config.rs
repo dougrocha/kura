@@ -112,7 +112,6 @@ impl ConfigFile {
         if let Some(value) = self.bool_at(&doc, "mac.relaunch_when_hidden")? {
             config.relaunch_when_hidden = value;
         }
-        // Read by the sync settings, not here; checked so a bad value fails the load.
         self.bool_at(&doc, "sync.tailscale")?;
         Ok(config)
     }

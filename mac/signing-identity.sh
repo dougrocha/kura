@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Makes "Kura Local Signing", a self-signed code-signing certificate in the
-# login keychain, once. bundle.sh signs with it when it exists. macOS ties the
-# firewall's "accept incoming connections" and the Local Network permission to
-# the signing identity: with an ad-hoc signature every build is a new app and
-# asks again, while this certificate stays the same from build to build.
+# macOS ties the firewall's "accept incoming connections" and the Local Network
+# permission to the signing identity: with an ad-hoc signature every build is a
+# new app and asks again.
 set -euo pipefail
 name="Kura Local Signing"
 keychain="$HOME/Library/Keychains/login.keychain-db"
