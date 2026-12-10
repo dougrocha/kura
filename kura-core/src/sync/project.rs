@@ -8,7 +8,7 @@ use crate::{
     changes::ChangeKind,
     error::{Result, internal},
     model::{ImageHash, ImageName},
-    store::{Query, WriteTx, files::Layout},
+    store::{Query, Tx, files::Layout},
 };
 
 #[derive(Debug, Default)]
@@ -17,7 +17,7 @@ pub(crate) struct Projected {
     pub(crate) dropped: Vec<(ImageHash, String)>,
 }
 
-pub(crate) async fn project(tx: &mut WriteTx, layout: &Layout, hash: &ImageHash, doc: &ImageDoc) -> Result<Projected> {
+pub(crate) async fn project(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc: &ImageDoc) -> Result<Projected> {
     let current = row(tx, hash).await?;
     let view = match doc.view() {
         Some(view) if current.is_some() || has_file(layout, hash, &view.fixed.extension).await => Some(view),
@@ -78,8 +78,8 @@ pub(crate) async fn project(tx: &mut WriteTx, layout: &Layout, hash: &ImageHash,
     Ok(out)
 }
 
-async fn row(tx: &mut WriteTx, hash: &ImageHash) -> Result<Option<crate::model::Image>> {
-    Ok(tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.pop())
+async fn row(tx: &mut Tx, hash: &ImageHash) -> Result<Option<crate::model::Image>> {
+    Ok(tx.images(Query::by_hash(hash)).await?.pop())
 }
 
 async fn has_file(layout: &Layout, hash: &ImageHash, extension: &str) -> bool {
@@ -87,7 +87,7 @@ async fn has_file(layout: &Layout, hash: &ImageHash, extension: &str) -> bool {
 }
 
 async fn sync_captions(
-    tx: &mut WriteTx,
+    tx: &mut Tx,
     hash: &ImageHash,
     ocr: Option<&CaptionValue>,
     manual: Option<&CaptionValue>,
@@ -125,12 +125,7 @@ const MAX_SETTLES: usize = 10_000;
 
 /// Give every image asking for a name in `queue` the name the docs say it shows,
 /// moving aside any image of another clash that holds one of those names.
-async fn settle(
-    tx: &mut WriteTx,
-    layout: &Layout,
-    mut queue: Vec<ImageName>,
-    quiet: Option<&ImageHash>,
-) -> Result<bool> {
+async fn settle(tx: &mut Tx, layout: &Layout, mut queue: Vec<ImageName>, quiet: Option<&ImageHash>) -> Result<bool> {
     let mut done = BTreeSet::new();
     let mut before: BTreeMap<ImageHash, ImageName> = BTreeMap::new();
     for _ in 0..MAX_SETTLES {
@@ -185,7 +180,7 @@ async fn settle(
 /// The name each visible image asking for `group` shows. The one whose name has the
 /// highest (stamp, hash) shows it, and the others show it with a suffix of their hash.
 /// It depends on the docs alone, so every device settles a clash the same way.
-async fn shown_names(tx: &mut WriteTx, layout: &Layout, group: &ImageName) -> Result<Vec<(ImageHash, ImageName)>> {
+async fn shown_names(tx: &mut Tx, layout: &Layout, group: &ImageName) -> Result<Vec<(ImageHash, ImageName)>> {
     let mut claimants: Vec<(ImageHash, Lww<ImageName>)> = Vec::new();
     for (hash, doc) in tx.docs_wanting(group.as_str()).await? {
         if visible(tx, layout, &hash, &doc).await?
@@ -208,7 +203,7 @@ async fn shown_names(tx: &mut WriteTx, layout: &Layout, group: &ImageName) -> Re
 /// `name-<hash prefix>`, with the shortest prefix no other loser of the clash
 /// shares, skipping names a visible image asks for.
 async fn suffixed(
-    tx: &mut WriteTx,
+    tx: &mut Tx,
     layout: &Layout,
     name: &ImageName,
     hash: &ImageHash,
@@ -235,7 +230,7 @@ async fn suffixed(
     }
 }
 
-async fn asked_for(tx: &mut WriteTx, layout: &Layout, name: &ImageName) -> Result<bool> {
+async fn asked_for(tx: &mut Tx, layout: &Layout, name: &ImageName) -> Result<bool> {
     for (hash, doc) in tx.docs_wanting(name.as_str()).await? {
         if visible(tx, layout, &hash, &doc).await? {
             return Ok(true);
@@ -244,7 +239,7 @@ async fn asked_for(tx: &mut WriteTx, layout: &Layout, name: &ImageName) -> Resul
     Ok(false)
 }
 
-async fn visible(tx: &mut WriteTx, layout: &Layout, hash: &ImageHash, doc: &ImageDoc) -> Result<bool> {
+async fn visible(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc: &ImageDoc) -> Result<bool> {
     let Some(view) = doc.view() else { return Ok(false) };
     Ok(row(tx, hash).await?.is_some() || has_file(layout, hash, &view.fixed.extension).await)
 }

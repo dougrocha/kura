@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scuttle_sync::{Head, LogParts, Op, ReplicaId, RunParts, Stamp, VersionVector};
 
-use super::WriteTx;
+use super::Tx;
 use crate::{
     error::{Result, ResultExt, internal},
     model::ImageHash,
@@ -20,6 +20,18 @@ fn parse<T: std::str::FromStr<Err = scuttle_sync::ParseError>>(s: &str) -> Resul
     s.parse().map_err(|e: scuttle_sync::ParseError| internal("reading sync data", e.to_string()))
 }
 
+fn decode_doc(json: &str) -> Result<ImageDoc> {
+    serde_json::from_str(json).internal("decoding image doc")
+}
+
+fn doc_row(hash: String, json: &str) -> Result<(ImageHash, ImageDoc)> {
+    Ok((ImageHash::from_row(hash), decode_doc(json)?))
+}
+
+fn op_row(origin: ReplicaId, seq: i64, stamp: &str, prev: &str, body: String) -> Result<Op<RawEdit>> {
+    Ok(Op { origin, seq: self::seq(seq), stamp: parse(stamp)?, prev: parse(prev)?, body: RawEdit::from_stored(body)? })
+}
+
 fn seq(n: i64) -> u64 {
     n.unsigned_abs()
 }
@@ -28,7 +40,7 @@ fn int(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-impl WriteTx {
+impl Tx {
     pub(crate) async fn replica(&mut self) -> Result<Option<ReplicaRow>> {
         let row =
             sqlx::query!(r#"SELECT id AS "id!", clock AS "clock!", restored AS "restored!: bool" FROM sync_replica"#)
@@ -65,9 +77,7 @@ impl WriteTx {
         .await
         .internal("loading log head")?;
         if let Some(o) = op {
-            let body = RawEdit::from_stored(o.body)?;
-            let op = Op { origin, seq: seq(o.seq), stamp: parse(&o.stamp)?, prev: parse(&o.prev)?, body };
-            return Ok(Some(op.head()));
+            return Ok(Some(op_row(origin, o.seq, &o.stamp, &o.prev, o.body)?.head()));
         }
         let base = sqlx::query!(
             r#"SELECT base_seq AS "seq!: i64", base_stamp AS "stamp!", base_content AS "content!"
@@ -121,8 +131,7 @@ impl WriteTx {
         }
         for o in ops {
             let origin: ReplicaId = parse(&o.origin)?;
-            let body = RawEdit::from_stored(o.body)?;
-            let op = Op { origin, seq: seq(o.seq), stamp: parse(&o.stamp)?, prev: parse(&o.prev)?, body };
+            let op = op_row(origin, o.seq, &o.stamp, &o.prev, o.body)?;
             runs.entry(origin).or_insert_with(|| RunParts { origin, base: None, ops: Vec::new() }).ops.push(op);
         }
         Ok(LogParts { me: replica.me, restored: replica.restored, runs: runs.into_values().collect() })
@@ -185,7 +194,7 @@ impl WriteTx {
             .fetch_optional(&mut *self.tx)
             .await
             .internal("loading image doc")?;
-        doc.map(|d| serde_json::from_str(&d).internal("decoding image doc")).transpose()
+        doc.as_deref().map(decode_doc).transpose()
     }
 
     pub(crate) async fn put_doc(&mut self, hash: &ImageHash, doc: &ImageDoc) -> Result<()> {
@@ -207,9 +216,7 @@ impl WriteTx {
             .fetch_all(&mut *self.tx)
             .await
             .internal("loading image docs")?;
-        rows.into_iter()
-            .map(|r| Ok((ImageHash::from_row(r.hash), serde_json::from_str(&r.doc).internal("decoding image doc")?)))
-            .collect()
+        rows.into_iter().map(|r| doc_row(r.hash, &r.doc)).collect()
     }
 
     pub(crate) async fn docs_wanting(&mut self, name: &str) -> Result<Vec<(ImageHash, ImageDoc)>> {
@@ -221,9 +228,7 @@ impl WriteTx {
         .fetch_all(&mut *self.tx)
         .await
         .internal("finding images by name")?;
-        rows.into_iter()
-            .map(|r| Ok((ImageHash::from_row(r.hash), serde_json::from_str(&r.doc).internal("decoding image doc")?)))
-            .collect()
+        rows.into_iter().map(|r| doc_row(r.hash, &r.doc)).collect()
     }
 
     pub(crate) async fn name_claimed(&mut self, name: &str, except: &ImageHash) -> Result<bool> {
@@ -267,9 +272,7 @@ impl WriteTx {
         .fetch_all(&mut *self.tx)
         .await
         .internal("finding missing files")?;
-        rows.into_iter()
-            .map(|r| Ok((ImageHash::from_row(r.hash), serde_json::from_str(&r.doc).internal("decoding image doc")?)))
-            .collect()
+        rows.into_iter().map(|r| doc_row(r.hash, &r.doc)).collect()
     }
 
     pub(crate) async fn caption_rows(
@@ -309,33 +312,22 @@ impl WriteTx {
         Ok(())
     }
 
-    pub(crate) async fn queue_reassert(&mut self, image: &ImageHash, stamp: Stamp) -> Result<()> {
-        let (image, stamp) = (image.as_str(), stamp.to_string());
-        sqlx::query!("INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)", image, stamp)
-            .execute(&mut *self.tx)
-            .await
-            .internal("queueing an edit to re-send")?;
-        Ok(())
-    }
-
     /// Queue every value in the docs that `origin` stamped and that `keep` doesn't
     /// rule out, to be re-sent unless something later shows the value travels anyway.
     pub(crate) async fn queue_values_of(&mut self, origin: ReplicaId, keep: impl Fn(Stamp) -> bool) -> Result<()> {
         for (image, doc) in self.all_docs().await? {
             for stamp in doc.stamps().filter(|s| s.replica() == origin && keep(*s)) {
-                self.queue_reassert(&image, stamp).await?;
+                let (image, stamp) = (image.as_str(), stamp.to_string());
+                sqlx::query!("INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)", image, stamp)
+                    .execute(&mut *self.tx)
+                    .await
+                    .internal("queueing an edit to re-send")?;
             }
         }
         Ok(())
     }
 
     pub(crate) async fn take_reassert(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
-        let out = self.reassert_queue().await?;
-        sqlx::query!("DELETE FROM sync_reassert").execute(&mut *self.tx).await.internal("clearing edits to re-send")?;
-        Ok(out)
-    }
-
-    async fn reassert_queue(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
         let rows = sqlx::query!(r#"SELECT image_hash AS "image!", stamp AS "stamp!" FROM sync_reassert"#)
             .fetch_all(&mut *self.tx)
             .await
@@ -345,6 +337,7 @@ impl WriteTx {
             let image = ImageHash::from_row(row.image);
             out.entry(image).or_default().insert(parse(&row.stamp)?);
         }
+        sqlx::query!("DELETE FROM sync_reassert").execute(&mut *self.tx).await.internal("clearing edits to re-send")?;
         Ok(out)
     }
 

@@ -12,7 +12,7 @@ use serde_json::value::RawValue;
 
 pub(crate) use doc::{CaptionValue, Edit, ImageDoc};
 pub(crate) use marker::Marks;
-pub(crate) use record::{Recorded, record_local};
+pub(crate) use record::record_local;
 
 use crate::{
     error::{Error, Result, ResultExt},
