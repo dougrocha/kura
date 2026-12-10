@@ -205,7 +205,20 @@ impl Library {
 
         let mut tx = self.store().begin_write().await?;
         let promoted = self.promote_all(staged, report).await?;
-        match self.apply_ops(&mut tx, ops, report).await {
+        let applied = self.apply_ops(&mut tx, ops, report).await;
+        self.settle(tx, applied, promoted).await
+    }
+
+    /// Commit what `applied` did in `tx`, then collect the files it dropped and the
+    /// `promoted` ones nothing references any more. If it failed, roll it back and
+    /// collect the promoted files, which no row will claim now.
+    async fn settle(
+        &self,
+        tx: Tx,
+        applied: Result<Vec<(ImageHash, String)>>,
+        promoted: Vec<(ImageHash, String)>,
+    ) -> Result<()> {
+        match applied {
             Ok(dropped) => {
                 tx.commit().await?;
                 self.tidy(dropped, promoted).await;
@@ -287,10 +300,7 @@ impl Library {
     }
 
     async fn fetch_waiting(&self, peer: &impl Peer, report: &mut PullReport) -> Result<()> {
-        let waiting = {
-            let mut tx = self.store().begin_write().await?;
-            tx.waiting_for_files().await?
-        };
+        let waiting = self.store().begin_read().await?.waiting_for_files().await?;
         let mut found = Vec::new();
         for (hash, doc) in waiting {
             let Some(extension) = doc.fixed.as_ref().map(|f| f.extension.clone()) else { continue };
@@ -304,14 +314,16 @@ impl Library {
 
         let mut tx = self.store().begin_write().await?;
         let promoted = self.promote_all(found, report).await?;
-        for (hash, _) in &promoted {
-            if let Some(doc) = tx.doc(hash).await? {
-                record::project(&mut tx, self.layout(), hash, &doc).await?;
+        let projected = async {
+            for (hash, _) in &promoted {
+                if let Some(doc) = tx.doc(hash).await? {
+                    record::project(&mut tx, self.layout(), hash, &doc).await?;
+                }
             }
+            Ok(Vec::new())
         }
-        tx.commit().await?;
-        self.tidy(Vec::new(), promoted).await;
-        Ok(())
+        .await;
+        self.settle(tx, projected, promoted).await
     }
 
     /// The peer's ops of `origin` from just past `base`, or `None` if they can't be
