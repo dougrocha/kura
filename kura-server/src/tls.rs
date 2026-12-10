@@ -214,6 +214,21 @@ impl ClientCertVerifier for AnyClient {
     }
 }
 
+/// Runs `read`, which reads a file, from a rustls callback. The callback is
+/// synchronous and runs inside the handshake future, so it can't await
+/// `spawn_blocking`. Instead the worker tells the runtime it is about to block,
+/// and the runtime moves the tasks queued on it to another thread first. That
+/// needs a multi-threaded runtime, which every `kura` process runs on. On any
+/// other (a single-threaded test runtime, or none, as in a one-shot command)
+/// there is nowhere to hand off to, so it runs in place.
+fn may_block<T>(read: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == RuntimeFlavor::MultiThread => tokio::task::block_in_place(read),
+        _ => read(),
+    }
+}
+
 #[derive(Debug)]
 struct PinnedServer {
     pin: Pin,
@@ -234,14 +249,14 @@ impl ServerCertVerifier for PinnedServer {
         let wrong = |why: &str| Err(TlsError::General(why.to_owned()));
         let mut seen = self.seen.lock().expect("no panics while held");
         match &self.pin {
-            Pin::Paired(paired) => match paired.trusts(fingerprint) {
+            Pin::Paired(paired) => match may_block(|| paired.trusts(fingerprint)) {
                 Ok(true) => *seen = Some(fingerprint),
                 Ok(false) => return wrong(NOT_PAIRED),
                 Err(e) => return wrong(&e.to_string()),
             },
             Pin::Exactly(wanted) if *wanted == fingerprint => *seen = Some(fingerprint),
             Pin::Exactly(_) => return wrong(NOT_THAT_DEVICE),
-            Pin::Tailnet(blocked) => match blocked.blocks(fingerprint, None) {
+            Pin::Tailnet(blocked) => match may_block(|| blocked.blocks(fingerprint, None)) {
                 Ok(false) => *seen = Some(fingerprint),
                 Ok(true) => return wrong(REMOVED),
                 Err(e) => return wrong(&e.to_string()),

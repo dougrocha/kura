@@ -106,7 +106,7 @@ pub enum TailscaleState {
 }
 
 async fn tailscale_view(ctx: &Context) -> TailscaleView {
-    let enabled = ctx.link.enabled();
+    let enabled = ctx.link.is_enabled().await;
     let state = match ctx.link.status().await {
         Tailnet::Running { me, login, .. } => TailscaleState::SignedIn {
             address: format!("{}:{}", me.name, ctx.status.port()),
@@ -151,7 +151,7 @@ pub struct Rows {
 async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     let device = ctx.device.clone();
     let (paired, blocked) = blocking(move || Ok::<_, Error>((device.paired.list()?, device.blocked.list()?))).await?;
-    Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.enabled()) }))
+    Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.is_enabled().await) }))
 }
 
 /// Every device `status` knows, for `GET /sync/devices` and `kura sync devices`:

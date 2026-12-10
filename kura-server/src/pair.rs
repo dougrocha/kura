@@ -369,7 +369,7 @@ pub struct Found {
 /// `port` is the one to dial when the address names none.
 pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<Option<Found>> {
     let (host, named_port) = host_and_port(address)?;
-    if !link.enabled() {
+    if !link.is_enabled().await {
         return Ok(None);
     }
     let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(None) };

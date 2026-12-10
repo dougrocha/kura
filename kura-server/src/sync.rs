@@ -22,6 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures::{StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
 use kura_core::{Hello, ImageHash, Library, PullReply, PullReport, PullRequest};
 use tokio::{
@@ -34,7 +35,7 @@ use crate::{
     HttpPeer, SYNC_PORT, control,
     device::{self, Blocked, Device, Fingerprint, PairedDevice},
     discover::{self, Discovery},
-    error::{ApiError, ApiResult},
+    error::{ApiError, ApiResult, blocking},
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
@@ -49,6 +50,8 @@ pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPEC
 pub const DEFAULT_EVERY: Duration = Duration::from_secs(60);
 
 const FIND_TIMEOUT: Duration = Duration::from_secs(3);
+/// How many of the user's Tailscale devices one round pulls from at a time.
+const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 /// The longest [`SyncStatus::sync_now`] waits for its round.
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
@@ -112,6 +115,8 @@ pub struct Syncing {
     pub address: SocketAddr,
     /// The control socket in the device folder.
     pub control: PathBuf,
+    /// The file `control` was when this made it, so it removes only that one.
+    control_file: FileId,
     ctx: Arc<Context>,
     events: broadcast::Receiver<SyncEvent>,
     /// The tasks serving the sync port and the control socket, and the pull loop.
@@ -164,8 +169,25 @@ impl Drop for Syncing {
         for task in &self.tasks {
             task.abort();
         }
-        let _ = fs::remove_file(&self.control);
+        // Only the socket this made: a device folder that was taken over
+        // since has another's, which isn't this one's to remove.
+        if file_id(&self.control).is_ok_and(|now| now == self.control_file) {
+            let _ = fs::remove_file(&self.control);
+        }
     }
+}
+
+/// Which file a path was: unlike the path, it tells two sockets with the same name apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+fn file_id(path: &std::path::Path) -> io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path)?;
+    Ok(FileId { dev: meta.dev(), ino: meta.ino() })
 }
 
 /// Starts everything sync needs for `library`, as the device kept in
@@ -445,13 +467,10 @@ pub async fn listen(
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
 
     let socket = std::path::absolute(device::socket_path(&device.dir)).map_err(|e| socket_error(&device.dir, e))?;
-    // A socket file left by an earlier run would refuse the bind.
-    match fs::remove_file(&socket) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(socket_error(&socket, e)),
-    }
-    let control = UnixListener::bind(&socket).map_err(|e| socket_error(&socket, e))?;
+    let dir = device.dir.clone();
+    let claimed = socket.clone();
+    let (control, control_file) = blocking(move || claim_socket(&dir, &claimed)).await?;
+    let control = UnixListener::from_std(control).map_err(|e| socket_error(&socket, e))?;
 
     let ctx = Context::new(device, link, SyncStatus::listening_on(local.port()), discovery);
     let app = router(ctx.clone()).merge(pair::router(ctx.pairing.clone())).with_state(library);
@@ -465,11 +484,43 @@ pub async fn listen(
     Ok(Syncing {
         address: local,
         control: socket,
+        control_file,
         events: ctx.status.events(),
         ctx,
         tasks: vec![serving.abort_handle(), controlling.abort_handle()],
         not_announced: None,
     })
+}
+
+/// Binds the control socket `socket` of the device folder `dir`. A socket left
+/// by a run that crashed refuses connections and is replaced; one that answers
+/// belongs to a sync server still running on this folder, which is left alone.
+/// The folder's lock is held throughout, so two starting together can't each
+/// remove the other's socket.
+fn claim_socket(
+    dir: &std::path::Path,
+    socket: &std::path::Path,
+) -> kura_core::Result<(std::os::unix::net::UnixListener, FileId)> {
+    let _lock = device::lock(dir)?;
+    match std::os::unix::net::UnixStream::connect(socket) {
+        Ok(_) => {
+            return Err(kura_core::Error::Setup(format!(
+                "another sync server is already running with this device folder (it answers on {})",
+                socket.display()
+            )));
+        }
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {}
+        Err(e) => return Err(socket_error(socket, e)),
+    }
+    match fs::remove_file(socket) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(socket_error(socket, e)),
+    }
+    let control = std::os::unix::net::UnixListener::bind(socket).map_err(|e| socket_error(socket, e))?;
+    control.set_nonblocking(true).map_err(|e| socket_error(socket, e))?;
+    let id = file_id(socket).map_err(|e| socket_error(socket, e))?;
+    Ok((control, id))
 }
 
 fn bind_error(address: SocketAddr, e: io::Error) -> kura_core::Error {
@@ -496,7 +547,9 @@ async fn require_trusted(
     request: Request,
     next: Next,
 ) -> Response {
-    match ctx.device.trust(&caller, ctx.link.enabled()) {
+    // Trust reads paired.json, blocked.json and the config file.
+    let (device, link, who) = (ctx.device.clone(), ctx.link.clone(), caller.clone());
+    match blocking(move || device.trust(&who, link.enabled())).await {
         Ok(Some(_)) => next.run(request).await,
         // The caller isn't trusted, so its name is unknown: its fingerprint stands in.
         Ok(None) => ApiError::request(
@@ -567,7 +620,9 @@ pub async fn pull_device(
         Ok(Some(nearby)) if Some(&nearby.address) != them.address.as_ref() => {
             let peer = HttpPeer::connect_pinned(&nearby.address, device, them.fingerprint)?;
             let report = pull_peer(library, &peer, repair).await?;
-            device.paired.set_address(them.fingerprint, &nearby.address)?;
+            // It takes the device lock, which another process may hold.
+            let (paired, fingerprint, address) = (device.paired.clone(), them.fingerprint, nearby.address.clone());
+            blocking(move || paired.set_address(fingerprint, &address)).await?;
             Ok((report, nearby.address))
         }
         _ => Err(kept_error),
@@ -613,13 +668,15 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
 /// reached that way; `asked` tries even those backing off.
 async fn round(library: &Library, ctx: &Context, asked: bool) {
     let Context { device, status, discovery, .. } = ctx;
-    let (paired, blocked) = match (device.paired.list(), device.blocked.list()) {
-        (Ok(paired), Ok(blocked)) => (paired, blocked),
-        (Err(e), _) | (_, Err(e)) => {
-            kura_core::warn(format!("can't read the paired devices: {e}"));
-            return;
-        }
-    };
+    let lists = device.clone();
+    let (paired, blocked) =
+        match blocking(move || Ok::<_, kura_core::Error>((lists.paired.list()?, lists.blocked.list()?))).await {
+            Ok(lists) => lists,
+            Err(e) => {
+                kura_core::warn(format!("can't read the paired devices: {e}"));
+                return;
+            }
+        };
     status.keep_only(&paired, &blocked);
     let reached = pull_over_tailnet(library, ctx, &paired, &blocked, asked).await;
     for them in &paired {
@@ -663,7 +720,7 @@ async fn pull_over_tailnet(
 ) -> HashSet<Fingerprint> {
     let Context { device, link, status, .. } = ctx;
     let mut reached = HashSet::new();
-    if !link.enabled() {
+    if !link.is_enabled().await {
         return reached;
     }
     let state = link.status().await;
@@ -679,16 +736,31 @@ async fn pull_over_tailnet(
     let name = |fingerprint: Fingerprint, node: &Node| {
         paired.iter().find(|d| d.fingerprint == fingerprint).map_or(node.name.clone(), |d| d.name.clone())
     };
-    for node in peers.iter().filter(|n| n.online && tailnet::is_mine(&me, n) && !removed(n)) {
-        if !asked && !status.node_due(&node.id, Instant::now()) {
-            continue;
+    let mut targets = Vec::new();
+    for node in &peers {
+        let wanted = node.online && tailnet::is_mine(&me, node) && !removed(node);
+        if wanted
+            && (asked || status.node_due(&node.id, Instant::now()))
+            && let Some((remote, local)) = tailnet::route(&me, node, status.port())
+        {
+            targets.push((node, remote.to_string(), local));
         }
-        let Some((remote, local)) = tailnet::route(&me, node, status.port()) else { continue };
-        let address = remote.to_string();
-        let pulled = match HttpPeer::build(&address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
-            Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
-            Err(e) => (Err(e), None),
-        };
+    }
+    // Pulled at once: one that never answers holds up its pull for the connect
+    // timeout, and a round that waited for each in turn would outlast what
+    // `sync_now` waits for. What each pull found is noted here, one at a time.
+    let mut waiting = targets.into_iter();
+    let mut pulls = FuturesUnordered::new();
+    loop {
+        while pulls.len() < PULLS_AT_ONCE
+            && let Some((node, address, local)) = waiting.next()
+        {
+            pulls.push(async move {
+                let pulled = pull_node(library, device, &address, local).await;
+                (node, address, pulled)
+            });
+        }
+        let Some((node, address, pulled)) = pulls.next().await else { break };
         match pulled {
             (Ok(report), Some(fingerprint)) => {
                 status.node_reached(&node.id);
@@ -714,6 +786,20 @@ async fn pull_over_tailnet(
         }
     }
     reached
+}
+
+/// Pulls from the Tailscale node at `address`, leaving from `local`; with the
+/// certificate it showed, if it got that far.
+async fn pull_node(
+    library: &Library,
+    device: &Device,
+    address: &str,
+    local: IpAddr,
+) -> (kura_core::Result<PullReport>, Option<Fingerprint>) {
+    match HttpPeer::build(address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
+        Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
+        Err(e) => (Err(e), None),
+    }
 }
 
 /// What went wrong, for a person: a sync error without the "sync failed: " all of them start with.
@@ -759,6 +845,7 @@ mod tests {
     use kura_core::LibraryPaths;
 
     use super::*;
+    use crate::tailnet::{Tailscale, UserId};
 
     /// A library and device in `root`, paired with a second device that nothing listens for.
     async fn node_with_dead_peer(root: &std::path::Path) -> (Library, Arc<Device>, Fingerprint) {
@@ -775,6 +862,272 @@ mod tests {
         };
         device.paired.add(peer).unwrap();
         (library, device, fingerprint)
+    }
+
+    /// Starts sync on `library` as the device kept in `dir`, on any port.
+    async fn listen_as(dir: &std::path::Path, library: &Library) -> kura_core::Result<Syncing> {
+        let device = Arc::new(Device::open(dir).unwrap());
+        let settings = kura_core::ConfigFile::at(dir.join("config.toml"));
+        let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
+        listen(local, device, library.clone(), None, Link::real(settings)).await
+    }
+
+    async fn answers(dir: &std::path::Path) -> bool {
+        let this = control::ask::<serde_json::Value>(dir, reqwest::Method::GET, "/sync/device").await.unwrap();
+        this.is_some()
+    }
+
+    #[tokio::test]
+    async fn a_second_sync_on_one_device_folder_leaves_the_first_ones_control_socket_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open(paths).await.unwrap();
+
+        let first = listen_as(&dir, &library).await.unwrap();
+        let socket_before = file_id(&first.control).unwrap();
+        let err = listen_as(&dir, &library).await.err().expect("the folder's socket is in use");
+        assert!(err.to_string().contains("already running"), "{err}");
+        assert_eq!(file_id(&first.control).unwrap(), socket_before, "the socket was replaced");
+        assert!(answers(&dir).await);
+
+        drop(first);
+        assert!(!answers(&dir).await, "dropping the first removes its socket");
+    }
+
+    #[tokio::test]
+    async fn a_socket_left_by_a_crashed_run_is_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open(paths).await.unwrap();
+        Device::open(&dir).unwrap();
+        // Bound and then dropped without removing the file: nothing answers on it.
+        drop(std::os::unix::net::UnixListener::bind(device::socket_path(&dir)).unwrap());
+        assert!(!answers(&dir).await);
+
+        let syncing = listen_as(&dir, &library).await.unwrap();
+        assert!(answers(&dir).await);
+        drop(syncing);
+    }
+
+    #[tokio::test]
+    async fn dropping_sync_leaves_a_socket_that_someone_else_made_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open(paths).await.unwrap();
+        let first = listen_as(&dir, &library).await.unwrap();
+
+        // Another process took the name after the first's socket went.
+        fs::remove_file(&first.control).unwrap();
+        let _theirs = std::os::unix::net::UnixListener::bind(&first.control).unwrap();
+        drop(first);
+        assert!(device::socket_path(&dir).exists(), "the first removed a socket that wasn't its own");
+    }
+
+    /// Makes reading `file` block, as a slow disk or a held lock would, until a
+    /// thread has seen `ticks` reach 5 (the runtime kept running) or 3 s pass.
+    /// Joining it gives what `ticks` was when the file was let through, which is
+    /// under 5 when the read held up the runtime, or `None` if nothing read the
+    /// file at all.
+    fn hold_reads_until_ticked(
+        file: &std::path::Path,
+        ticks: Arc<AtomicUsize>,
+    ) -> std::thread::JoinHandle<Option<usize>> {
+        use std::{
+            ffi::CString,
+            io::Write,
+            os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+        };
+        let _ = fs::remove_file(file);
+        let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path` is a valid NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let file = file.to_owned();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while ticks.load(Ordering::SeqCst) < 5 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let seen = ticks.load(Ordering::SeqCst);
+            let give_up = Instant::now() + Duration::from_secs(5);
+            loop {
+                // Opening for writing without waiting fails until a reader is waiting to open it.
+                match fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&file) {
+                    Ok(mut fifo) => {
+                        // An empty list is what the reader gets.
+                        fifo.write_all(b"[]").unwrap();
+                        return Some(seen);
+                    }
+                    Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < give_up => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        })
+    }
+
+    /// A task that counts every 5 ms for as long as the runtime runs it.
+    fn tick() -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counting = ticks.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                counting.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        (ticks, task)
+    }
+
+    #[tokio::test]
+    async fn checking_who_a_caller_is_doesnt_hold_up_the_runtime() {
+        use tower::ServiceExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let device = Arc::new(Device::open(&paths.device).unwrap());
+        let library = Library::open(paths).await.unwrap();
+        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+        let ctx = Context::new(device.clone(), Link::real(settings), SyncStatus::default(), None);
+        let stranger = Caller {
+            fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
+            address: "127.0.0.1:1".parse().unwrap(),
+            node: None,
+        };
+        let app = router(ctx).layer(Extension(stranger)).with_state(library);
+
+        let (ticks, ticker) = tick();
+        let at_release = hold_reads_until_ticked(&device.dir.join("paired.json"), ticks);
+        let request = Request::builder().uri("/sync/hello").body(axum::body::Body::empty()).unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        ticker.abort();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let ticked = at_release.join().unwrap().expect("the paired list was never read");
+        assert!(ticked >= 5, "the runtime did nothing else while the paired list was being read");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn checking_the_server_it_connected_to_doesnt_hold_up_the_runtime() {
+        let tmp = tempfile::tempdir().unwrap();
+        let theirs = LibraryPaths::under(tmp.path().join("theirs"));
+        let server = listen_as(&theirs.device, &Library::open(theirs.clone()).await.unwrap()).await.unwrap();
+        let mine = Device::open(&tmp.path().join("mine")).unwrap();
+
+        let (ticks, ticker) = tick();
+        let at_release = hold_reads_until_ticked(&mine.dir.join("blocked.json"), ticks);
+        let pin = tls::Pin::Tailnet(mine.blocked.clone());
+        let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, None).unwrap();
+        // That device doesn't know this one, so it refuses: the connection is what is being timed.
+        // On a worker, as a server's pulls are (the test's own thread isn't one).
+        let _ = tokio::spawn(async move { kura_core::Peer::hello(&peer).await }).await;
+        ticker.abort();
+        let ticked = at_release.join().unwrap().expect("the block list was never read");
+        assert!(ticked >= 5, "the runtime did nothing else while the block list was being read");
+    }
+
+    /// Tailscale as a fixed tailnet: this device, and `others` signed in as the same user.
+    struct Fixed(Tailnet);
+
+    impl Tailscale for Fixed {
+        fn status(&self) -> futures::future::BoxFuture<'_, Tailnet> {
+            Box::pin(async { self.0.clone() })
+        }
+
+        fn whois(&self, _: IpAddr) -> futures::future::BoxFuture<'_, Option<Node>> {
+            Box::pin(async { None })
+        }
+    }
+
+    /// `127.0.0.1` as this device and `127.0.0.2` and up as the user's other devices.
+    fn loopback_tailnet(others: u8) -> Tailnet {
+        let node = |n: u8| Node {
+            id: NodeId(format!("node{n}")),
+            user: UserId(1),
+            name: format!("device{n}"),
+            ips: vec![Ipv4Addr::new(127, 0, 0, n).into()],
+            tagged: false,
+            online: true,
+        };
+        Tailnet::Running { me: node(1), login: "me@example.com".into(), peers: (2..2 + others).map(node).collect() }
+    }
+
+    /// Nodes of a tailnet on loopback that accept a connection and say nothing,
+    /// like a device that is asleep: each pull holds for the connect timeout.
+    /// Returns the port they listen on and how many have been connected to.
+    async fn silent_nodes(others: u8) -> (u16, Arc<AtomicUsize>) {
+        let connected = Arc::new(AtomicUsize::new(0));
+        let first = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).await.unwrap();
+        let port = first.local_addr().unwrap().port();
+        let mut listeners = vec![first];
+        for n in 3..2 + others {
+            listeners.push(TcpListener::bind((Ipv4Addr::new(127, 0, 0, n), port)).await.unwrap());
+        }
+        for listener in listeners {
+            let connected = connected.clone();
+            tokio::spawn(async move {
+                let mut held = Vec::new();
+                while let Ok((stream, _)) = listener.accept().await {
+                    connected.fetch_add(1, Ordering::SeqCst);
+                    held.push(stream);
+                }
+            });
+        }
+        (port, connected)
+    }
+
+    async fn round_over(
+        root: &std::path::Path,
+        tailnet: Tailnet,
+        port: u16,
+    ) -> (Arc<Context>, Library, impl Future<Output = HashSet<Fingerprint>> + Send + 'static) {
+        let paths = LibraryPaths::under(root);
+        let device = Arc::new(Device::open(&paths.device).unwrap());
+        let library = Library::open(paths).await.unwrap();
+        let settings = kura_core::ConfigFile::at(root.join("config.toml"));
+        let link = Link::new(Fixed(tailnet), settings);
+        let ctx = Context::new(device, link, SyncStatus::listening_on(port), None);
+        let (lib, context) = (library.clone(), ctx.clone());
+        (ctx, library, async move { pull_over_tailnet(&lib, &context, &[], &[], true).await })
+    }
+
+    #[tokio::test]
+    async fn the_devices_on_tailscale_are_pulled_from_at_once_not_one_after_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (port, connected) = silent_nodes(3).await;
+        let (_ctx, _library, round) = round_over(tmp.path(), loopback_tailnet(3), port).await;
+        let round = tokio::spawn(round);
+
+        // One after another, the second connects 5 s after the first, when the first gives up.
+        let all = async {
+            while connected.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+        };
+        let together = tokio::time::timeout(Duration::from_secs(2), all).await;
+        round.abort();
+        assert!(together.is_ok(), "only {} of 3 devices were tried within 2 s", connected.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn each_device_on_tailscale_that_fails_backs_off_on_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Nothing listens at these addresses, so each refuses at once.
+        let tailnet = loopback_tailnet(3);
+        let port = {
+            let spare = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            spare.local_addr().unwrap().port()
+        };
+        let (ctx, _library, round) = round_over(tmp.path(), tailnet, port).await;
+        assert!(round.await.is_empty());
+
+        let now = Instant::now();
+        for n in 2..5 {
+            let node = NodeId(format!("node{n}"));
+            assert!(!ctx.status.node_due(&node, now), "node{n} wasn't backed off");
+        }
+        assert!(ctx.status.node_due(&NodeId("node9".into()), now));
     }
 
     #[tokio::test]

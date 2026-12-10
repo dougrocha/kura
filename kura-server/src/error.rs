@@ -60,12 +60,36 @@ impl IntoResponse for ApiError {
 }
 
 /// Runs `work`, which reads or writes files, off the async threads.
+///
+/// A task that panicked or was cancelled is a bug or a shutdown, not a problem
+/// with the setup. It is reported as an internal error: status 500, code
+/// `internal` and the message `internal error`, which hides the cause from the
+/// caller as `kura_core::Error::Internal` does; the cause goes to the warnings.
+/// (`Error::Internal` can't be built outside kura-core, so this is a `Setup`
+/// that says the same.)
 pub(crate) async fn blocking<T, E>(work: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, E>
 where
     T: Send + 'static,
     E: From<Error> + Send + 'static,
 {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|e| E::from(Error::Setup(format!("a background task stopped: {e}"))))?
+    tokio::task::spawn_blocking(work).await.map_err(|e| {
+        kura_core::warn(format!("a background task stopped: {e}"));
+        E::from(Error::Setup("internal error".to_owned()))
+    })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_blocking_task_that_panics_is_an_internal_error_that_hides_the_cause() {
+        let err = blocking::<(), Error>(|| panic!("boom")).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Internal);
+        assert_eq!(err.code(), "internal");
+        assert_eq!(err.to_string(), "internal error");
+
+        let response = ApiError::from(err).into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
 }
