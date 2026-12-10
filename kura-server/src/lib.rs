@@ -106,7 +106,11 @@ enum SyncReady {
     Off(String),
 }
 
-pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub async fn run(
+    paths: LibraryPaths,
+    config_file: kura_core::ConfigFile,
+    args: ServeArgs,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Whoever runs the server, `kura serve` or `kura-server`, sees its warnings as the server's.
     let _warnings = kura_core::set_warning_sink(Box::new(|message| eprintln!("kura-server: {message}")));
     let pictures = paths.pictures.clone();
@@ -125,7 +129,6 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
     }
     let mut app = router(library.clone());
     // The config routes can fail to set up, which must happen before anything says ready.
-    let config_file = kura_core::ConfigFile::locate()?;
     if args.config_api {
         app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures }));
     }
