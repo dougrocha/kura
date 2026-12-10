@@ -34,7 +34,7 @@ use crate::{
     HttpPeer, SYNC_PORT, control,
     device::{self, Blocked, Device, Fingerprint, PairedDevice},
     discover::{self, Discovery},
-    error::{ApiError, ApiResult},
+    error::{ApiError, ApiResult, blocking},
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
@@ -112,6 +112,8 @@ pub struct Syncing {
     pub address: SocketAddr,
     /// The control socket in the device folder.
     pub control: PathBuf,
+    /// The file `control` was when this made it, so it removes only that one.
+    control_file: FileId,
     ctx: Arc<Context>,
     events: broadcast::Receiver<SyncEvent>,
     /// The tasks serving the sync port and the control socket, and the pull loop.
@@ -164,8 +166,25 @@ impl Drop for Syncing {
         for task in &self.tasks {
             task.abort();
         }
-        let _ = fs::remove_file(&self.control);
+        // Only the socket this made: a device folder that was taken over
+        // since has another's, which isn't this one's to remove.
+        if file_id(&self.control).is_ok_and(|now| now == self.control_file) {
+            let _ = fs::remove_file(&self.control);
+        }
     }
+}
+
+/// Which file a path was: unlike the path, it tells two sockets with the same name apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+fn file_id(path: &std::path::Path) -> io::Result<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path)?;
+    Ok(FileId { dev: meta.dev(), ino: meta.ino() })
 }
 
 /// Starts everything sync needs for `library`, as the device kept in
@@ -445,13 +464,10 @@ pub async fn listen(
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
 
     let socket = std::path::absolute(device::socket_path(&device.dir)).map_err(|e| socket_error(&device.dir, e))?;
-    // A socket file left by an earlier run would refuse the bind.
-    match fs::remove_file(&socket) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(socket_error(&socket, e)),
-    }
-    let control = UnixListener::bind(&socket).map_err(|e| socket_error(&socket, e))?;
+    let dir = device.dir.clone();
+    let claimed = socket.clone();
+    let (control, control_file) = blocking(move || claim_socket(&dir, &claimed)).await?;
+    let control = UnixListener::from_std(control).map_err(|e| socket_error(&socket, e))?;
 
     let ctx = Context::new(device, link, SyncStatus::listening_on(local.port()), discovery);
     let app = router(ctx.clone()).merge(pair::router(ctx.pairing.clone())).with_state(library);
@@ -465,11 +481,43 @@ pub async fn listen(
     Ok(Syncing {
         address: local,
         control: socket,
+        control_file,
         events: ctx.status.events(),
         ctx,
         tasks: vec![serving.abort_handle(), controlling.abort_handle()],
         not_announced: None,
     })
+}
+
+/// Binds the control socket `socket` of the device folder `dir`. A socket left
+/// by a run that crashed refuses connections and is replaced; one that answers
+/// belongs to a sync server still running on this folder, which is left alone.
+/// The folder's lock is held throughout, so two starting together can't each
+/// remove the other's socket.
+fn claim_socket(
+    dir: &std::path::Path,
+    socket: &std::path::Path,
+) -> kura_core::Result<(std::os::unix::net::UnixListener, FileId)> {
+    let _lock = device::lock(dir)?;
+    match std::os::unix::net::UnixStream::connect(socket) {
+        Ok(_) => {
+            return Err(kura_core::Error::Setup(format!(
+                "another sync server is already running with this device folder (it answers on {})",
+                socket.display()
+            )));
+        }
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {}
+        Err(e) => return Err(socket_error(socket, e)),
+    }
+    match fs::remove_file(socket) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(socket_error(socket, e)),
+    }
+    let control = std::os::unix::net::UnixListener::bind(socket).map_err(|e| socket_error(socket, e))?;
+    control.set_nonblocking(true).map_err(|e| socket_error(socket, e))?;
+    let id = file_id(socket).map_err(|e| socket_error(socket, e))?;
+    Ok((control, id))
 }
 
 fn bind_error(address: SocketAddr, e: io::Error) -> kura_core::Error {
@@ -775,6 +823,68 @@ mod tests {
         };
         device.paired.add(peer).unwrap();
         (library, device, fingerprint)
+    }
+
+    /// Starts sync on `library` as the device kept in `dir`, on any port.
+    async fn listen_as(dir: &std::path::Path, library: &Library) -> kura_core::Result<Syncing> {
+        let device = Arc::new(Device::open(dir).unwrap());
+        let settings = kura_core::ConfigFile::at(dir.join("config.toml"));
+        let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
+        listen(local, device, library.clone(), None, Link::real(settings)).await
+    }
+
+    async fn answers(dir: &std::path::Path) -> bool {
+        let this = control::ask::<serde_json::Value>(dir, reqwest::Method::GET, "/sync/device").await.unwrap();
+        this.is_some()
+    }
+
+    #[tokio::test]
+    async fn a_second_sync_on_one_device_folder_leaves_the_first_ones_control_socket_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open(paths).await.unwrap();
+
+        let first = listen_as(&dir, &library).await.unwrap();
+        let socket_before = file_id(&first.control).unwrap();
+        let err = listen_as(&dir, &library).await.err().expect("the folder's socket is in use");
+        assert!(err.to_string().contains("already running"), "{err}");
+        assert_eq!(file_id(&first.control).unwrap(), socket_before, "the socket was replaced");
+        assert!(answers(&dir).await);
+
+        drop(first);
+        assert!(!answers(&dir).await, "dropping the first removes its socket");
+    }
+
+    #[tokio::test]
+    async fn a_socket_left_by_a_crashed_run_is_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open(paths).await.unwrap();
+        Device::open(&dir).unwrap();
+        // Bound and then dropped without removing the file: nothing answers on it.
+        drop(std::os::unix::net::UnixListener::bind(device::socket_path(&dir)).unwrap());
+        assert!(!answers(&dir).await);
+
+        let syncing = listen_as(&dir, &library).await.unwrap();
+        assert!(answers(&dir).await);
+        drop(syncing);
+    }
+
+    #[tokio::test]
+    async fn dropping_sync_leaves_a_socket_that_someone_else_made_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open(paths).await.unwrap();
+        let first = listen_as(&dir, &library).await.unwrap();
+
+        // Another process took the name after the first's socket went.
+        fs::remove_file(&first.control).unwrap();
+        let _theirs = std::os::unix::net::UnixListener::bind(&first.control).unwrap();
+        drop(first);
+        assert!(device::socket_path(&dir).exists(), "the first removed a socket that wasn't its own");
     }
 
     #[tokio::test]
