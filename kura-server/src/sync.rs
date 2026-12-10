@@ -844,6 +844,97 @@ mod tests {
         this.is_some()
     }
 
+    /// A runtime with one worker, so a read that holds the worker up leaves
+    /// nothing to run anything else.
+    fn one_worker() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
+    }
+
+    /// Replaces `file` with a named pipe nobody has written to, so a read of it
+    /// blocks. The write end is handed over once something has opened the pipe for
+    /// reading, which is how a test knows the read has started.
+    fn block_reads_of(file: &std::path::Path) -> tokio::sync::oneshot::Receiver<fs::File> {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        let _ = fs::remove_file(file);
+        let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path` is a valid NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (reading, started) = tokio::sync::oneshot::channel();
+        let file = file.to_owned();
+        std::thread::spawn(move || {
+            // Opening for writing waits for a reader to open it.
+            if let Ok(write_end) = fs::OpenOptions::new().write(true).open(file) {
+                let _ = reading.send(write_end);
+            }
+        });
+        started
+    }
+
+    /// Waits for `task` to be reading the blocked file, shows that the runtime's one
+    /// worker is not the thread reading it by running another task on it, then lets
+    /// the read finish with an empty list and returns what `task` came to. If the
+    /// read is on the worker, the other task never runs and this never returns: the
+    /// test runner's timeout is what fails the test.
+    async fn free_while_reading<T>(
+        started: tokio::sync::oneshot::Receiver<fs::File>,
+        mut task: tokio::task::JoinHandle<T>,
+    ) -> T {
+        use std::io::Write;
+        // A task that finishes without opening the file has failed for another reason, and
+        // nothing is going to open the pipe's other end.
+        let mut write_end = tokio::select! {
+            biased;
+            started = started => started.expect("nothing opened the file for reading"),
+            _ = &mut task => panic!("finished without reading the file"),
+        };
+        tokio::spawn(async {}).await.unwrap();
+        write_end.write_all(b"[]").unwrap();
+        drop(write_end);
+        task.await.unwrap()
+    }
+
+    #[test]
+    fn checking_who_a_caller_is_doesnt_hold_up_the_runtime() {
+        use tower::ServiceExt;
+        one_worker().block_on(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = LibraryPaths::under(tmp.path());
+            let device = Arc::new(Device::open(&paths.device).unwrap());
+            let library = Library::open(paths).await.unwrap();
+            let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+            let ctx = Context::new(device.clone(), Link::real(settings), SyncStatus::default(), None);
+            let stranger = Caller {
+                fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
+                address: "127.0.0.1:1".parse().unwrap(),
+                vouched: None,
+            };
+            let app = router(ctx).layer(Extension(stranger)).with_state(library);
+
+            let started = block_reads_of(&device.dir.join("paired.json"));
+            let request = Request::builder().uri("/sync/hello").body(axum::body::Body::empty()).unwrap();
+            let response = free_while_reading(started, tokio::spawn(app.oneshot(request))).await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        });
+    }
+
+    #[test]
+    fn checking_the_server_it_connected_to_doesnt_hold_up_the_runtime() {
+        one_worker().block_on(async {
+            let tmp = tempfile::tempdir().unwrap();
+            let theirs = LibraryPaths::under(tmp.path().join("theirs"));
+            let server = listen_as(&theirs.device, &Library::open(theirs.clone()).await.unwrap()).await.unwrap();
+            let mine = Device::open(&tmp.path().join("mine")).unwrap();
+
+            let started = block_reads_of(&mine.dir.join("blocked.json"));
+            let pin = tls::Pin::Tailnet(mine.blocked.clone());
+            let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, None).unwrap();
+            // On a worker, as a server's pulls are: the test's own thread isn't one.
+            let hello = free_while_reading(started, tokio::spawn(async move { kura_core::Peer::hello(&peer).await }));
+            // The certificate got through the block list; that device doesn't know this one, so it refuses.
+            assert!(matches!(hello.await, Err(kura_core::Error::Refused { .. })));
+        });
+    }
+
     #[tokio::test]
     async fn a_second_sync_on_one_device_folder_leaves_the_first_ones_control_socket_alone() {
         let tmp = tempfile::tempdir().unwrap();

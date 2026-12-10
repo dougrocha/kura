@@ -77,7 +77,7 @@ debug-serve:
 
 # Every test in the workspace
 test *args:
-    cargo test --workspace {{args}}
+    cargo nextest run --workspace {{args}}
 
 # The Mac app's tests (captions, URLs, decoding the server's JSON)
 mac-test:

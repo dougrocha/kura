@@ -2,6 +2,11 @@
 
 lockfile_version = 3
 
+[[tools."cargo:cargo-nextest"]]
+version = "0.9.145"
+backend = "cargo:cargo-nextest"
+specifiers = ["0.9.145"]
+
 [[tools."cargo:sqlx-cli"]]
 version = "0.8.6"
 backend = "cargo:sqlx-cli"
