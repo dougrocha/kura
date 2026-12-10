@@ -688,3 +688,25 @@ may move onto scuttle then.
   history re-sends values the peer already has: a duplicate, never a loss.
 - The iPhone has no `tailscale` command and runs a sandboxed app. It would
   need Tailscale's `tsnet`, or Bonjour only. Left for later.
+
+## Known gaps
+
+Found in the December 2026 cleanup and left for later. Each needs more than a
+cleanup should change.
+
+- **Each page of a pull loads the whole log once.** A pull reads the log once
+  at the start and once per page it applies (down from three per page), so it
+  is still O(pages × log). The page is validated against the log and written in
+  one transaction (`receive_ops` in `kura-core/src/sync/session.rs`), so
+  removing the load needs the log stored in a form that can be checked and
+  extended without loading all of it.
+- **A failed snapshot can leave promoted files on disk.** `receive_snapshot`
+  (`kura-core/src/sync/session.rs`) doesn't collect the files it promoted
+  before a failure, as `receive_ops` and `fetch_waiting` now do. `kura doctor`
+  sweeps them later; nothing is lost. Fixing it means ending
+  `receive_snapshot` through the same `settle` step.
+- **A full-library snapshot must fit in 64 MiB.** `sync_pull` sends every doc
+  in one snapshot, and the client refuses a reply over `MAX_REPLY`
+  (`kura-server/src/peer.rs`). By a rough estimate that's around 200,000
+  images. Paging snapshots changes the protocol, so it belongs with phases 5
+  and 6.
