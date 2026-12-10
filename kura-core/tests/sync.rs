@@ -202,7 +202,7 @@ async fn a_restore_caught_by_a_peer_keeps_the_new_edits() {
 
     add(&arsene, 2, "dog", &[]).await;
     mac.pull_from(&arsene).await.unwrap();
-    drop(arsene);
+    arsene.close().await;
 
     std::fs::remove_dir_all(&live).unwrap();
     copy_dir(&backup, &live);
@@ -231,7 +231,7 @@ async fn a_restore_is_caught_on_open_by_the_mark() {
     copy_dir(&tmp.path().join("arsene"), &tmp.path().join("backup"));
     add(&arsene, 2, "dog", &[]).await;
     let old_id = arsene.sync_status().await.unwrap().replica;
-    drop(arsene);
+    arsene.close().await;
 
     std::fs::remove_dir_all(tmp.path().join("arsene")).unwrap();
     std::fs::rename(tmp.path().join("backup"), tmp.path().join("arsene")).unwrap();

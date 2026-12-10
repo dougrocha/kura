@@ -83,14 +83,14 @@ async fn forked(trimming_b: bool, fork_renames: bool) -> Forked {
     let cat = add(&x, 1, "cat").await;
     b.pull_from(&x).await.unwrap();
     c.pull_from(&x).await.unwrap();
-    drop(x);
+    x.close().await;
     copy_dir(&x_root, &backup);
 
     let x = open(&x_root).await;
     let _ = x.rename(cat.hash(), name("kitty")).await.unwrap();
     let _ = x.tag(cat.hash(), &[tag("real")]).await.unwrap();
     b.pull_from(&x).await.unwrap();
-    drop(x);
+    x.close().await;
 
     std::fs::remove_dir_all(&x_root).unwrap();
     copy_dir(&backup, &x_root);
@@ -101,7 +101,7 @@ async fn forked(trimming_b: bool, fork_renames: bool) -> Forked {
         let _ = x.rename(cat.hash(), name("forky")).await.unwrap();
     }
     c.pull_from(&x).await.unwrap();
-    drop(x);
+    x.close().await;
     Forked { _tmp: tmp, x_root, x_id, b, c, cat }
 }
 
@@ -230,7 +230,7 @@ async fn a_value_waiting_to_be_sent_is_kept_when_a_peers_snapshot_shows_it() {
     let x = open(&f.x_root).await;
     x.pull_from(&d).await.unwrap();
     d.pull_from(&x).await.unwrap(); // D takes X's fork and trims everything X holds
-    drop(x);
+    x.close().await;
 
     // D's cut first asks from its base, which B refuses, then for B's whole run.
     assert!(d.repair_from(&cut_off(&f.b, 2)).await.is_err());

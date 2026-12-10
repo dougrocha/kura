@@ -79,7 +79,7 @@ async fn a_copy_of_a_library_can_sync_with_it() {
     let tmp = tempfile::tempdir().unwrap();
     let original = open(&tmp.path().join("a")).await;
     let _ = add(&original, 7, "before").await;
-    drop(original);
+    original.close().await;
     copy(&tmp.path().join("a"), &tmp.path().join("b"));
     let marks = tmp.path().join("b-marks");
     let (a, b) = (
