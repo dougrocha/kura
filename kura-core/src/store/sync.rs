@@ -327,7 +327,8 @@ impl Tx {
         Ok(())
     }
 
-    pub(crate) async fn take_reassert(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
+    /// The values queued to be re-sent, left in the queue.
+    pub(crate) async fn queued_reassert(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
         let rows = sqlx::query!(r#"SELECT image_hash AS "image!", stamp AS "stamp!" FROM sync_reassert"#)
             .fetch_all(&mut *self.tx)
             .await
@@ -337,6 +338,12 @@ impl Tx {
             let image = ImageHash::from_row(row.image);
             out.entry(image).or_default().insert(parse(&row.stamp)?);
         }
+        Ok(out)
+    }
+
+    /// The values queued to be re-sent, emptying the queue.
+    pub(crate) async fn take_reassert(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
+        let out = self.queued_reassert().await?;
         sqlx::query!("DELETE FROM sync_reassert").execute(&mut *self.tx).await.internal("clearing edits to re-send")?;
         Ok(out)
     }
