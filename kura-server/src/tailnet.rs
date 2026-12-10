@@ -36,7 +36,7 @@ pub struct UserId(pub u64);
 pub struct Node {
     pub id: NodeId,
     pub user: UserId,
-    /// The short MagicDNS name, such as `arsene`.
+    /// The short MagicDNS name, such as `laptop`.
     pub name: String,
     pub ips: Vec<IpAddr>,
     /// Tagged nodes belong to the tailnet, not to a person.
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn the_tailnet_ranges_are_only_the_cgnat_block_and_tailscales_ula() {
         let yes = |ip: &str| in_tailnet_range(ip.parse().unwrap());
-        assert!(yes("100.64.0.1") && yes("100.122.236.77") && yes("100.127.255.254"));
+        assert!(yes("100.64.0.1") && yes("100.100.0.1") && yes("100.127.255.254"));
         assert!(yes("fd7a:115c:a1e0::112f:ec4f") && yes("::ffff:100.103.130.84"));
         assert!(!yes("100.63.255.255") && !yes("100.128.0.1") && !yes("192.168.0.73") && !yes("127.0.0.1"));
         assert!(!yes("fd7a:115c:a1e1::1") && !yes("fe80::1") && !yes("::1"));
@@ -449,8 +449,26 @@ mod tests {
         assert!(enabled("library = \"relative\"\n"));
     }
 
-    const STATUS: &str = include_str!("../tests/fixtures/tailscale/status.arsene.json");
-    const WHOIS_MACBOOK: &str = include_str!("../tests/fixtures/tailscale/whois.macbook.json");
+    const STATUS: &str = r#"{
+        "BackendState": "Running",
+        "Self": {
+            "ID": "nServer", "UserID": 1, "HostName": "server", "DNSName": "server.example.ts.net.",
+            "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"], "Online": true
+        },
+        "Peer": {
+            "nodekey:laptop": {
+                "ID": "nLaptop", "UserID": 1, "HostName": "Laptop", "DNSName": "laptop.example.ts.net.",
+                "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"], "Online": true
+            }
+        },
+        "User": { "1": { "LoginName": "me@example.com" } }
+    }"#;
+    const WHOIS_LAPTOP: &str = r#"{
+        "Node": {
+            "StableID": "nLaptop", "User": 1, "Name": "laptop.example.ts.net.", "ComputedName": "laptop",
+            "Addresses": ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"], "Online": true
+        }
+    }"#;
 
     fn edited(json: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
         let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
@@ -463,50 +481,50 @@ mod tests {
         let Tailnet::Running { me, peers, .. } = parse_status(STATUS) else { panic!("not running") };
         let found = |host: &str| find_peer(&peers, host).map(|n| n.name.as_str());
         for host in [
-            "douglass-macbook-pro",
-            "Douglass-MacBook-Pro",
-            "douglass-macbook-pro.tail828c71.ts.net.",
-            "100.103.130.84",
-            "[fd7a:115c:a1e0::382f:8255]",
+            "laptop",
+            "Laptop",
+            "laptop.example.ts.net.",
+            "100.64.0.1",
+            "[fd7a:115c:a1e0::1]",
         ] {
-            assert_eq!(found(host), Some("douglass-macbook-pro"), "{host}");
+            assert_eq!(found(host), Some("laptop"), "{host}");
         }
-        for host in ["douglass", "100.103.130.85", "192.168.0.59", ""] {
+        for host in ["lap", "100.64.0.9", "192.168.0.59", ""] {
             assert_eq!(found(host), None, "{host}");
         }
-        let macbook = find_peer(&peers, "douglass-macbook-pro").unwrap();
-        let Route { remote, local } = route(&me, macbook, 17879).unwrap();
+        let laptop = find_peer(&peers, "laptop").unwrap();
+        let Route { remote, local } = route(&me, laptop, 17879).unwrap();
         assert_eq!(
             (remote.to_string().as_str(), local.to_string().as_str()),
-            ("100.103.130.84:17879", "100.122.236.77")
+            ("100.64.0.1:17879", "100.64.0.2")
         );
-        let v6_only = Node { ips: vec!["fd7a:115c:a1e0::382f:8255".parse().unwrap()], ..macbook.clone() };
+        let v6_only = Node { ips: vec!["fd7a:115c:a1e0::1".parse().unwrap()], ..laptop.clone() };
         let Route { remote, local } = route(&me, &v6_only, 7879).unwrap();
         assert_eq!(
             (remote.to_string().as_str(), local.to_string().as_str()),
-            ("[fd7a:115c:a1e0::382f:8255]:7879", "fd7a:115c:a1e0::112f:ec4f")
+            ("[fd7a:115c:a1e0::1]:7879", "fd7a:115c:a1e0::2")
         );
-        assert_eq!(route(&me, &Node { ips: vec![], ..macbook.clone() }, 7879), None);
+        assert_eq!(route(&me, &Node { ips: vec![], ..laptop.clone() }, 7879), None);
     }
 
     #[test]
     fn only_a_device_of_mine_that_has_a_route_is_found_to_pair_without_a_code() {
         let Tailnet::Running { me, peers, .. } = parse_status(STATUS) else { panic!("not running") };
-        let macbook = find_peer(&peers, "douglass-macbook-pro").unwrap().clone();
+        let laptop = find_peer(&peers, "laptop").unwrap().clone();
         let found = |peers: &[Node], host: &str| {
             own_device(&me, peers, host, 7879).map(|(node, route)| (node.name.clone(), route.remote.to_string()))
         };
         let own = |name: &str, address: &str| Some((name.to_owned(), address.to_owned()));
-        assert_eq!(found(&peers, "DOUGLASS-MACBOOK-PRO"), own("douglass-macbook-pro", "100.103.130.84:7879"));
-        assert_eq!(found(&peers, "100.103.130.84"), own("douglass-macbook-pro", "100.103.130.84:7879"));
+        assert_eq!(found(&peers, "LAPTOP"), own("laptop", "100.64.0.1:7879"));
+        assert_eq!(found(&peers, "100.64.0.1"), own("laptop", "100.64.0.1:7879"));
         for host in ["nobody", "192.168.0.5"] {
             assert_eq!(found(&peers, host), None, "{host}");
         }
-        let other_user = Node { user: UserId(2), ..macbook.clone() };
-        let tagged = Node { tagged: true, ..macbook.clone() };
-        let no_address = Node { ips: vec![], ..macbook.clone() };
+        let other_user = Node { user: UserId(2), ..laptop.clone() };
+        let tagged = Node { tagged: true, ..laptop.clone() };
+        let no_address = Node { ips: vec![], ..laptop.clone() };
         for peer in [other_user, tagged, no_address] {
-            assert_eq!(found(&[peer], "douglass-macbook-pro"), None);
+            assert_eq!(found(&[peer], "laptop"), None);
         }
     }
 
@@ -559,7 +577,7 @@ mod tests {
                 tagged: false,
                 online: true,
             };
-            let (me, caller) = (node(3, "macbook"), node(2, "arsene"));
+            let (me, caller) = (node(3, "laptop"), node(2, "arsene"));
             Self {
                 local: me.ips[0],
                 peer: caller.ips[0],
@@ -666,9 +684,9 @@ mod tests {
 
     #[test]
     fn whois_reads_tags_and_refuses_junk() {
-        let tagged = edited(WHOIS_MACBOOK, |v| v["Node"]["Tags"] = serde_json::json!(["tag:server"]));
+        let tagged = edited(WHOIS_LAPTOP, |v| v["Node"]["Tags"] = serde_json::json!(["tag:server"]));
         assert!(parse_whois(&tagged).unwrap().tagged);
-        let null_tags = edited(WHOIS_MACBOOK, |v| v["Node"]["Tags"] = serde_json::Value::Null);
+        let null_tags = edited(WHOIS_LAPTOP, |v| v["Node"]["Tags"] = serde_json::Value::Null);
         assert!(!parse_whois(&null_tags).unwrap().tagged);
         for junk in ["", "peer not found", "{}", r#"{"Node":null}"#] {
             assert_eq!(parse_whois(junk), None, "{junk}");
@@ -696,7 +714,9 @@ mod tests {
         async fn the_cli_is_run_as_a_cli_and_a_failing_copy_falls_through_to_the_next() {
             let tmp = tempfile::tempdir().unwrap();
             let broken = script(tmp.path(), "broken", "exit 1");
-            let fixture = format!("{}/tests/fixtures/tailscale/status.arsene.json", env!("CARGO_MANIFEST_DIR"));
+            let fixture = tmp.path().join("status.json");
+            std::fs::write(&fixture, super::STATUS).unwrap();
+            let fixture = fixture.display();
             let good = script(tmp.path(), "good", &format!("[ \"$TAILSCALE_BE_CLI\" = 1 ] || exit 1\ncat {fixture}"));
             let state = cli(vec![broken, good]).status().await;
             assert!(matches!(state, Tailnet::Running { .. }), "{state:?}");
