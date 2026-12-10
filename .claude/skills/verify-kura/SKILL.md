@@ -14,6 +14,7 @@ description: Drive the real Kura app (the `kura` CLI, the HTTP API and its chang
 | HTTP API and its change feed | `features/http-api.md` |
 | Sync between two devices | `features/sync.md` |
 | Terminal UI | `features/tui.md` |
+| Mac app's bundled server (signing, linked libraries, startup) | `$KV bundle`, then `$KV doctor app` |
 
 ## Never touch the user's real Kura
 
@@ -49,6 +50,6 @@ Run `$KV down` after every attempt, including failed ones. It exits 1, naming wh
 
 ## Not covered
 
-- The SwiftUI Mac app (`mac/`): its UI, Apple Vision text reading and the bundled server. Its unit tests are `just mac-test`.
+- The SwiftUI Mac app's UI and Apple Vision text reading (`mac/`). Its unit tests are `just mac-test`; `$KV bundle` covers its bundled server.
 - `kura pick`, and Enter in the TUI's list: they copy to the user's real clipboard.
 - Tailscale trust: see `features/sync.md`.

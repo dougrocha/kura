@@ -42,6 +42,7 @@ load() { # load <dir>: source the instance's env file
   [[ -f "$1/env" ]] || die "no instance at $1 (run 'up' first)"
   # shellcheck disable=SC1091
   source "$1/env"
+  KURA="${KV_BIN:-$KURA}" # the binary this instance runs, e.g. the bundled one
 }
 
 cmd_build() {
@@ -89,6 +90,7 @@ cmd_up() { # up [name] [--sync]
     echo "KV_NAME=$name"
     echo "KV_DIR=$d"
     echo "KV_PID=$(<"$d/pid")"
+    echo "KV_BIN=$KURA"
     echo "KV_URL=$url"
     echo "KV_SOCK=$sock"
     echo "KV_SYNC=$syncaddr"
@@ -97,6 +99,13 @@ cmd_up() { # up [name] [--sync]
     echo "KV_CONFIG=$d/config.toml"
   } >"$d/env"
   cat "$d/env"
+}
+
+cmd_bundle() { # bundle [name]: build Kura.app and start its signed, bundled server as an instance
+  [[ "$(uname)" == Darwin ]] || die "bundle needs macOS: the app bundle is only built there"
+  (cd "$REPO" && just bundle) >&2 || die "just bundle failed"
+  KURA="$REPO/mac/build/Kura.app/Contents/MacOS/kura-server"
+  cmd_up "${1:-app}" --sync
 }
 
 cmd_doctor() { # doctor [name]: read-only; exit 0 only when the instance is worth driving
@@ -258,6 +267,7 @@ usage() {
 usage:
   kv.sh build                              cargo build -p kura (DATABASE_URL=dev.db)
   kv.sh up [name] [--sync]                 start an isolated instance; prints its env, KV_RUN first
+  kv.sh bundle [name]                      macOS: build Kura.app, start its bundled server (--sync) as an instance
   kv.sh doctor [name]                      read-only health and isolation check; exit 0 only when OK
   kv.sh cli <name> <kura args>             run kura on that instance's library, state and config
   kv.sh ctl <name> <METHOD> <path> [json]  call that instance's sync control socket
@@ -274,6 +284,7 @@ EOF
 case "${1:-}" in
   build) cmd_build ;;
   up) shift; cmd_up "$@" ;;
+  bundle) shift; cmd_bundle "$@" ;;
   doctor) shift; cmd_doctor "$@" ;;
   cli) shift; cmd_cli "$@" ;;
   ctl) shift; cmd_ctl "$@" ;;
