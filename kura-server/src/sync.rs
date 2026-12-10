@@ -1053,6 +1053,17 @@ mod tests {
         Tailnet::Running { me: node(1), login: "me@example.com".into(), peers: (2..2 + others).map(node).collect() }
     }
 
+    /// Whether this machine answers on 127.0.0.2 to 127.0.0.9, where the tailnet
+    /// tests put their devices. Linux answers on all of 127.0.0.0/8; macOS only on
+    /// 127.0.0.1 until `just loopback` adds the rest, so there those tests skip.
+    fn loopback_aliases() -> bool {
+        if cfg!(target_os = "macos") && std::net::TcpListener::bind("127.0.0.9:0").is_err() {
+            eprintln!("skipped: 127.0.0.2-9 aren't on lo0; run `just loopback` to run this test");
+            return false;
+        }
+        true
+    }
+
     /// Nodes of a tailnet on loopback that accept a connection and say nothing,
     /// like a device that is asleep: each pull holds for the connect timeout.
     /// Returns the port they listen on and how many have been connected to.
@@ -1094,6 +1105,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_devices_on_tailscale_are_pulled_from_at_once_not_one_after_another() {
+        if !loopback_aliases() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let (port, connected) = silent_nodes(3).await;
         let (_ctx, _library, round) = round_over(tmp.path(), loopback_tailnet(3), port).await;
