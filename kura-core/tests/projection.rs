@@ -1,4 +1,3 @@
-use sha2 as _;
 use std::path::Path;
 
 use kura_core::{CaptionEdit, CaptionText, ImageFilter, ImageName, Library, LibraryPaths, Source, Tag, Timestamp};
