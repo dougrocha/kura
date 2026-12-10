@@ -34,34 +34,21 @@ impl HttpPeer {
     /// `arsene:7879`. The connection fails unless that device is in
     /// `device.paired`, and the device refuses it unless this one is in its own list.
     pub fn connect(address: &str, device: &Device) -> Result<Self> {
-        Self::with_pin(address, device, tls::Pin::Paired(device.paired.clone()))
+        Self::build(address, device, tls::Pin::Paired(device.paired.clone()), None)
     }
 
     /// Like [`connect`](Self::connect), but the connection fails unless the
     /// device at `address` is the one with `fingerprint`.
     pub fn connect_pinned(address: &str, device: &Device, fingerprint: Fingerprint) -> Result<Self> {
-        Self::with_pin(address, device, tls::Pin::Exactly(fingerprint))
+        Self::build(address, device, tls::Pin::Exactly(fingerprint), None)
     }
 
-    /// Whichever device answers `address`, a Tailscale address, unless it was
-    /// removed. The connection leaves from `local`, this device's own Tailscale
-    /// address: if Tailscale stops, it fails, rather than reaching whoever
-    /// answers that address on a local network. WireGuard fixes which node
-    /// answers a tailnet address, and the device checks, on its side, that the
-    /// caller is signed in as the same user.
-    pub(crate) fn connect_tailnet(address: &str, device: &Device, local: IpAddr) -> Result<Self> {
-        Self::build(address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local))
-    }
-
-    pub(crate) fn with_pin(address: &str, device: &Device, pin: tls::Pin) -> Result<Self> {
-        Self::build(address, device, pin, None)
-    }
-
-    pub(crate) fn with_pin_from(address: &str, device: &Device, pin: tls::Pin, local: IpAddr) -> Result<Self> {
-        Self::build(address, device, pin, Some(local))
-    }
-
-    fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
+    /// A peer at `address` that `pin` says to trust. With `local` set, the connection
+    /// leaves from that address: for a Tailscale one, this device's own, so that if
+    /// Tailscale stops it fails, rather than reaching whoever answers that address on
+    /// a local network. WireGuard fixes which node answers a tailnet address, and
+    /// the device checks, on its side, that the caller is signed in as the same user.
+    pub(crate) fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
         let base = sync_url(address)?;
         let seen = Arc::new(Mutex::new(None));
         let client = Client::builder()

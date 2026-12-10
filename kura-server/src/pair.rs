@@ -319,7 +319,7 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
 /// `port` is where this device listens for sync, when it does, so the other
 /// side can reach it there.
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
-    let server = HttpPeer::with_pin(address, device, Pin::FirstSeen)?;
+    let server = HttpPeer::build(address, device, Pin::FirstSeen, None)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
@@ -379,7 +379,7 @@ pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port
     let (blocked, id) = (device.blocked.clone(), node.id.clone());
     blocking(move || blocked.lift_node(&id)).await?;
     let remote = remote.to_string();
-    let peer = HttpPeer::with_pin_from(&remote, device, Pin::FirstSeen, local)?;
+    let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Some(local))?;
     kura_core::Peer::hello(&peer).await?;
     let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
     // It may be a reinstall that was removed under its old certificate too.

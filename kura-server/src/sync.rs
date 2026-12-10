@@ -685,7 +685,7 @@ async fn pull_over_tailnet(
         }
         let Some((remote, local)) = tailnet::route(&me, node, status.port()) else { continue };
         let address = remote.to_string();
-        let pulled = match HttpPeer::connect_tailnet(&address, device, local) {
+        let pulled = match HttpPeer::build(&address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
             Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
             Err(e) => (Err(e), None),
         };
