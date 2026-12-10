@@ -52,9 +52,13 @@ pub(crate) struct Query<'a> {
 }
 
 impl<'a> Query<'a> {
+    pub(crate) fn by_hash(hash: &'a ImageHash) -> Self {
+        Self { hash: Some(hash.as_str()), ..Self::default() }
+    }
+
     pub(crate) fn by_ref(r: &'a ImageRef) -> Self {
         match r {
-            ImageRef::Hash(h) => Self { hash: Some(h.as_str()), ..Self::default() },
+            ImageRef::Hash(h) => Self::by_hash(h),
             ImageRef::Name(n) => Self { name: Some(n.as_str()), ..Self::default() },
         }
     }

@@ -85,11 +85,6 @@ impl Layout {
         Ok(Staged { hash: ImageHash::from_digest(hasher), media_type, temp })
     }
 
-    pub(crate) async fn promote(&self, staged: Staged) -> Result<()> {
-        let extension = staged.media_type.extension();
-        self.promote_as(staged, extension).await
-    }
-
     pub(crate) async fn promote_as(&self, staged: Staged, extension: &str) -> Result<()> {
         let target = self.image_path(&staged.hash, extension);
         tokio::fs::rename(&staged.temp.0, &target).await.internal("storing image file")?;

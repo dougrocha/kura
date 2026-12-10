@@ -40,7 +40,7 @@ pub struct LibraryPaths {
 }
 
 impl LibraryPaths {
-    pub fn for_current_user() -> Result<Self> {
+    fn for_current_user() -> Result<Self> {
         let user_dirs = UserDirs::new().ok_or_else(|| Error::Setup("can't find your home folder".into()))?;
         let pictures = user_dirs
             .picture_dir()
@@ -59,7 +59,7 @@ impl LibraryPaths {
 
     /// A library in `root`, with its restore marks still in this user's own folder,
     /// so restoring `root` as a whole can't bring an old mark back with it.
-    pub fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
+    fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
         let project = ProjectDirs::from("com", "", APP_NAME)
             .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
         Ok(Self { marks: marks_dir(&project), device: device_dir(&project), ..Self::under(root) })
@@ -269,14 +269,14 @@ impl Library {
         let hint = source.hint.clone();
         let staged = self.inner.layout.stage(source, self.inner.limits.max_image_bytes).await?;
 
-        if let Some(existing) = self.find(&staged.hash).await? {
+        if let Some(existing) = self.inner.store.images(Query::by_hash(&staged.hash)).await?.pop() {
             return Ok(Added::Existing(existing));
         }
 
         let hash = staged.hash.clone();
         let extension = staged.media_type.extension();
         let mut tx = self.inner.store.begin_write().await?;
-        if let Some(existing) = tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.pop() {
+        if let Some(existing) = tx.images(Query::by_hash(&hash)).await?.pop() {
             return Ok(Added::Existing(existing));
         }
 
@@ -312,7 +312,7 @@ impl Library {
         }
         edits.insert(0, Edit::Add { image: hash.clone(), name, extension: extension.to_owned(), created_at, tags });
 
-        self.inner.layout.promote(staged).await?;
+        self.inner.layout.promote_as(staged, extension).await?;
         if let Err(e) = self.commit_edits(tx, edits).await {
             self.collect(&hash, extension).await;
             return Err(e);
@@ -428,7 +428,7 @@ impl Library {
 
         let mut tx = self.inner.store.begin_write().await?;
         for (hash, extension) in &orphans {
-            let image = tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?;
+            let image = tx.images(Query::by_hash(hash)).await?;
             if image.first().is_none_or(|image| image.extension != *extension) {
                 self.inner.layout.remove_image_file(hash, extension).await?;
             }
@@ -469,10 +469,6 @@ impl Library {
 
     pub(crate) fn layout(&self) -> &Layout {
         &self.inner.layout
-    }
-
-    async fn find(&self, hash: &ImageHash) -> Result<Option<Image>> {
-        Ok(self.inner.store.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.into_iter().next())
     }
 
     pub(crate) async fn collect(&self, hash: &ImageHash, extension: &str) {
