@@ -16,6 +16,32 @@ pub(crate) struct ReplicaRow {
     pub(crate) restored: bool,
 }
 
+/// What the stored log held when it was loaded, less the ops' bodies: what `save_log`
+/// compares the edited log against to write only the difference.
+#[derive(Debug)]
+pub(crate) struct Stored {
+    ops: BTreeMap<(ReplicaId, u64), Stamp>,
+    bases: BTreeMap<ReplicaId, Head>,
+}
+
+impl Stored {
+    pub(crate) fn of(parts: &LogParts<RawEdit>) -> Self {
+        let ops = parts.runs.iter().flat_map(|r| r.ops.iter().map(|op| ((op.origin, op.seq), op.stamp))).collect();
+        let bases = parts.runs.iter().filter_map(|r| Some((r.origin, r.base?))).collect();
+        Self { ops, bases }
+    }
+
+    /// The newest op below the floor of `origin`'s run.
+    pub(crate) fn base(&self, origin: ReplicaId) -> Option<Head> {
+        self.bases.get(&origin).copied()
+    }
+
+    /// The stamp of every op held, and of every base below them.
+    pub(crate) fn stamps(&self) -> impl Iterator<Item = Stamp> + '_ {
+        self.bases.values().map(|b| b.stamp).chain(self.ops.values().copied())
+    }
+}
+
 fn parse<T: std::str::FromStr<Err = scuttle_sync::ParseError>>(s: &str) -> Result<T> {
     s.parse().map_err(|e: scuttle_sync::ParseError| internal("reading sync data", e.to_string()))
 }
@@ -137,12 +163,10 @@ impl Tx {
         Ok(LogParts { me: replica.me, restored: replica.restored, runs: runs.into_values().collect() })
     }
 
-    pub(crate) async fn save_log(&mut self, before: &LogParts<RawEdit>, after: &LogParts<RawEdit>) -> Result<()> {
-        let keys = |parts: &LogParts<RawEdit>| -> BTreeSet<(ReplicaId, u64)> {
-            parts.runs.iter().flat_map(|r| r.ops.iter().map(|op| (op.origin, op.seq))).collect()
-        };
-        let (old, new) = (keys(before), keys(after));
-        for (origin, seq) in old.difference(&new) {
+    pub(crate) async fn save_log(&mut self, before: &Stored, after: &LogParts<RawEdit>) -> Result<()> {
+        let new: BTreeSet<(ReplicaId, u64)> =
+            after.runs.iter().flat_map(|r| r.ops.iter().map(|op| (op.origin, op.seq))).collect();
+        for (origin, seq) in before.ops.keys().filter(|key| !new.contains(key)) {
             let (origin, seq) = (origin.to_string(), int(*seq));
             sqlx::query!("DELETE FROM sync_ops WHERE origin = ? AND seq = ?", origin, seq)
                 .execute(&mut *self.tx)
@@ -150,16 +174,13 @@ impl Tx {
                 .internal("dropping op")?;
         }
         for run in &after.runs {
-            for op in run.ops.iter().filter(|op| !old.contains(&(op.origin, op.seq))) {
+            for op in run.ops.iter().filter(|op| !before.ops.contains_key(&(op.origin, op.seq))) {
                 self.insert_op(op).await?;
             }
         }
 
-        let bases = |parts: &LogParts<RawEdit>| -> BTreeMap<ReplicaId, Head> {
-            parts.runs.iter().filter_map(|r| Some((r.origin, r.base?))).collect()
-        };
-        let (old_bases, new_bases) = (bases(before), bases(after));
-        for origin in old_bases.keys().filter(|origin| !new_bases.contains_key(origin)) {
+        let new_bases: BTreeMap<ReplicaId, Head> = after.runs.iter().filter_map(|r| Some((r.origin, r.base?))).collect();
+        for origin in before.bases.keys().filter(|origin| !new_bases.contains_key(origin)) {
             let origin = origin.to_string();
             sqlx::query!("DELETE FROM sync_runs WHERE origin = ?", origin)
                 .execute(&mut *self.tx)
@@ -167,7 +188,7 @@ impl Tx {
                 .internal("dropping log floor")?;
         }
         for (origin, base) in new_bases {
-            if old_bases.get(&origin) == Some(&base) {
+            if before.bases.get(&origin) == Some(&base) {
                 continue;
             }
             let (origin, base_seq, base_stamp) = (origin.to_string(), int(base.seq), base.stamp.to_string());
