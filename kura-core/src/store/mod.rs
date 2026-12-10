@@ -207,22 +207,22 @@ impl Store {
         Ok(rows.into_iter().map(|r| TagCount { tag: Tag::from_row(r.tag), count: r.count.unsigned_abs() }).collect())
     }
 
-    /// `BEGIN IMMEDIATE` takes SQLite's write lock up front, so writes from every
-    /// process serialize here and checks inside the transaction can't be raced.
     /// A deferred transaction for reads that must agree with each other. In WAL mode
     /// it reads one snapshot and never blocks writers.
-    pub(crate) async fn begin_read(&self) -> Result<WriteTx> {
+    pub(crate) async fn begin_read(&self) -> Result<Tx> {
         let tx = self.pool.begin_with("BEGIN DEFERRED").await.internal("starting read")?;
         Ok(self.wrap(tx))
     }
 
-    pub(crate) async fn begin_write(&self) -> Result<WriteTx> {
+    /// `BEGIN IMMEDIATE` takes SQLite's write lock up front, so writes from every
+    /// process serialize here and checks inside the transaction can't be raced.
+    pub(crate) async fn begin_write(&self) -> Result<Tx> {
         let tx = self.pool.begin_with("BEGIN IMMEDIATE").await.internal("starting write")?;
         Ok(self.wrap(tx))
     }
 
-    fn wrap(&self, tx: Transaction<'static, Sqlite>) -> WriteTx {
-        WriteTx { tx, notifier: self.notifier.clone(), marks: self.marks.clone(), last_local: None }
+    fn wrap(&self, tx: Transaction<'static, Sqlite>) -> Tx {
+        Tx { tx, notifier: self.notifier.clone(), marks: self.marks.clone(), last_local: None }
     }
 
     pub(crate) async fn changes_after(&self, after: u64, limit: i64) -> Result<ChangeBatch> {
@@ -297,7 +297,7 @@ impl Store {
     }
 }
 
-pub(crate) struct WriteTx {
+pub(crate) struct Tx {
     tx: Transaction<'static, Sqlite>,
     notifier: Notifier,
     marks: Marks,
@@ -306,7 +306,7 @@ pub(crate) struct WriteTx {
     last_local: Option<(ReplicaId, u64)>,
 }
 
-impl WriteTx {
+impl Tx {
     pub(crate) async fn images(&mut self, q: Query<'_>) -> Result<Vec<Image>> {
         select_images(&mut *self.tx, q).await
     }

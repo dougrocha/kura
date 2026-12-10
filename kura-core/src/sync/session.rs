@@ -12,7 +12,7 @@ use crate::{
     error::{Error, Result},
     library::Library,
     model::ImageHash,
-    store::{WriteTx, files::Staged, sync::ReplicaRow},
+    store::{Tx, files::Staged, sync::ReplicaRow},
 };
 
 pub(crate) const MAX_PAGE: usize = 2000;
@@ -26,7 +26,7 @@ struct Loaded {
     clock: Clock,
 }
 
-async fn load(tx: &mut WriteTx) -> Result<Loaded> {
+async fn load(tx: &mut Tx) -> Result<Loaded> {
     let replica = tx.replica().await?.ok_or_else(|| Error::Setup("the library has no replica ID".into()))?;
     let parts = tx.load_log(replica).await?;
     let log = OpLog::from_parts(parts.clone()).map_err(sync_error)?;
@@ -34,7 +34,7 @@ async fn load(tx: &mut WriteTx) -> Result<Loaded> {
 }
 
 impl Loaded {
-    async fn save(self, tx: &mut WriteTx) -> Result<ReplicaRow> {
+    async fn save(self, tx: &mut Tx) -> Result<ReplicaRow> {
         let after = self.log.into_parts();
         tx.save_log(&self.parts, &after).await?;
         let replica = ReplicaRow { me: after.me, clock: self.clock.last(), restored: after.restored };
@@ -221,7 +221,7 @@ impl Library {
 
     async fn apply_ops(
         &self,
-        tx: &mut WriteTx,
+        tx: &mut Tx,
         ops: Vec<Op<RawEdit>>,
         report: &mut PullReport,
     ) -> Result<Vec<(ImageHash, String)>> {
