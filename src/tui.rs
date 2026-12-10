@@ -41,10 +41,8 @@ pub struct KuraApp {
     seq: ChangeSeq,
     search_error: Option<String>,
     sync_notes: Option<UnboundedReceiver<SyncNote>>,
-    /// The latest sync note or warning, as the footer shows it.
     footer_note: Option<FooterNote>,
     warnings: UnboundedReceiver<String>,
-    /// Keeps warnings going to the footer, not stderr, while the TUI is open.
     _warning_sink: kura_core::WarningSink,
     scroll_list: ScrollList,
 
@@ -71,7 +69,6 @@ pub struct KuraApp {
     image_cancellation_token: CancellationToken,
 }
 
-/// What the footer shows beyond search and coverage, and the device it is about.
 struct FooterNote {
     text: String,
     device: Option<String>,
@@ -84,7 +81,6 @@ impl KuraApp {
 
         let picker = Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks());
 
-        // The screen is ours, so a warning on stderr would be drawn over it: it goes to the footer.
         let (warned, warnings) = unbounded_channel();
         let warning_sink = kura_core::set_warning_sink(Box::new(move |message| {
             let _ = warned.send(message);
@@ -130,16 +126,11 @@ impl KuraApp {
         Ok(app)
     }
 
-    /// Shows what sync reports in the footer. Synced images reach the list
-    /// through the refresh every tick already does.
     pub fn with_sync(mut self, notes: Option<UnboundedReceiver<SyncNote>>) -> Self {
         self.sync_notes = notes;
         self
     }
 
-    /// Shows `note` in the footer. A note that takes the last one away only
-    /// takes away one about the same device: a warning, or another device's
-    /// trouble, stays.
     fn show_sync_note(&mut self, note: &SyncNote) {
         match note.text() {
             Some(text) => self.footer_note = Some(FooterNote { text, device: note.device().map(str::to_owned) }),
@@ -266,7 +257,6 @@ impl KuraApp {
         }
     }
 
-    /// Copies the selected image, and says in the footer when it can't.
     fn copy_selected_to_clipboard(&self) -> bool {
         let Some(img) = self.selected() else { return false };
         match clipboard().and_then(|ctx| ctx.write_image(&self.lib.path_of(img))) {
@@ -500,7 +490,6 @@ impl App for KuraApp {
             format!("Images {}/{}  /{}  [Esc] clear", self.hits.len(), self.coverage.images, self.search_query)
         };
 
-        // The pane is narrow, so what is cut off last comes first: a search error, then sync, then the unread count.
         let mut parts = Vec::new();
         if let Some(error) = &self.search_error {
             parts.push(Span::styled(error.as_str(), Style::default().fg(Color::Red)));

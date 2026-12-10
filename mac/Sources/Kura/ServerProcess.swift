@@ -18,10 +18,6 @@ final class ServerProcess {
         return Bundle.main.url(forAuxiliaryExecutable: "kura-server")
     }
 
-    /// Starts the server, and returns its address and what it said about sync
-    /// when it was ready. With `sync`, it also serves sync to
-    /// paired devices on port 7879; tests leave it off so they never touch that
-    /// port or this Mac's device key.
     func start(library: String?, sync: Bool = false) async throws -> (url: URL, sync: SyncStatus) {
         stop()
         guard let binary = Self.binary() else {

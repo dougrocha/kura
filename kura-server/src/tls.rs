@@ -1,21 +1,7 @@
-//! TLS for the sync port: TLS 1.3 only, and both sides send their device
-//! certificate.
-//!
-//! Neither side trusts a certificate authority. A certificate is trusted when
-//! its fingerprint is in `paired.json`, or when Tailscale says the device
-//! showing it is one of the user's own (see the `tailnet` module):
-//! - the client checks the server's while connecting, so it never sends a
-//!   request to a device it didn't pair with (or, when told to reach one device,
-//!   to any other). Over Tailscale, WireGuard fixes which node answers an
-//!   address, so the client takes any certificate that wasn't removed;
-//! - the server takes any client certificate during the handshake, and the
-//!   sync routes refuse callers that aren't trusted (`sync::require_trusted`).
-//!   Whether Tailscale vouches for the caller is asked once per connection,
-//!   right after the handshake.
-//!
-//! On both sides rustls still checks the handshake signature, which proves the
-//! other side holds the key behind the certificate it sent. Without that check,
-//! anyone could replay a paired device's certificate.
+//! rustls hands the handshake signature check to these custom verifiers too:
+//! `verify_tls13_signature` must stay a real check, which proves the other side
+//! holds the key behind the certificate it sent. Without it, anyone could
+//! replay a paired device's certificate.
 
 use std::{
     io,
@@ -46,34 +32,20 @@ use crate::{
     tailnet::{Link, Node},
 };
 
-/// How long a client gets to finish the TLS handshake, so a stalled one can't
-/// hold a connection open.
 const HANDSHAKE: Duration = Duration::from_secs(10);
 
-/// How long a connection gets to send each request's headers, so one that goes
-/// quiet after the handshake can't hold its place.
 const HEADER_READ: Duration = Duration::from_secs(10);
 
-/// Connections served at once; the rest wait to be accepted.
 const MAX_CONNECTIONS: usize = 64;
 
-/// The client verifier's error when the server isn't paired. `HttpPeer` looks
-/// for it to say so plainly.
 pub(crate) const NOT_PAIRED: &str = "that device isn't paired with this one";
 
-/// The client verifier's error when the device answering isn't the one it was
-/// told to reach.
 pub(crate) const NOT_THAT_DEVICE: &str = "the device answering isn't the one you named";
 
-/// The client verifier's error when the device answering was removed.
 pub(crate) const REMOVED: &str = "you removed that device";
 
-/// The pairing client's error when a later connection shows another certificate.
 pub(crate) const SWAPPED: &str = "the device answering changed partway through pairing";
 
-/// The device on the other end of a sync connection: its certificate's
-/// fingerprint, the address it connected from, and, when Tailscale vouches
-/// that it is another of the user's devices, its node.
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
     pub(crate) fingerprint: Fingerprint,
@@ -100,22 +72,16 @@ pub(crate) fn server_config(device: &DeviceKey) -> kura_core::Result<ServerConfi
         .map_err(tls_error)
 }
 
-/// Which servers a client trusts.
 #[derive(Debug)]
 pub(crate) enum Pin {
-    /// Any paired device.
     Paired(PairedDevices),
-    /// One paired device, named by the caller from `paired.json`.
     Exactly(Fingerprint),
-    /// Whichever device answers a Tailscale address, unless it was removed.
+    /// Any certificate that wasn't removed: WireGuard fixes which node answers
+    /// a tailnet address.
     Tailnet(BlockedDevices),
-    /// Whichever certificate the first connection shows, and only that one
-    /// after it: a pairing attempt, which proves who the server is afterwards.
     FirstSeen,
 }
 
-/// A client config that trusts servers by `pin`, and notes in `seen` the
-/// fingerprint of the server it accepted.
 pub(crate) fn client_config(
     device: &DeviceKey,
     pin: Pin,
@@ -132,8 +98,6 @@ pub(crate) fn client_config(
         .map_err(tls_error)
 }
 
-/// Serves `app` on `listener` over TLS until the listener fails. Each
-/// connection's requests carry its [`Caller`], with Tailscale asked about it once.
 pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Router, link: Link) -> io::Result<()> {
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
@@ -155,7 +119,6 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
             let Ok(local) = tcp.local_addr() else { return };
             let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE, acceptor.accept(tcp)).await else { return };
             let Some(cert) = tls.get_ref().1.peer_certificates().and_then(|certs| certs.first()) else { return };
-            // Only after the handshake: a scanner that never finishes it costs no `tailscale` run.
             let node = link.vouch(local, address).await;
             let caller = Caller { fingerprint: Fingerprint::of(cert), address, node };
             let service = TowerToHyperService::new(app.layer(Extension(caller)));
@@ -170,8 +133,6 @@ fn is_per_connection(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset | io::ErrorKind::Interrupted)
 }
 
-/// Takes any client certificate whose handshake signature checks out; the sync
-/// routes decide whether the device is paired.
 #[derive(Debug)]
 struct AnyClient {
     algorithms: WebPkiSupportedAlgorithms,
@@ -214,13 +175,9 @@ impl ClientCertVerifier for AnyClient {
     }
 }
 
-/// Runs `read`, which reads a file, from a rustls callback. The callback is
-/// synchronous and runs inside the handshake future, so it can't await
-/// `spawn_blocking`. Instead the worker tells the runtime it is about to block,
-/// and the runtime moves the tasks queued on it to another thread first. That
-/// needs a multi-threaded runtime, which every `kura` process runs on. On any
-/// other (a single-threaded test runtime, or none, as in a one-shot command)
-/// there is nowhere to hand off to, so it runs in place.
+/// rustls verifier callbacks are synchronous, so the read can't await
+/// `spawn_blocking`. `block_in_place` panics outside a multi-threaded runtime,
+/// so there the read runs in place.
 fn may_block<T>(read: impl FnOnce() -> T) -> T {
     use tokio::runtime::{Handle, RuntimeFlavor};
     match Handle::try_current() {

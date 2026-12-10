@@ -80,7 +80,6 @@ impl Error {
         }
     }
 
-    /// Whether the other device couldn't be connected to at all.
     pub fn is_unreachable(&self) -> bool {
         matches!(self, Self::Unreachable(_))
     }

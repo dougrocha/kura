@@ -10,8 +10,6 @@ struct KuraImage: Decodable, Identifiable, Hashable, Sendable {
     let tags: [String]
     let fileUrl: String
     let thumbnailUrl: String
-    /// A `var` with a default keeps the memberwise init and `Decodable` working,
-    /// and a server that doesn't send the key decodes as nil.
     var caption: KuraCaption? = nil
 
     var id: String { hash }
@@ -314,7 +312,6 @@ struct KuraClient: Sendable {
         if let http = response as? HTTPURLResponse { try check(data, status: http.statusCode) }
     }
 
-    /// Throws the server's own `KuraError` for a status outside 2xx.
     static func check(_ data: Data, status: Int) throws {
         if !(200..<300).contains(status) {
             throw (try? decoder.decode(KuraError.self, from: data))
@@ -322,7 +319,6 @@ struct KuraClient: Sendable {
         }
     }
 
-    /// Snake-case keys, and RFC 3339 dates with or without a fractional second.
     static var decoder: JSONDecoder {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

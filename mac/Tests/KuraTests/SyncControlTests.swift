@@ -19,8 +19,6 @@ struct SyncControlTests {
         #expect(plain == ServerReady(url: url, sync: nil))
     }
 
-    /// The server's answer reaches `SyncControl` whole, even when it closes the
-    /// connection right after writing it.
     @Test func readsTheAnswerFromARealSocket() async throws {
         let path = "/tmp/kura-sync-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
         defer { unlink(path) }
@@ -35,7 +33,6 @@ struct SyncControlTests {
     }
 }
 
-/// Answers each connection with `reply` and hangs up, like the sync server does.
 private final class UnixServer: @unchecked Sendable {
     private let descriptor: Int32
 

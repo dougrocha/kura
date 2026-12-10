@@ -1,7 +1,3 @@
-//! Drop-in replacements for axum's `Json`, `Query` and `Path` extractors whose
-//! rejections are `ApiError`s, so a malformed request gets the same JSON error
-//! body as everything else instead of axum's plain text.
-
 use axum::{
     extract::{FromRequest, FromRequestParts, Request},
     http::{StatusCode, request::Parts},

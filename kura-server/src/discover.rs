@@ -1,15 +1,3 @@
-//! Finding Kura devices on the local network by name, with Bonjour (mDNS).
-//!
-//! A device serving sync announces `_kura._tcp.local.`: its name as the
-//! instance, the sync port, and a TXT record with `fp` (its certificate
-//! fingerprint) and `v` (the record's version). Nothing here is trusted: mDNS
-//! is unauthenticated, every sync connection is pinned to a paired
-//! fingerprint, and pairing needs the code shown on the real device. A device
-//! that lies on the network only makes a connection fail.
-//!
-//! `mdns-sd` runs its own thread and needs no async runtime, so the calls that
-//! wait run on blocking threads.
-//!
 //! A running sync shares one [`Discovery`] between announcing and browsing. The
 //! calls that browse take it as an `Option`: with `None` (the CLI, which has no
 //! server) they make a daemon of their own for the one call.
@@ -26,9 +14,7 @@ use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo}
 use crate::device::{Device, Fingerprint, clean_name};
 
 const SERVICE: &str = "_kura._tcp.local.";
-/// The TXT record's version, for a later change that older devices can tell apart.
 const VERSION: &str = "1";
-/// The longest a DNS label, such as an instance name, can be.
 const MAX_LABEL: usize = 63;
 
 /// One mDNS daemon, for announcing this device and browsing for others.
@@ -56,7 +42,6 @@ impl Discovery {
     }
 }
 
-/// A daemon that shuts down when dropped.
 struct Daemon(ServiceDaemon);
 
 impl Daemon {
@@ -83,20 +68,16 @@ fn register(daemon: &ServiceDaemon, name: &str, fingerprint: Fingerprint, port: 
     let instance = truncate(name, MAX_LABEL);
     let host = host_name(fingerprint);
     let txt = [("fp", fingerprint.to_string()), ("v", VERSION.to_owned())];
-    // No address: `enable_addr_auto` fills in this machine's, and follows them as they change.
     let info = ServiceInfo::new(SERVICE, instance, &host, (), port, &txt[..]).map_err(why)?.enable_addr_auto();
     daemon.register(info).map_err(why)
 }
 
-/// The host name the announcement claims. It must never be the machine's own
-/// `.local` name: macOS and Avahi treat a second claim on that name as another
-/// machine and rename this one (`Mac-2.local`). So it is Kura's own, made
-/// from the fingerprint.
+/// Never the machine's own `.local` name: macOS and Avahi treat a second claim
+/// on that name as another machine and rename this one (`Mac-2.local`).
 fn host_name(fingerprint: Fingerprint) -> String {
     format!("kura-{}.local.", &fingerprint.to_string()[..12])
 }
 
-/// `text` cut to at most `max` bytes, at a character boundary.
 fn truncate(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
@@ -105,7 +86,6 @@ fn truncate(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// A Kura device seen on the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nearby {
     pub name: String,
@@ -114,7 +94,6 @@ pub struct Nearby {
     pub address: String,
 }
 
-/// How long `kura sync devices`, `kura sync pair <name>` and the app listen for devices nearby.
 const LOOK: Duration = Duration::from_millis(1500);
 
 /// The devices announcing sync on this network, other than `device`.
@@ -144,11 +123,9 @@ async fn browse(discovery: Option<&Discovery>, wait: Duration, wanted: Option<Fi
     .await
 }
 
-/// Collects what `daemon` resolves for `wait`, or until `wanted` resolves.
 fn listen(daemon: &ServiceDaemon, wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
     let events = daemon.browse(SERVICE).map_err(why)?;
     let deadline = Instant::now() + wait;
-    // The instance's full name goes with each, so a removal can find it.
     let mut found: Vec<(String, Nearby)> = Vec::new();
     while let Ok(event) = events.recv_deadline(deadline) {
         match event {
@@ -166,15 +143,12 @@ fn listen(daemon: &ServiceDaemon, wait: Duration, wanted: Option<Fingerprint>) -
             _ => {}
         }
     }
-    // The daemon may be shared and outlive this: stop its search.
     let _ = daemon.stop_browse(SERVICE);
     let mut found: Vec<Nearby> = found.into_iter().map(|(_, n)| n).collect();
     found.sort_by(|a, b| a.name.cmp(&b.name).then(a.fingerprint.cmp(&b.fingerprint)));
     Ok(found)
 }
 
-/// The device a resolved service describes, or `None` when its TXT record has
-/// no valid `fp` or it has no address to connect to. Its name came off the network.
 fn parse(service: &ResolvedService) -> Option<Nearby> {
     let fingerprint: Fingerprint = service.get_property_val_str("fp")?.parse().ok()?;
     // Link-local IPv6 needs an interface to connect, which an `ip:port` can't carry.

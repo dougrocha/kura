@@ -1,8 +1,3 @@
-//! Warnings: something went wrong that doesn't stop the work, such as a file
-//! left behind or a peer's bad bytes skipped. They go to stderr unless a
-//! program that owns the screen, like the TUI, takes them with
-//! [`set_warning_sink`].
-
 use std::sync::{PoisonError, RwLock};
 
 type Sink = Box<dyn Fn(String) + Send + Sync>;

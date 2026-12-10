@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The Devices settings pane: this Mac's sync identity and every device it
-/// syncs with, the ones you removed, and a way to add another.
 struct DevicesDetail: View {
     @Environment(LibraryModel.self) private var library
 
@@ -33,9 +31,7 @@ final class DevicesModel {
     private(set) var isBrowsing = false
     private(set) var isSyncing = false
     private(set) var error: String?
-    /// "Now syncing with X (Tailscale)", until it is dismissed.
     private(set) var joined: String?
-    /// The fingerprints of the last list, or nil before there was one.
     @ObservationIgnored private var known: Set<String>?
 
     init(control: SyncControl, thisDevice: SyncDevice? = nil, devices: [DeviceRow] = [], nearby: [NearbyDevice] = []) {
@@ -91,7 +87,6 @@ final class DevicesModel {
         await refresh()
     }
 
-    /// Removes a device and keeps it out.
     func remove(_ device: DeviceRow) async {
         do {
             try await control.remove(device.fingerprint)
@@ -103,9 +98,6 @@ final class DevicesModel {
         _ = await (refreshed, browsed)
     }
 
-    /// Pairs with `address`, a name or an address. Without a `code` that is for a
-    /// device of yours on Tailscale, and it throws `code_needed` for any other.
-    /// With one, a name is dialed where it was found nearby.
     func pair(_ address: String, code: String? = nil) async throws {
         let digits = code?.filter(\.isNumber) ?? ""
         let target = digits.isEmpty ? address : codeAddress(for: address)
@@ -114,7 +106,6 @@ final class DevicesModel {
         await refresh()
     }
 
-    /// Where to dial `text` with a code: the nearby device of that name, else `text`.
     private func codeAddress(for text: String) -> String {
         nearby.first { $0.name.caseInsensitiveCompare(text) == .orderedSame }?.address ?? text
     }
@@ -132,7 +123,6 @@ final class DevicesModel {
         devices = rows
     }
 
-    /// The rows that weren't in `known` and sync only because Tailscale vouches for them.
     nonisolated static func joined(_ rows: [DeviceRow], since known: Set<String>) -> [DeviceRow] {
         rows.filter { $0.viaTailscale && !$0.viaCode && !known.contains($0.fingerprint) }
     }
@@ -238,7 +228,6 @@ struct DevicesPane: View {
     }
 }
 
-/// A red warning line, for something that went wrong.
 struct ErrorLabel: View {
     let message: String
 
@@ -338,7 +327,6 @@ private struct DeviceRowView: View {
     }
 }
 
-/// What the ⓘ button shows: how a device is trusted, where it is, and Remove….
 struct DeviceInfo: View {
     let device: DeviceRow
     let remove: () -> Void

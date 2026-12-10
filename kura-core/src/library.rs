@@ -57,8 +57,6 @@ impl LibraryPaths {
         })
     }
 
-    /// A library in `root`, with its restore marks still in this user's own folder,
-    /// so restoring `root` as a whole can't bring an old mark back with it.
     fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
         let project = ProjectDirs::from("com", "", APP_NAME)
             .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
@@ -106,8 +104,6 @@ impl LibraryPaths {
         Ok(())
     }
 
-    /// Who this library is, if its database can say. Nuking is how a broken library gets
-    /// removed, so one that can't be read must still be deleted.
     async fn replica(&self) -> Option<ReplicaId> {
         let db = self.data.join("kura.db");
         if !db.exists() {
@@ -120,8 +116,6 @@ impl LibraryPaths {
     }
 }
 
-// macOS has no state folder; its Preferences folder is apart from Application Support,
-// where the database lives.
 fn marks_dir(project: &ProjectDirs) -> PathBuf {
     state_dir(project).join("sync-marks")
 }
@@ -130,6 +124,8 @@ fn device_dir(project: &ProjectDirs) -> PathBuf {
     state_dir(project).join("device")
 }
 
+// macOS has no state folder; its Preferences folder is apart from Application Support,
+// where the database lives.
 fn state_dir(project: &ProjectDirs) -> &Path {
     project.state_dir().unwrap_or_else(|| project.preference_dir())
 }
@@ -138,7 +134,6 @@ fn state_dir(project: &ProjectDirs) -> &Path {
 pub struct Limits {
     pub max_image_bytes: u64,
     pub keep_ops: u64,
-    /// Edits this library asks a peer for in one page when it pulls.
     pub pull_page: usize,
 }
 

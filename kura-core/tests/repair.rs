@@ -61,9 +61,6 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// X, B and C all hold `cat`. X is backed up, renames cat to "kitty" and tags it
-/// "real", and B takes that. X is then restored, marks and all, so it doesn't notice,
-/// and tags cat "fork": C takes that. B and C now hold different histories of X.
 struct Forked {
     _tmp: tempfile::TempDir,
     x_root: PathBuf,
@@ -156,8 +153,6 @@ async fn a_repair_against_a_peer_that_trimmed_still_converges() {
     assert_eq!(rows[0].2, ["fork", "real"]);
 }
 
-/// A peer whose connection drops after `pulls` pull requests: a repair's cut
-/// commits, then the pull that would bring in the peer's history never finishes.
 struct CutOff<'a> {
     inner: &'a Library,
     pulls: usize,
@@ -186,7 +181,6 @@ fn cut_off(inner: &Library, pulls: usize) -> CutOff<'_> {
 #[tokio::test]
 async fn a_repair_cut_off_midway_sends_the_forks_edit_on_the_next_pull() {
     let f = forked(false, false).await;
-    // One pull fetches B's history of X for the cut; the pages after it fail.
     assert!(f.c.repair_from(&cut_off(&f.b, 1)).await.is_err());
     assert_eq!(f.c.sync_status().await.unwrap().vector.seq(f.x_id), 1, "the fork was cut");
 
@@ -198,9 +192,6 @@ async fn a_repair_cut_off_midway_sends_the_forks_edit_on_the_next_pull() {
     assert_eq!(rows[0].2, ["fork", "real"]);
 }
 
-/// D also took X's fork, then trimmed it. Both C's and D's repairs are cut off, so
-/// each shows the fork's tag with no edit behind it. D's snapshot showing the tag
-/// is no proof it travels: C still sends it on.
 #[tokio::test]
 async fn a_value_waiting_to_be_sent_is_kept_when_a_peers_snapshot_shows_it() {
     let f = forked(false, false).await;
@@ -208,10 +199,9 @@ async fn a_value_waiting_to_be_sent_is_kept_when_a_peers_snapshot_shows_it() {
     let _ = add(&d, 2, "dog").await;
     let x = open(&f.x_root).await;
     x.pull_from(&d).await.unwrap();
-    d.pull_from(&x).await.unwrap(); // D takes X's fork and trims everything X holds
+    d.pull_from(&x).await.unwrap();
     x.close().await;
 
-    // D's cut first asks from its base, which B refuses, then for B's whole run.
     assert!(d.repair_from(&cut_off(&f.b, 2)).await.is_err());
     assert_eq!(d.sync_status().await.unwrap().vector.seq(f.x_id), 0, "D gave up its trimmed fork");
     assert!(f.c.repair_from(&cut_off(&f.b, 1)).await.is_err());

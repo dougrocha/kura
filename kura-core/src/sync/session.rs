@@ -89,7 +89,6 @@ impl Library {
         Ok(SyncStatus { replica: loaded.replica.me, vector: loaded.log.vector(), ops_held: loaded.log.len(), peers })
     }
 
-    /// Take every edit the peer has that this library doesn't.
     pub async fn pull_from(&self, peer: &impl Peer) -> Result<PullReport> {
         self.sync_from(peer, false).await
     }
@@ -150,7 +149,6 @@ impl Library {
 
         let page = self.limits().pull_page.clamp(1, MAX_PAGE);
         let mut complete = false;
-        // Each page's write hands back the vector it left, so the log is read once for it.
         let mut have = self.vector().await?;
         for _ in 0..MAX_PAGES {
             match peer.pull(&have, page).await? {
@@ -198,7 +196,6 @@ impl Library {
         Ok(report)
     }
 
-    /// Apply a page of the peer's edits. Returns the version vector it leaves.
     async fn receive_ops(
         &self,
         peer: &impl Peer,
@@ -222,9 +219,6 @@ impl Library {
         self.settle(tx, applied, promoted).await
     }
 
-    /// Commit what `applied` did in `tx`, then collect the files it dropped and the
-    /// `promoted` ones nothing references any more. If it failed, roll it back and
-    /// collect the promoted files, which no row will claim now.
     async fn settle<T>(
         &self,
         tx: Tx,
@@ -273,7 +267,6 @@ impl Library {
         Ok((projected.dropped, vector))
     }
 
-    /// Merge the peer's snapshot. Returns the version vector it leaves.
     async fn receive_snapshot(
         &self,
         peer: &impl Peer,
@@ -292,10 +285,6 @@ impl Library {
 
         let mut tx = self.store().begin_write().await?;
         let mut loaded = load(&mut tx).await?;
-        // A run the snapshot replaces may have held a fork. Its origin's values newer
-        // than the snapshot's head of it have no edit behind them any more: queue them,
-        // to be re-sent after the pull. A peer's view showing a value doesn't count, as
-        // the peer may be waiting to re-send it too.
         for origin in loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)? {
             let head = snapshot.vector.head(origin);
             tx.queue_values_of(origin, |stamp| head.is_none_or(|h| stamp > h.stamp)).await?;
@@ -347,9 +336,6 @@ impl Library {
         self.settle(tx, projected, promoted).await
     }
 
-    /// The peer's ops of `origin` from just past `base`, or `None` if they can't be
-    /// compared with this library's: the peer trimmed them, or holds a different op
-    /// at `base`.
     async fn fetch_run(
         &self,
         peer: &impl Peer,
@@ -360,14 +346,9 @@ impl Library {
         let Some(base) = base else { return self.fetch_run_after(peer, origin, theirs, None).await };
         match self.fetch_run_after(peer, origin, theirs, Some(base)).await {
             Ok(run) => return Ok(run),
-            // The peer refuses a base it holds differently. Ask from the start instead,
-            // and use its ops only if they show the same op at the base.
             Err(Error::Sync(_)) => {}
             Err(e) => return Err(e),
         }
-        // An honest peer either answers that with a snapshot, or its run from the start
-        // reaches our base. Holding the same op there, its run lines up with ours;
-        // holding another, the whole run differs.
         let Some(run) = self.fetch_run_after(peer, origin, theirs, None).await? else { return Ok(None) };
         match run.iter().find(|op| op.seq == base.seq) {
             Some(op) if op.head().same_op(&base) => Ok(Some(run)),
@@ -386,8 +367,6 @@ impl Library {
         theirs: &VersionVector,
         base: Option<Head>,
     ) -> Result<Option<Vec<Op<RawEdit>>>> {
-        // Claim to hold everything the peer has except `origin`, so its pages carry
-        // only the ops to compare against.
         let mut have: BTreeMap<ReplicaId, Head> = theirs.iter().collect();
         match base {
             Some(base) => have.insert(origin, base),
@@ -422,17 +401,12 @@ impl Library {
         Err(Error::Sync(format!("the peer was still sending edits after {MAX_PAGES} pages")))
     }
 
-    /// Cut this library's history of `origin` back to where it agrees with the peer's,
-    /// and queue the values only the cut history can have written, to be re-sent after
-    /// the pull. Returns whether anything was cut.
     async fn cut_fork(&self, peer: &impl Peer, origin: ReplicaId, theirs: &VersionVector) -> Result<bool> {
         let (base, floor) = {
             let mut tx = self.store().begin_read().await?;
             let loaded = load(&mut tx).await?;
             (loaded.stored.base(origin), loaded.log.floor(origin))
         };
-        // A peer whose head is below this library's floor can't show where the two
-        // part, so the whole run goes and the peer's history follows from scratch.
         let below_floor = theirs.head(origin).is_some_and(|head| head.seq + 1 < floor);
         let their_run = if below_floor { None } else { self.fetch_run(peer, origin, theirs, base).await? };
 
@@ -445,13 +419,8 @@ impl Library {
         let after = loaded.log.vector().head(origin);
         let cut = before != after;
         if cut {
-            // Everything up to the head both still share was written before the fork.
-            // Any later value of this origin may be the fork's alone; the pull and the
-            // peer's snapshot clear the ones the peer holds too.
             tx.queue_values_of(origin, |stamp| after.is_none_or(|head| stamp > head.stamp)).await?;
         }
-        // A concurrent recovery may have taken the new ID already; then this one
-        // finds nothing left to cut and doesn't take another.
         let reborn = origin == loaded.replica.me;
         if reborn {
             let new = ReplicaId::random();
@@ -463,7 +432,6 @@ impl Library {
         Ok(cut)
     }
 
-    /// Cut every origin the peer holds differently, other than this library's own.
     async fn cut_forks(&self, peer: &impl Peer, theirs: &VersionVector) -> Result<Vec<ReplicaId>> {
         let suspects: Vec<ReplicaId> = {
             let mut tx = self.store().begin_read().await?;
@@ -486,10 +454,7 @@ impl Library {
         Ok(repaired)
     }
 
-    /// Re-send, as this library's edits, the queued values a cut fork wrote that still
-    /// show. Runs after every pull, so a repair cut short finishes on the next one.
     async fn reassert(&self) -> Result<usize> {
-        // Nearly every pull queues nothing: look first, without the write lock or the log.
         if self.store().begin_read().await?.queued_reassert().await?.is_empty() {
             return Ok(0);
         }

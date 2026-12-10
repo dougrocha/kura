@@ -16,8 +16,6 @@ pub(crate) struct ReplicaRow {
     pub(crate) restored: bool,
 }
 
-/// What the stored log held when it was loaded, less the ops' bodies: what `save_log`
-/// compares the edited log against to write only the difference.
 #[derive(Debug)]
 pub(crate) struct Stored {
     ops: BTreeMap<(ReplicaId, u64), Stamp>,
@@ -31,12 +29,10 @@ impl Stored {
         Self { ops, bases }
     }
 
-    /// The newest op below the floor of `origin`'s run.
     pub(crate) fn base(&self, origin: ReplicaId) -> Option<Head> {
         self.bases.get(&origin).copied()
     }
 
-    /// The stamp of every op held, and of every base below them.
     pub(crate) fn stamps(&self) -> impl Iterator<Item = Stamp> + '_ {
         self.bases.values().map(|b| b.stamp).chain(self.ops.values().copied())
     }
@@ -91,7 +87,6 @@ impl Tx {
         Ok(())
     }
 
-    /// The newest op held from `origin`, whether as an op or as the base below them.
     pub(crate) async fn head_of(&mut self, origin: ReplicaId) -> Result<Option<Head>> {
         let key = origin.to_string();
         let op = sqlx::query!(
@@ -334,8 +329,6 @@ impl Tx {
         Ok(())
     }
 
-    /// Queue every value in the docs that `origin` stamped and that `keep` doesn't
-    /// rule out, to be re-sent unless something later shows the value travels anyway.
     pub(crate) async fn queue_values_of(&mut self, origin: ReplicaId, keep: impl Fn(Stamp) -> bool) -> Result<()> {
         for (image, doc) in self.all_docs().await? {
             for stamp in doc.stamps().filter(|s| s.replica() == origin && keep(*s)) {
@@ -349,7 +342,6 @@ impl Tx {
         Ok(())
     }
 
-    /// The values queued to be re-sent, left in the queue.
     pub(crate) async fn queued_reassert(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
         let rows = sqlx::query!(r#"SELECT image_hash AS "image!", stamp AS "stamp!" FROM sync_reassert"#)
             .fetch_all(&mut *self.tx)
@@ -363,7 +355,6 @@ impl Tx {
         Ok(out)
     }
 
-    /// The values queued to be re-sent, emptying the queue.
     pub(crate) async fn take_reassert(&mut self) -> Result<BTreeMap<ImageHash, BTreeSet<Stamp>>> {
         let out = self.queued_reassert().await?;
         sqlx::query!("DELETE FROM sync_reassert").execute(&mut *self.tx).await.internal("clearing edits to re-send")?;

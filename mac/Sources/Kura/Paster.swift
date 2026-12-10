@@ -1,11 +1,6 @@
 import AppKit
 import ApplicationServices
 
-/// Pastes into the app in front by pressing ⌘V for you. That takes
-/// Accessibility permission (System Settings → Privacy & Security →
-/// Accessibility); without it, picking just copies.
-/// Kura is signed ad hoc, so macOS may forget the permission after a
-/// rebuild (`just install`); turn it off and on again there if pasting stops.
 @MainActor
 enum Paster {
     static var canPaste: Bool { AXIsProcessTrusted() }

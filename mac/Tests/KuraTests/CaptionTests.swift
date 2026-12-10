@@ -129,8 +129,6 @@ struct CaptionerTests {
         return NSBitmapImageRep(data: tiff)!.representation(using: .png, properties: [:])!
     }
 
-    /// A recognizer that answers each frame in turn from `answers`, so Kura's frame
-    /// and dedup logic runs without loading Vision's model.
     private static func fake(_ answers: [[String]]) -> Captioner {
         let next = Mutex(0)
         return Captioner { _ in

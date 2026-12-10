@@ -3,7 +3,6 @@ import Testing
 
 @testable import Kura
 
-/// The Swift decoders read what the Rust server writes.
 @MainActor
 struct DevicesTests {
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {

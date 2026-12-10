@@ -123,8 +123,6 @@ async fn sync_captions(
 
 const MAX_SETTLES: usize = 10_000;
 
-/// Give every image asking for a name in `queue` the name the docs say it shows,
-/// moving aside any image of another clash that holds one of those names.
 async fn settle(tx: &mut Tx, layout: &Layout, mut queue: Vec<ImageName>, quiet: Option<&ImageHash>) -> Result<bool> {
     let mut done = BTreeSet::new();
     let mut before: BTreeMap<ImageHash, ImageName> = BTreeMap::new();
@@ -177,9 +175,6 @@ async fn settle(tx: &mut Tx, layout: &Layout, mut queue: Vec<ImageName>, quiet: 
     Ok(changed)
 }
 
-/// The name each visible image asking for `group` shows. The one whose name has the
-/// highest (stamp, hash) shows it, and the others show it with a suffix of their hash.
-/// It depends on the docs alone, so every device settles a clash the same way.
 async fn shown_names(tx: &mut Tx, layout: &Layout, group: &ImageName) -> Result<Vec<(ImageHash, ImageName)>> {
     let mut claimants: Vec<(ImageHash, Lww<ImageName>)> = Vec::new();
     for (hash, doc) in tx.docs_wanting(group.as_str()).await? {
@@ -200,8 +195,6 @@ async fn shown_names(tx: &mut Tx, layout: &Layout, group: &ImageName) -> Result<
     Ok(out)
 }
 
-/// `name-<hash prefix>`, with the shortest prefix no other loser of the clash
-/// shares, skipping names a visible image asks for.
 async fn suffixed(
     tx: &mut Tx,
     layout: &Layout,

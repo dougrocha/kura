@@ -1,15 +1,12 @@
 import Foundation
 import Network
 
-/// What the server said about sync at startup, which is where the app learns
-/// the control socket's path.
 enum SyncStatus: Equatable, Sendable {
     case unknown
     case control(String)
     case off(String)
 }
 
-/// The `sync` object of the ready line: `{"control": path}` or `{"off": why}`.
 extension SyncStatus: Decodable {
     private enum Key: String, CodingKey { case control, off }
 
@@ -26,10 +23,6 @@ extension SyncStatus: Decodable {
     }
 }
 
-/// The one line the server prints when it is ready for requests:
-/// `kura-server ready {"url":"http://127.0.0.1:PORT","sync":{"control":"/path/sync.sock"}}`.
-/// `sync` is missing when the server wasn't asked to sync. The app reads this
-/// line and no other.
 struct ServerReady: Decodable, Equatable, Sendable {
     let url: URL
     let sync: SyncStatus?
@@ -42,25 +35,18 @@ struct ServerReady: Decodable, Equatable, Sendable {
     }
 }
 
-/// `GET /sync/device`. `pair` and the other routes that name a device answer
-/// with just its identity, so `port` and `tailscale` are absent there.
 struct SyncDevice: Decodable, Equatable, Sendable {
     let name: String
     let fingerprint: String
     let short: String
-    /// The port this device's sync server listens on.
     var port: Int? = nil
     var tailscale: TailscaleStatus? = nil
 }
 
-/// Whether syncing over Tailscale is on, and either who this device is signed in
-/// as or why it isn't: `{enabled, login, name, address, ips}` or `{enabled, off}`.
 struct TailscaleStatus: Decodable, Equatable, Sendable {
     struct Account: Decodable, Equatable, Sendable {
         let login: String
-        /// This device's name on the tailnet.
         let name: String
-        /// What another device types to reach this one, such as `arsene:7879`.
         let address: String
         let ips: [String]
     }
@@ -95,20 +81,15 @@ struct TailscaleStatus: Decodable, Equatable, Sendable {
     }
 }
 
-/// One device in `GET /sync/devices`: paired with a code, vouched for by
-/// Tailscale, or removed.
 struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let name: String
     let fingerprint: String
     let short: String
-    /// Null for a device only Tailscale vouches for.
     let pairedAt: Date?
     let address: String?
     let lastSynced: Date?
     let lastError: String?
-    /// Why it is trusted: "code", "tailnet". Empty when it isn't.
     let trust: [String]
-    /// It was removed and isn't syncing. It can be brought back.
     let blocked: Bool
 
     var id: String { fingerprint }
@@ -123,18 +104,15 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
         return formatter
     }()
 
-    /// "Synced 2 minutes ago", for a row's detail line.
     @MainActor static func synced(_ date: Date, now: Date = .now) -> String {
         if abs(now.timeIntervalSince(date)) < 10 { return "Synced just now" }
         return "Synced " + relative.localizedString(for: date, relativeTo: now)
     }
 
-    /// How it's trusted, as a row shows it: "Tailscale", "code" or "Tailscale, code".
     var trustLabel: String {
         [viaTailscale ? "Tailscale" : nil, viaCode ? "code" : nil].compactMap(\.self).joined(separator: ", ")
     }
 
-    /// A row's detail line: "Synced 2 minutes ago · Tailscale", the last error, or "Not syncing".
     @MainActor func subtitle(now: Date = .now) -> String {
         if !isSyncing { return "Not syncing" }
         if let lastError { return lastError }
@@ -162,9 +140,6 @@ struct HTTPResponse: Equatable, Sendable {
     let status: Int
     let body: Data
 
-    /// The status and body in `raw`, or nil while `raw` is short of the whole
-    /// answer: the head, then as many body bytes as its `Content-Length` says.
-    /// The server sends one with every body.
     static func parse(_ raw: Data) throws -> HTTPResponse? {
         let bytes = [UInt8](raw)
         guard let end = bytes.firstRange(of: [13, 10, 13, 10]) else { return nil }
@@ -187,8 +162,6 @@ struct HTTPResponse: Equatable, Sendable {
     }
 }
 
-/// Talks to the sync server's control socket: HTTP/1.1 over a Unix socket.
-/// These routes are never on a TCP port, so a web page can't reach them.
 struct SyncControl: Sendable {
     let socket: String
     var timeout: TimeInterval = 15
@@ -209,25 +182,19 @@ struct SyncControl: Sendable {
         try await send("POST", "/sync/pairing")
     }
 
-    /// Turns syncing over Tailscale on or off, and returns this device as `device()` does.
     func setTailscale(_ enabled: Bool) async throws -> SyncDevice {
         try await send("PUT", "/sync/settings", body: ["tailscale": enabled])
     }
 
-    /// Pairs with the device at `address` (or named so). Without a `code` that is
-    /// for a device of yours on Tailscale, and any other answers `code_needed`.
     func pair(address: String, code: String? = nil) async throws -> SyncDevice {
         try await send("POST", "/sync/pair", body: PairRequest(address: address, code: code))
     }
 
-    /// Removes a device and keeps it out. A device that is already gone counts as removed.
     func remove(_ fingerprint: String) async throws {
         let response = try await exchange("DELETE", "/sync/devices/\(fingerprint)")
         if response.status != 404 { try KuraClient.check(response.body, status: response.status) }
     }
 
-    /// Asks for a pull round and waits for it, then returns the devices
-    /// as the round left them. The server waits up to 30 s for the round.
     func syncNow() async throws -> [DeviceRow] {
         try await SyncControl(socket: socket, timeout: 35).send("POST", "/sync/now", as: Rows.self).paired
     }
@@ -265,8 +232,6 @@ struct SyncControl: Sendable {
     }
 }
 
-/// One request and its answer. Every callback runs on `queue`, which is what
-/// keeps the unchecked `Sendable` honest.
 private final class Exchange: @unchecked Sendable {
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "kura.sync-control")
@@ -349,6 +314,5 @@ extension String {
 }
 
 extension KuraError {
-    /// `POST /sync/pair` answers this for a device that isn't yours on Tailscale.
     var needsCode: Bool { code == "code_needed" }
 }

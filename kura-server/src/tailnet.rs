@@ -1,27 +1,3 @@
-//! Asking Tailscale who is calling, so a device signed in as you needs no code.
-//!
-//! Tailscale decides, on every connection, whether the caller is one of your
-//! own devices, and Kura never stores the answer. What Kura keeps is only the
-//! code pairings (`paired.json`) and the devices you removed (`blocked.json`).
-//!
-//! A caller is trusted through Tailscale when all of these hold:
-//! 1. `sync.tailscale` is on;
-//! 2. Tailscale is running;
-//! 3. the connection came in on one of this device's Tailscale addresses;
-//! 4. the caller's address is one a tailnet hands out (100.64.0.0/10 or
-//!    fd7a:115c:a1e0::/48);
-//! 5. `whois` names a node signed in as the same user as this one;
-//! 6. that node isn't tagged;
-//! 7. that node isn't this device itself (another account on this machine);
-//! 8. nothing in `blocked.json` matches the node or the caller's certificate.
-//!
-//! This module checks 2 to 7 ([`Link::vouch`]); `Device::trust` checks 1 and 8
-//! on every request.
-//!
-//! [`Cli`] is the only code that runs `tailscale`. Anything that goes wrong
-//! with it (not installed, not running, hung) reads as "not over Tailscale",
-//! and never grants trust.
-
 use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
@@ -37,15 +13,10 @@ use tokio::process::Command;
 
 use crate::error::blocking;
 
-/// How long one `tailscale` command gets.
 const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long "Tailscale isn't running" is believed before the CLI is asked again,
-/// so a machine without Tailscale doesn't run it for every connection.
 const OFF_FOR: Duration = Duration::from_secs(30);
 
-/// Where `tailscale` lives, before the search path: the Linux package, a
-/// manual or brew install, and the Mac apps' own binary.
 const CLI_PATHS: [&str; 4] = [
     "/usr/bin/tailscale",
     "/usr/local/bin/tailscale",
@@ -58,7 +29,6 @@ const CLI_PATHS: [&str; 4] = [
 #[serde(transparent)]
 pub struct NodeId(pub String);
 
-/// The account a node is signed in as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UserId(pub u64);
 
@@ -78,7 +48,6 @@ pub struct Node {
 pub enum Tailnet {
     Off {
         why: String,
-        /// Whether Tailscale is on this machine at all. Not having it isn't worth mentioning.
         installed: bool,
     },
     Running {
@@ -89,14 +58,11 @@ pub enum Tailnet {
     },
 }
 
-/// What Kura asks of Tailscale. Tests use a fake.
 pub trait Tailscale: Send + Sync + 'static {
     fn status(&self) -> BoxFuture<'_, Tailnet>;
 
-    /// The node that owns `ip`, if Tailscale knows one.
     fn whois(&self, ip: IpAddr) -> BoxFuture<'_, Option<Node>>;
 
-    /// Whether `ip` is an address a tailnet hands out.
     fn is_tailnet_ip(&self, ip: IpAddr) -> bool {
         in_tailnet_range(ip)
     }
@@ -110,13 +76,10 @@ fn in_tailnet_range(ip: IpAddr) -> bool {
     }
 }
 
-/// Whether `node` is another of the devices `me` belongs to (conditions 5 to 7).
 pub(crate) fn is_mine(me: &Node, node: &Node) -> bool {
     node.user == me.user && !node.tagged && node.id != me.id
 }
 
-/// Where to dial `node` from `me`, on `port`, and the address of `me` to leave from.
-/// IPv4 when both have one.
 pub(crate) fn route(me: &Node, node: &Node, port: u16) -> Option<(SocketAddr, IpAddr)> {
     let mut theirs: Vec<IpAddr> = node.ips.clone();
     theirs.sort_by_key(IpAddr::is_ipv6);
@@ -126,8 +89,6 @@ pub(crate) fn route(me: &Node, node: &Node, port: u16) -> Option<(SocketAddr, Ip
     })
 }
 
-/// The peer of `me` that `host` names: its name, its MagicDNS name with or
-/// without a domain, or one of its addresses. The case is ignored.
 pub(crate) fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');
     let ip: Option<IpAddr> = host.parse().ok();
@@ -137,7 +98,6 @@ pub(crate) fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
     })
 }
 
-/// Tailscale as the rest of sync uses it: the backend, and the setting that turns it on.
 #[derive(Clone)]
 pub struct Link {
     backend: Arc<dyn Tailscale>,
@@ -145,7 +105,6 @@ pub struct Link {
 }
 
 impl Link {
-    /// The `tailscale` command on this machine, with the setting kept in `config`.
     pub fn real(config: ConfigFile) -> Self {
         Self::new(Cli::default(), config)
     }
@@ -168,8 +127,6 @@ impl Link {
         }
     }
 
-    /// [`enabled`](Self::enabled) for async code: the file is read on a blocking
-    /// thread. A read that couldn't run reads as off, as one that can't be parsed does.
     pub(crate) async fn is_enabled(&self) -> bool {
         let link = self.clone();
         blocking(move || Ok::<_, kura_core::Error>(link.enabled())).await.unwrap_or(false)
@@ -183,9 +140,6 @@ impl Link {
         self.backend.status().await
     }
 
-    /// The node that is calling, when Tailscale vouches that it is one of this
-    /// user's other devices (conditions 1 to 7; the block list is `Device::trust`'s).
-    /// `local` and `peer` are the two ends of the connection.
     pub(crate) async fn vouch(&self, local: SocketAddr, peer: SocketAddr) -> Option<Node> {
         if !self.backend.is_tailnet_ip(peer.ip()) || !self.is_enabled().await {
             return None;
@@ -200,12 +154,9 @@ impl Link {
     }
 }
 
-/// Runs the `tailscale` command.
 struct Cli {
-    /// Tried in order, then `tailscale` on the search path.
     paths: Vec<PathBuf>,
     timeout: Duration,
-    /// When Tailscale was last found not running, so it isn't asked again for a while.
     off: Mutex<Option<(Instant, Tailnet)>>,
 }
 
@@ -220,12 +171,9 @@ impl Cli {
         Self { paths, timeout, off: Mutex::new(None) }
     }
 
-    /// The output of `tailscale <args>`: from the first copy that exists and
-    /// succeeds. `Err` says whether any copy was found at all.
     async fn run(&self, args: &[&str]) -> Result<String, bool> {
         let mut found = false;
         for path in &self.paths {
-            // A bare name is found on the search path, by the command itself.
             if path.is_absolute() && !path.exists() {
                 continue;
             }
@@ -329,7 +277,6 @@ impl StatusNode {
     }
 }
 
-/// What `tailscale status --json` says. Anything but a running Tailscale is `Off`.
 fn parse_status(json: &str) -> Tailnet {
     let off = |why: &str| Tailnet::Off { why: why.to_owned(), installed: true };
     let Ok(status) = serde_json::from_str::<StatusJson>(json) else {
@@ -372,7 +319,6 @@ struct WhoisNode {
     online: Option<bool>,
 }
 
-/// The node `tailscale whois --json` names, or `None` for anything else.
 fn parse_whois(json: &str) -> Option<Node> {
     let node = serde_json::from_str::<WhoisJson>(json).ok()?.node;
     let dns = node.dns.trim_end_matches('.').split('.').next().unwrap_or_default().to_owned();
@@ -413,17 +359,13 @@ mod tests {
         assert!(enabled("") && enabled("[sync]\ntailscale = true\n"));
         assert!(!enabled("[sync]\ntailscale = false\n"));
         assert!(!enabled("[sync]\ntailscale = \"yes\"\n") && !enabled("sync = ["));
-        // Another setting being wrong doesn't touch it.
         assert!(enabled("library = \"relative\"\n"));
     }
 
-    // Captured from `tailscale status --json` and `whois --json` on arsene, with the login
-    // changed to me@example.com and the endpoints and keys dropped.
     const STATUS: &str = include_str!("../tests/fixtures/tailscale/status.arsene.json");
     const WHOIS_MACBOOK: &str = include_str!("../tests/fixtures/tailscale/whois.macbook.json");
     const WHOIS_SELF: &str = include_str!("../tests/fixtures/tailscale/whois.arsene.json");
 
-    /// `json` with `edit` applied to it.
     fn edited(json: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
         let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
         edit(&mut value);
@@ -496,13 +438,11 @@ mod tests {
         assert!(parse_whois(&tagged).unwrap().tagged);
         let null_tags = edited(WHOIS_MACBOOK, |v| v["Node"]["Tags"] = serde_json::Value::Null);
         assert!(!parse_whois(&null_tags).unwrap().tagged);
-        // "peer not found" is printed to stderr, with nothing on stdout.
         for junk in ["", "peer not found", "{}", r#"{"Node":null}"#] {
             assert_eq!(parse_whois(junk), None, "{junk}");
         }
     }
 
-    /// The Mac's standalone app has to be told it is a CLI, or it opens its window.
     #[cfg(unix)]
     mod cli {
         use std::os::unix::fs::PermissionsExt;
@@ -525,7 +465,6 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let broken = script(tmp.path(), "broken", "exit 1");
             let fixture = format!("{}/tests/fixtures/tailscale/status.arsene.json", env!("CARGO_MANIFEST_DIR"));
-            // It only answers when told it is a CLI, as the Mac's app does.
             let good = script(tmp.path(), "good", &format!("[ \"$TAILSCALE_BE_CLI\" = 1 ] || exit 1\ncat {fixture}"));
             let state = cli(vec![broken, good]).status().await;
             assert!(matches!(state, Tailnet::Running { .. }), "{state:?}");

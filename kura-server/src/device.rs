@@ -1,11 +1,3 @@
-//! This device's sync identity, and the devices it has paired with.
-//!
-//! Each device makes one key and a self-signed certificate the first time it
-//! syncs, and keeps them in its device folder (`LibraryPaths::device`). That
-//! folder stays with the machine: a restored backup or a copied library on
-//! another machine gets that machine's own key, so it has to pair again.
-//! A device is known by its [`Fingerprint`], the sha256 of its certificate.
-
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
@@ -31,13 +23,10 @@ const LOCK_FILE: &str = "lock";
 const SOCKET_FILE: &str = "sync.sock";
 const MAX_NAME: usize = 64;
 
-/// Where a running `kura serve --sync` takes requests to open a pairing window.
 pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join(SOCKET_FILE)
 }
 
-/// This device's key, the devices it trusts, the ones it removed, and the
-/// folder they live in.
 pub struct Device {
     pub key: DeviceKey,
     pub paired: PairedDevices,
@@ -45,12 +34,9 @@ pub struct Device {
     pub dir: PathBuf,
 }
 
-/// Why a caller is trusted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Trust {
-    /// It is in `paired.json`, paired with a code.
     Code,
-    /// Tailscale vouches that this node is another of the user's devices.
     Tailnet(NodeId),
 }
 
@@ -71,11 +57,6 @@ impl Device {
         })
     }
 
-    /// Whether `caller` is trusted, and how. A code pairing is trusted on any
-    /// route. Otherwise Tailscale must have vouched for it (`caller.node`, see
-    /// `Link::vouch`), `tailscale` must be on, and neither its certificate nor
-    /// its node may be on the block list. Each request asks again, so removing
-    /// a device and turning Tailscale off take effect at once.
     pub(crate) fn trust(&self, caller: &Caller, tailscale: bool) -> Result<Option<Trust>> {
         if self.paired.trusts(caller.fingerprint)? {
             return Ok(Some(Trust::Code));
@@ -87,10 +68,9 @@ impl Device {
         Ok(Some(Trust::Tailnet(node.id.clone())))
     }
 
-    /// Stops trusting a device however it was trusted, and keeps it out: it is
-    /// put on the block list first, so a crash in between leaves it blocked
-    /// rather than trusted. `node` is the Tailscale node it was seen as, if
-    /// it was. Returns whether it had been paired with a code.
+    /// Stops trusting a device however it was trusted, and blocks it. `node` is
+    /// the Tailscale node it was seen as, if it was. Returns whether it had been
+    /// paired with a code.
     pub fn remove(&self, fingerprint: Fingerprint, node: Option<NodeId>, name: &str) -> Result<bool> {
         self.blocked.add(Blocked { fingerprint, node, name: clean_name(name), at: Timestamp::now() })?;
         self.paired.remove(fingerprint)
@@ -161,13 +141,11 @@ pub struct DeviceKey {
 }
 
 impl DeviceKey {
-    /// This device's key from `dir`, made and saved there the first time.
     fn load_or_create(dir: &Path) -> Result<Self> {
         let file = dir.join(KEY_FILE);
         let pem = match read_if_present(&file)? {
             Some(pem) => pem,
             None => {
-                // Two processes starting together must not each make a key.
                 let _lock = lock(dir)?;
                 match read_if_present(&file)? {
                     Some(pem) => pem,
@@ -218,8 +196,6 @@ pub struct PairedDevice {
     pub address: Option<String>,
 }
 
-/// A list kept as pretty JSON in one file of the device folder. Every call
-/// reads the file, so a change from another process takes effect at once.
 #[derive(Debug, Clone)]
 struct Store<T> {
     dir: PathBuf,
@@ -240,7 +216,6 @@ impl<T: Serialize + DeserializeOwned> Store<T> {
         }
     }
 
-    /// Runs `edit` on the list under the device lock, and saves it if `edit` says it changed.
     fn change(&self, edit: impl FnOnce(&mut Vec<T>) -> bool) -> Result<bool> {
         let _lock = lock(&self.dir)?;
         let mut items = self.list()?;
@@ -289,8 +264,6 @@ impl PairedDevices {
         self.0.list()
     }
 
-    /// Whether a device with that fingerprint was paired. Every decision to
-    /// trust a device with a code comes through here.
     pub fn trusts(&self, fingerprint: Fingerprint) -> Result<bool> {
         Ok(self.list()?.iter().any(|d| d.fingerprint == fingerprint))
     }
@@ -340,8 +313,7 @@ impl PairedDevices {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blocked {
     pub fingerprint: Fingerprint,
-    /// The Tailscale node it was seen as, when it was seen. Blocking the node as
-    /// well keeps out a reinstall, which makes a new certificate.
+    /// The Tailscale node it was seen as, when it was seen.
     #[serde(default)]
     pub node: Option<NodeId>,
     pub name: String,
@@ -374,7 +346,6 @@ impl BlockedDevices {
             .map(drop)
     }
 
-    /// Takes a certificate off the list, as pairing it with a code does.
     pub fn lift_certificate(&self, fingerprint: Fingerprint) -> Result<bool> {
         self.0.change(|list| {
             let before = list.len();
@@ -383,8 +354,8 @@ impl BlockedDevices {
         })
     }
 
-    /// Takes a node, and the certificates seen as it, off the list: syncing a
-    /// device again. Returns what was taken off.
+    /// Takes a node, and the certificates seen as it, off the list. Returns what
+    /// was taken off.
     pub fn lift_node(&self, node: &NodeId) -> Result<Vec<Blocked>> {
         let mut lifted = Vec::new();
         self.0.change(|list| {
@@ -405,9 +376,6 @@ fn read_if_present(file: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// Holds the exclusive lock on this device's folder until dropped, so key
-/// creation, edits to `paired.json` and claiming the control socket from
-/// different processes take turns.
 pub(crate) fn lock(dir: &Path) -> Result<File> {
     let file = dir.join(LOCK_FILE);
     let mut options = OpenOptions::new();
@@ -419,8 +387,6 @@ pub(crate) fn lock(dir: &Path) -> Result<File> {
     Ok(lock)
 }
 
-/// Writes `file` readable by this user only, through a temporary file so a
-/// crash never leaves half of it.
 fn write_private(dir: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(dir).map_err(|e| setup(dir, e))?;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -447,8 +413,6 @@ fn host_name() -> String {
     clean_name(name.strip_suffix(".local").unwrap_or(&name))
 }
 
-/// A device name safe to store and print, whether it's ours or came from the
-/// network: no control or invisible formatting characters, at most 64 characters.
 pub(crate) fn clean_name(name: &str) -> String {
     let invisible = |c: char| {
         c.is_control()
@@ -534,17 +498,13 @@ mod tests {
             PairedDevice { fingerprint: fp(1), name: "mac".into(), paired_at: Timestamp::now(), address: None };
         me.paired.add(paired).unwrap();
 
-        // A code pair: with no node, Tailscale off, or a login that changed.
         for tailscale in [true, false] {
             assert_eq!(me.trust(&caller(fp(1), None), tailscale).unwrap(), Some(Trust::Code));
         }
-        // Not paired, and no one vouches for it.
         assert_eq!(me.trust(&caller(fp(2), None), true).unwrap(), None);
-        // Tailscale vouches (conditions 2 to 7 held at accept): trusted when it is on (1)...
         let vouched = caller(fp(2), Some(node("n2")));
         assert_eq!(me.trust(&vouched, true).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
         assert_eq!(me.trust(&vouched, false).unwrap(), None);
-        // ...and refused when its certificate (8) or its node is blocked, whichever alone.
         me.blocked.add(Blocked { fingerprint: fp(2), node: None, name: "x".into(), at: Timestamp::now() }).unwrap();
         assert_eq!(me.trust(&vouched, true).unwrap(), None);
         assert!(me.blocked.lift_certificate(fp(2)).unwrap());
@@ -591,7 +551,6 @@ mod tests {
         assert!(!reopened.blocked.blocks(fp(7), Some(&NodeId("n7".into()))).unwrap());
         assert!(!reopened.blocked.blocks(fp(7), None).unwrap());
 
-        // A block that can't be read refuses everything over Tailscale, rather than letting it in.
         fs::write(tmp.path().join(BLOCKED_FILE), "not json").unwrap();
         assert!(reopened.trust(&caller(fp(5), Some(node("n5"))), true).is_err());
     }

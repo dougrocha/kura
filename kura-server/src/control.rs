@@ -18,8 +18,6 @@
 //! a pairing refused or for one that needs a code (`code_needed`), 502 for a
 //! device that can't be reached, 504 for a pull round still running after 30 s,
 //! 503 when sync isn't running, and 500 when this device's own files fail.
-//!
-//! `docs/sync.md` describes each route's body.
 
 use std::{collections::HashSet, path::Path as FsPath, sync::Arc};
 
@@ -192,8 +190,6 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     rows
 }
 
-/// Removes a device however it is trusted, and blocks it: it stays out until it
-/// is paired with a code or `POST /sync/pair` brings it back.
 async fn unpair(State(ctx): State<Arc<Context>>, Path(fingerprint): Path<String>) -> ApiResult<StatusCode> {
     let fingerprint: Fingerprint =
         fingerprint.parse().map_err(|reason| Error::Invalid(InvalidInput { field: "fingerprint", reason }))?;
@@ -262,7 +258,6 @@ async fn pair_with(
     State(ctx): State<Arc<Context>>,
     body: Result<Json<PairRequest>, JsonRejection>,
 ) -> ApiResult<Json<Identity>> {
-    // Whatever is wrong with the body is the caller's to fix: always a 400.
     let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
     let address = body.address.trim();
     if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
@@ -287,7 +282,6 @@ struct Settings {
     tailscale: bool,
 }
 
-/// Turns syncing over Tailscale on or off (config key `sync.tailscale`), and answers as `GET /sync/device`.
 async fn settings(
     State(ctx): State<Arc<Context>>,
     body: Result<Json<Settings>, JsonRejection>,
@@ -299,7 +293,6 @@ async fn settings(
     Ok(this_device(State(ctx)).await)
 }
 
-/// Waits for a round (at most 30 s, then 504), then answers as `GET /sync/devices` does.
 async fn sync_now(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     ctx.status.sync_now().await.map_err(|why| match why {
         RoundNotDone::Running => ApiError::request(
@@ -353,7 +346,6 @@ pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
             .map_or_else(|_| String::from_utf8_lossy(&body).into_owned(), |e| e.message);
         return Err(unreachable(&format_args!("answered {status}: {message}")));
     }
-    // A 204 has no body: it reads as JSON null.
     let body = if body.is_empty() { &b"null"[..] } else { &body };
     serde_json::from_slice(body).map(Some).map_err(|e| unreachable(&e))
 }

@@ -141,7 +141,6 @@ async fn select_images(executor: impl SqliteExecutor<'_>, q: Query<'_>) -> Resul
     .collect()
 }
 
-/// `path` with `suffix` appended to its last component, as text.
 fn with_suffix(path: &Path, suffix: impl AsRef<std::ffi::OsStr>) -> std::path::PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
@@ -164,8 +163,6 @@ impl Store {
         Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf(), marks })
     }
 
-    /// Back up the database, and link the pictures beside it, once. The
-    /// pictures go first: the database copy is what marks the backup done.
     pub(crate) async fn backup_once(&self, suffix: &str, layout: &files::Layout) -> Result<()> {
         let target = with_suffix(&self.path, format!(".{suffix}"));
         if target.exists() {
@@ -301,8 +298,6 @@ pub(crate) struct Tx {
     tx: Transaction<'static, Sqlite>,
     notifier: Notifier,
     marks: Marks,
-    /// The newest local op this transaction appended. Its commit raises the restore
-    /// mark to it, so no writer has to remember to.
     last_local: Option<(ReplicaId, u64)>,
 }
 

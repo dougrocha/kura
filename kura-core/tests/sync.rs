@@ -288,7 +288,6 @@ async fn random_edits(seed: u64) -> Result<(), String> {
     }
 }
 
-/// Six seeds at once: each is its own set of libraries, and they mostly wait on disk.
 #[tokio::test(flavor = "multi_thread")]
 async fn random_edits_on_three_libraries_converge() {
     let mut seeds = tokio::task::JoinSet::new();
