@@ -175,7 +175,7 @@ impl ConfigFile {
         Ok(())
     }
 
-    pub fn template() -> String {
+    fn template() -> String {
         "# Kura settings, shared by the CLI and the Mac app. Every line is optional.\n\n\
          # library = \"~/Memes\"\n\n\
          [pick]\n# close_after_copy = true\n\n\

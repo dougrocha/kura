@@ -79,7 +79,7 @@ pub(crate) async fn project(tx: &mut WriteTx, layout: &Layout, hash: &ImageHash,
 }
 
 async fn row(tx: &mut WriteTx, hash: &ImageHash) -> Result<Option<crate::model::Image>> {
-    Ok(tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.pop())
+    Ok(tx.images(Query::by_hash(hash)).await?.pop())
 }
 
 async fn has_file(layout: &Layout, hash: &ImageHash, extension: &str) -> bool {
