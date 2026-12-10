@@ -12,17 +12,17 @@ use jiff::Timestamp;
 use crate::{
     caption::{CaptionEdit, CaptionSource},
     changes::{self, ChangeSeq, WatchEvent},
-    error::{Error, Result, ResultExt, internal},
+    error::{Error, Result, ResultExt},
     health::{self, Findings, Health, KEEP_CHANGES, STALE_STAGING},
     model::{Added, Edited, Image, ImageFilter, ImageHash, ImageName, ImageRef, MediaType, NewName, Tag, TagCount},
     search::{SearchCache, SearchQuery, SearchResults},
     source::Source,
     store::{
-        Query, Store, WriteTx,
+        Query, Store, Tx,
         files::{Layout, LockGuard},
         upgrade,
     },
-    sync::{CaptionValue, Edit, Marks, Recorded, record_local},
+    sync::{CaptionValue, Edit, Marks, record_local},
     thumbs::{ThumbSize, Thumbnail, Thumbs},
 };
 
@@ -40,7 +40,7 @@ pub struct LibraryPaths {
 }
 
 impl LibraryPaths {
-    pub fn for_current_user() -> Result<Self> {
+    fn for_current_user() -> Result<Self> {
         let user_dirs = UserDirs::new().ok_or_else(|| Error::Setup("can't find your home folder".into()))?;
         let pictures = user_dirs
             .picture_dir()
@@ -59,7 +59,7 @@ impl LibraryPaths {
 
     /// A library in `root`, with its restore marks still in this user's own folder,
     /// so restoring `root` as a whole can't bring an old mark back with it.
-    pub fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
+    fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
         let project = ProjectDirs::from("com", "", APP_NAME)
             .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
         Ok(Self { marks: marks_dir(&project), device: device_dir(&project), ..Self::under(root) })
@@ -113,7 +113,7 @@ impl LibraryPaths {
         if !db.exists() {
             return None;
         }
-        let store = Store::open(&db).await.ok()?;
+        let store = Store::open(&db, Marks::new(self.marks.clone())).await.ok()?;
         let replica = async { store.begin_read().await?.replica().await }.await;
         store.close().await;
         replica.ok().flatten().map(|r| r.me)
@@ -159,7 +159,6 @@ struct Inner {
     thumbs: Thumbs,
     limits: Limits,
     search_cache: SearchCache,
-    marks: Marks,
     _lock: LockGuard,
 }
 
@@ -208,24 +207,15 @@ impl Library {
         let layout = Layout::new(paths.pictures);
         layout.create_dirs().await?;
         let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
-        let store = Store::open(&paths.data.join("kura.db")).await?;
+        let store = Store::open(&paths.data.join("kura.db"), Marks::new(paths.marks)).await?;
         upgrade::run(&store, &layout).await?;
         drop(upgrading);
-        let marks = Marks::new(paths.marks);
-        upgrade::check_restored(&store, &marks).await?;
+        upgrade::check_restored(&store).await?;
         layout.clear_stale_staging(STALE_STAGING).await?;
         let thumbs = Thumbs::open(paths.cache).await?;
 
         Ok(Self {
-            inner: Arc::new(Inner {
-                store,
-                layout,
-                thumbs,
-                limits,
-                search_cache: SearchCache::new(),
-                marks,
-                _lock: lock,
-            }),
+            inner: Arc::new(Inner { store, layout, thumbs, limits, search_cache: SearchCache::new(), _lock: lock }),
         })
     }
 
@@ -279,14 +269,14 @@ impl Library {
         let hint = source.hint.clone();
         let staged = self.inner.layout.stage(source, self.inner.limits.max_image_bytes).await?;
 
-        if let Some(existing) = self.find(&staged.hash).await? {
+        if let Some(existing) = self.inner.store.images(Query::by_hash(&staged.hash)).await?.pop() {
             return Ok(Added::Existing(existing));
         }
 
         let hash = staged.hash.clone();
         let extension = staged.media_type.extension();
         let mut tx = self.inner.store.begin_write().await?;
-        if let Some(existing) = tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.pop() {
+        if let Some(existing) = tx.images(Query::by_hash(&hash)).await?.pop() {
             return Ok(Added::Existing(existing));
         }
 
@@ -322,24 +312,11 @@ impl Library {
         }
         edits.insert(0, Edit::Add { image: hash.clone(), name, extension: extension.to_owned(), created_at, tags });
 
-        self.inner.layout.promote(staged).await?;
-        let committed = async {
-            let mut last = None;
-            for edit in edits {
-                last = Some(record_local(&mut tx, &self.inner.layout, edit).await?);
-            }
-            tx.commit().await?;
-            last.ok_or_else(|| internal("adding", "nothing was recorded"))
+        self.inner.layout.promote_as(staged, extension).await?;
+        if let Err(e) = self.commit_edits(tx, edits).await {
+            self.collect(&hash, extension).await;
+            return Err(e);
         }
-        .await;
-        let recorded = match committed {
-            Ok(recorded) => recorded,
-            Err(e) => {
-                self.collect(&hash, extension).await;
-                return Err(e);
-            }
-        };
-        self.mark(&recorded);
         Ok(Added::Created(self.image(&hash).await?))
     }
 
@@ -419,26 +396,16 @@ impl Library {
         Ok(Edited { image: self.image(&hash).await?, changed: true })
     }
 
-    async fn commit_edits(&self, mut tx: WriteTx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
-        let mut last = None;
+    async fn commit_edits(&self, mut tx: Tx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
         let mut dropped = Vec::new();
         for edit in edits {
-            let recorded = record_local(&mut tx, &self.inner.layout, edit).await?;
-            dropped.append(&mut { recorded.projected.dropped });
-            last = Some((recorded.replica, recorded.seq));
+            dropped.append(&mut record_local(&mut tx, &self.inner.layout, edit).await?.dropped);
         }
         tx.commit().await?;
-        if let Some((replica, seq)) = last {
-            self.inner.marks.raise(replica, seq);
-        }
         for (hash, extension) in dropped {
             self.collect(&hash, &extension).await;
         }
         Ok(())
-    }
-
-    fn mark(&self, recorded: &Recorded) {
-        self.inner.marks.raise(recorded.replica, recorded.seq);
     }
 
     pub async fn head(&self) -> Result<ChangeSeq> {
@@ -461,7 +428,7 @@ impl Library {
 
         let mut tx = self.inner.store.begin_write().await?;
         for (hash, extension) in &orphans {
-            let image = tx.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?;
+            let image = tx.images(Query::by_hash(hash)).await?;
             if image.first().is_none_or(|image| image.extension != *extension) {
                 self.inner.layout.remove_image_file(hash, extension).await?;
             }
@@ -502,14 +469,6 @@ impl Library {
 
     pub(crate) fn layout(&self) -> &Layout {
         &self.inner.layout
-    }
-
-    pub(crate) fn marks(&self) -> &Marks {
-        &self.inner.marks
-    }
-
-    async fn find(&self, hash: &ImageHash) -> Result<Option<Image>> {
-        Ok(self.inner.store.images(Query { hash: Some(hash.as_str()), ..Query::default() }).await?.into_iter().next())
     }
 
     pub(crate) async fn collect(&self, hash: &ImageHash, extension: &str) {
