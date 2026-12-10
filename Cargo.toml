@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-hako = { git = "ssh://git@github.com/dougrocha/hako.git", rev = "d732a24", default-features = false }
+hako = { git = "ssh://git@github.com/dougrocha/hako.git", rev = "b6ea976", default-features = false }
 kura-core = { path = "kura-core" }
 kura-server = { path = "kura-server" }
 mdns-sd = "0.22.1"

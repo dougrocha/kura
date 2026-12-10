@@ -13,6 +13,13 @@ cp "mac/.build/release/Kura" "$app/Contents/MacOS/Kura"
 # The `kura` CLI, which the app runs as `kura serve`. Not named `kura`: it
 # would overwrite `Kura`, since the filesystem ignores case.
 cp target/release/kura "$app/Contents/MacOS/kura-server"
+# The app must run on any Mac and be signed with the hardened runtime, which
+# refuses dylibs with a different Team ID (Homebrew's). Fail if one is linked.
+if bad=$(otool -L "$app/Contents/MacOS/kura-server" | tail -n +2 | grep -E '^[[:space:]]*(/opt/homebrew|/usr/local)/'); then
+    echo "error: kura-server links non-system libraries; it would crash on launch:" >&2
+    echo "$bad" >&2
+    exit 1
+fi
 cp mac/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 build=$(date +%Y%m%d%H%M%S)
 sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" mac/Info.plist > "$app/Contents/Info.plist"
