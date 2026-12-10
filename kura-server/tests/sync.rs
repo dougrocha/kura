@@ -13,7 +13,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::{SyncEvent, SyncStatus, Syncing, keep_in_sync, start},
+    sync::{Context, SyncEvent, SyncStatus, Syncing, keep_in_sync, start},
     tailnet::{Link, Node as TsNode, NodeId, Tailnet, Tailscale, UserId},
 };
 use rustls::{
@@ -653,14 +653,9 @@ async fn sync_now_pulls_at_once_and_the_status_shows_it() {
     arsene.trust(&mac);
     // A round an hour from now: only the first, and the one `/sync/now` asks for, happen in this test.
     let status = SyncStatus::default();
-    let looping = tokio::spawn(keep_in_sync(
-        arsene.lib.clone(),
-        arsene.device.clone(),
-        Duration::from_secs(3600),
-        status.clone(),
-        None,
-        Link::new(Fake::off(), arsene.settings.clone()),
-    ));
+    let link = Link::new(Fake::off(), arsene.settings.clone());
+    let ctx = Context::new(arsene.device.clone(), link, status.clone(), None);
+    let looping = tokio::spawn(keep_in_sync(arsene.lib.clone(), ctx, Duration::from_secs(3600)));
     let first = eventually(Duration::from_secs(3), || async { status.of(mac.fingerprint()).last_synced.is_some() });
     assert!(first.await, "the first round never finished");
 

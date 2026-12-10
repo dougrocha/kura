@@ -34,31 +34,16 @@ use kura_core::{Error, InvalidInput};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    device::{self, Blocked, Device, Fingerprint, PairedDevice},
-    discover::{self, Discovery},
+    device::{self, Blocked, Fingerprint, PairedDevice},
+    discover,
     error::{ApiError, ApiResult, blocking},
     extract::{self, Path},
-    pair::{self, Code, OpenedWindow, Pairing},
-    sync::{RoundNotDone, Seen, SyncStatus},
-    tailnet::{Link, Tailnet},
+    pair::{self, Code, OpenedWindow},
+    sync::{Context, RoundNotDone, Seen, SyncStatus},
+    tailnet::Tailnet,
 };
 
-#[derive(Clone)]
-struct Control {
-    device: Arc<Device>,
-    pairing: Pairing,
-    status: SyncStatus,
-    discovery: Option<Discovery>,
-    link: Link,
-}
-
-pub(crate) fn router(
-    device: Arc<Device>,
-    pairing: Pairing,
-    status: SyncStatus,
-    discovery: Option<Discovery>,
-    link: Link,
-) -> Router {
+pub(crate) fn router(ctx: Arc<Context>) -> Router {
     Router::new()
         .route("/sync/device", get(this_device))
         .route("/sync/devices", get(devices))
@@ -70,7 +55,7 @@ pub(crate) fn router(
         .route("/sync/settings", put(settings))
         .fallback(extract::no_route)
         .method_not_allowed_fallback(extract::wrong_method)
-        .with_state(Control { device, pairing, status, discovery, link })
+        .with_state(ctx)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -120,11 +105,11 @@ pub enum TailscaleState {
     Off { off: String },
 }
 
-async fn tailscale_view(control: &Control) -> TailscaleView {
-    let enabled = control.link.enabled();
-    let state = match control.link.status().await {
+async fn tailscale_view(ctx: &Context) -> TailscaleView {
+    let enabled = ctx.link.enabled();
+    let state = match ctx.link.status().await {
         Tailnet::Running { me, login, .. } => TailscaleState::SignedIn {
-            address: format!("{}:{}", me.name, control.status.port()),
+            address: format!("{}:{}", me.name, ctx.status.port()),
             ips: me.ips.iter().map(ToString::to_string).collect(),
             name: me.name,
             login,
@@ -134,9 +119,9 @@ async fn tailscale_view(control: &Control) -> TailscaleView {
     TailscaleView { enabled, state }
 }
 
-async fn this_device(State(control): State<Control>) -> Json<ThisDevice> {
-    let who = Identity::new(control.device.key.name(), control.device.key.fingerprint());
-    Json(ThisDevice { who, port: control.status.port(), tailscale: tailscale_view(&control).await })
+async fn this_device(State(ctx): State<Arc<Context>>) -> Json<ThisDevice> {
+    let who = Identity::new(ctx.device.key.name(), ctx.device.key.fingerprint());
+    Json(ThisDevice { who, port: ctx.status.port(), tailscale: tailscale_view(&ctx).await })
 }
 
 /// One device in `GET /sync/devices`.
@@ -163,10 +148,10 @@ pub struct Rows {
     pub paired: Vec<Row>,
 }
 
-async fn devices(State(control): State<Control>) -> ApiResult<Json<Rows>> {
-    let device = control.device.clone();
+async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
+    let device = ctx.device.clone();
     let (paired, blocked) = blocking(move || Ok::<_, Error>((device.paired.list()?, device.blocked.list()?))).await?;
-    Ok(Json(Rows { paired: rows(&paired, &blocked, &control.status, control.link.enabled()) }))
+    Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.enabled()) }))
 }
 
 /// Every device `status` knows, for `GET /sync/devices` and `kura sync devices`:
@@ -209,11 +194,11 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
 
 /// Removes a device however it is trusted, and blocks it: it stays out until it
 /// is paired with a code or `POST /sync/pair` brings it back.
-async fn unpair(State(control): State<Control>, Path(fingerprint): Path<String>) -> ApiResult<StatusCode> {
+async fn unpair(State(ctx): State<Arc<Context>>, Path(fingerprint): Path<String>) -> ApiResult<StatusCode> {
     let fingerprint: Fingerprint =
         fingerprint.parse().map_err(|reason| Error::Invalid(InvalidInput { field: "fingerprint", reason }))?;
-    let seen = control.status.seen_over_tailnet().into_iter().find(|(f, _)| *f == fingerprint).map(|(_, s)| s);
-    let device = control.device.clone();
+    let seen = ctx.status.seen_over_tailnet().into_iter().find(|(f, _)| *f == fingerprint).map(|(_, s)| s);
+    let device = ctx.device.clone();
     let removed = blocking(move || {
         let paired = device.paired.list()?.into_iter().find(|d| d.fingerprint == fingerprint);
         let name = match (&paired, &seen) {
@@ -228,7 +213,7 @@ async fn unpair(State(control): State<Control>, Path(fingerprint): Path<String>)
     if !removed {
         return Err(ApiError::request(StatusCode::NOT_FOUND, "not_found", "no paired device has that fingerprint"));
     }
-    control.status.forget(fingerprint);
+    ctx.status.forget(fingerprint);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -245,9 +230,9 @@ struct NearbyList {
     nearby: Vec<NearbyView>,
 }
 
-async fn nearby(State(control): State<Control>) -> ApiResult<Json<NearbyList>> {
-    let found = discover::nearby_devices(control.discovery.as_ref(), &control.device).await?;
-    let paired = control.device.paired.clone();
+async fn nearby(State(ctx): State<Arc<Context>>) -> ApiResult<Json<NearbyList>> {
+    let found = discover::nearby_devices(ctx.discovery.as_ref(), &ctx.device).await?;
+    let paired = ctx.device.paired.clone();
     let paired: HashSet<Fingerprint> =
         blocking(move || paired.list()).await?.into_iter().map(|d| d.fingerprint).collect();
     let nearby = found
@@ -261,8 +246,8 @@ async fn nearby(State(control): State<Control>) -> ApiResult<Json<NearbyList>> {
     Ok(Json(NearbyList { nearby }))
 }
 
-async fn open_window(State(control): State<Control>) -> Json<OpenedWindow> {
-    Json(control.pairing.open_window())
+async fn open_window(State(ctx): State<Arc<Context>>) -> Json<OpenedWindow> {
+    Json(ctx.pairing.open_window())
 }
 
 #[derive(Deserialize)]
@@ -274,18 +259,17 @@ struct PairRequest {
 }
 
 async fn pair_with(
-    State(control): State<Control>,
+    State(ctx): State<Arc<Context>>,
     body: Result<Json<PairRequest>, JsonRejection>,
 ) -> ApiResult<Json<Identity>> {
     // Whatever is wrong with the body is the caller's to fix: always a 400.
     let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
     let address = body.address.trim();
     if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
-        let them =
-            pair::pair_with(address, &control.device, code.parse::<Code>()?, Some(control.status.port())).await?;
+        let them = pair::pair_with(address, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port())).await?;
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
-    let found = pair::pair_over_tailnet(address, &control.device, &control.link, control.status.port()).await?;
+    let found = pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?;
     let Some(found) = found else {
         return Err(ApiError::request(
             StatusCode::CONFLICT,
@@ -294,7 +278,7 @@ async fn pair_with(
         ));
     };
     let seen = Seen { node: found.node, name: found.name.clone(), address: found.address };
-    control.status.reached_over_tailnet(found.fingerprint, seen);
+    ctx.status.reached_over_tailnet(found.fingerprint, seen);
     Ok(Json(Identity::new(&found.name, found.fingerprint)))
 }
 
@@ -305,20 +289,19 @@ struct Settings {
 
 /// Turns syncing over Tailscale on or off (config key `sync.tailscale`), and answers as `GET /sync/device`.
 async fn settings(
-    State(control): State<Control>,
+    State(ctx): State<Arc<Context>>,
     body: Result<Json<Settings>, JsonRejection>,
 ) -> ApiResult<Json<ThisDevice>> {
     let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
-    control
-        .link
+    ctx.link
         .set_enabled(body.tailscale)
         .map_err(|e| ApiError::request(StatusCode::INTERNAL_SERVER_ERROR, "config_unavailable", e.to_string()))?;
-    Ok(this_device(State(control)).await)
+    Ok(this_device(State(ctx)).await)
 }
 
 /// Waits for a round (at most 30 s, then 504), then answers as `GET /sync/devices` does.
-async fn sync_now(State(control): State<Control>) -> ApiResult<Json<Rows>> {
-    control.status.sync_now().await.map_err(|why| match why {
+async fn sync_now(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
+    ctx.status.sync_now().await.map_err(|why| match why {
         RoundNotDone::Running => ApiError::request(
             StatusCode::GATEWAY_TIMEOUT,
             "sync_round_running",
@@ -328,7 +311,7 @@ async fn sync_now(State(control): State<Control>) -> ApiResult<Json<Rows>> {
             ApiError::request(StatusCode::SERVICE_UNAVAILABLE, "sync_not_running", "sync isn't running on this device")
         }
     })?;
-    devices(State(control)).await
+    devices(State(ctx)).await
 }
 
 /// What `kura sync` asks the running `kura serve --sync` of this device, which
