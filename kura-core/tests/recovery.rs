@@ -65,7 +65,7 @@ async fn restore_scenario(b_trims: bool, backlog: usize) -> (Vec<String>, Vec<St
     let _ = a.rename(cat.hash(), name("kitty")).await.unwrap(); // A op 2
     b.pull_from(&a).await.unwrap();
     let _ = b.rename(cat.hash(), name("tabby")).await.unwrap(); // B's later edit
-    drop(a);
+    a.close().await;
 
     if backlog > 0 {
         // a third device C whose id sorts before A's, with a big backlog B holds and A lacks
@@ -178,7 +178,7 @@ async fn two_pulls_recovering_at_once_rebirth_once() {
     copy_dir(&live, &tmp.path().join("backup"));
     let _ = a.tag(cat.hash(), &[tag("lost")]).await.unwrap();
     b.pull_from(&a).await.unwrap();
-    drop(a);
+    a.close().await;
     std::fs::remove_dir_all(&live).unwrap();
     copy_dir(&tmp.path().join("backup"), &live);
     let a = open(&live).await;
