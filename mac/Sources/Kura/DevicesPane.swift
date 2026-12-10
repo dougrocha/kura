@@ -6,8 +6,8 @@ struct DevicesDetail: View {
 
     var body: some View {
         switch library.sync {
-        case .control(let socket):
-            DevicesPane(control: SyncControl(address: socket)).id(socket)
+        case .control(let address):
+            DevicesPane(control: SyncControl(address: address)).id(address)
         case .off(let why):
             ContentUnavailableView("Sync Is Off", systemImage: "laptopcomputer.and.iphone", description: Text(why))
         case .unknown:
@@ -153,7 +153,6 @@ extension DeviceRow {
         return lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
     }
 
-    /// What a device's details show, in order, on both apps.
     @MainActor func facts(now: Date = .now) -> [DeviceFact] {
         let lastSync = lastSynced.map { Self.ago($0, now: now) }.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return [
@@ -204,7 +203,6 @@ struct DeviceGlyph: View {
     }
 }
 
-/// One device in the Devices list: glyph, name, address, status, then the platform's details button.
 struct DeviceLine<Accessory: View>: View {
     let device: DeviceRow
     @ViewBuilder let accessory: Accessory

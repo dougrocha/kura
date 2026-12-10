@@ -7,8 +7,8 @@ mod common;
 
 use common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
-    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Result, Source, Tag,
-    VersionVector,
+    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Result, SnapshotCursor,
+    Source, Tag, VersionVector,
 };
 
 fn png(seed: u8) -> Vec<u8> {
@@ -76,7 +76,7 @@ impl Peer for Stuck<'_> {
     async fn hello(&self) -> Result<Hello> {
         self.0.hello().await
     }
-    async fn pull(&self, _have: &VersionVector, _limit: usize) -> Result<PullReply> {
+    async fn pull(&self, _have: &VersionVector, _limit: usize, _cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
         let asked = self.1.fetch_add(1, Ordering::SeqCst);
         Ok(PullReply::Ops { ops: vec![], complete: asked >= GIVES_UP })
     }
@@ -107,8 +107,8 @@ impl Peer for Hook<'_> {
     async fn hello(&self) -> Result<Hello> {
         self.inner.hello().await
     }
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        let reply = self.inner.pull(have, limit).await?;
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
+        let reply = self.inner.pull(have, limit, cursor).await?;
         if self.fired.fetch_add(1, Ordering::SeqCst) == 0 {
             let _second = self.me.pull_from(self.inner).await.unwrap();
             let r1 = self.me.sync_status().await.unwrap().replica;
@@ -172,11 +172,11 @@ impl Peer for Flaky<'_> {
     async fn hello(&self) -> Result<Hello> {
         self.inner.hello().await
     }
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
         if self.pulls.fetch_add(1, Ordering::SeqCst) + 1 == self.fail_pull_at {
             return Err(kura_core::Error::Sync("peer died".into()));
         }
-        self.inner.pull(have, limit).await
+        self.inner.pull(have, limit, cursor).await
     }
     async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
         if self.no_files.load(Ordering::SeqCst) {
@@ -227,8 +227,8 @@ impl Peer for Poison<'_> {
     async fn hello(&self) -> Result<Hello> {
         self.0.hello().await
     }
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        match self.0.pull(have, limit).await? {
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
+        match self.0.pull(have, limit, cursor).await? {
             PullReply::Ops { mut ops, complete } => {
                 let mut v = serde_json::to_value(&ops[0]).unwrap();
                 v["body"]["name"] = "different".into();

@@ -101,7 +101,7 @@ async fn gather_snapshot(peer: &impl Peer, have: &VersionVector, page: usize, fi
         }
         let cursor = SnapshotCursor { after: Some(next.clone()) };
         after = Some(next);
-        current = match peer.pull_paged(have, page, &cursor).await? {
+        current = match peer.pull(have, page, Some(&cursor)).await? {
             PullReply::Snapshot(snapshot) => snapshot,
             PullReply::Ops { .. } => return Err(Error::Sync("the peer stopped sending its snapshot".into())),
         };
@@ -147,8 +147,6 @@ impl Library {
         self.sync_pull_paged(have, limit, None).await
     }
 
-    /// [`sync_pull`](Self::sync_pull) for a peer that takes a snapshot a page of `limit` docs
-    /// at a time. Without a `cursor`, a snapshot is sent whole.
     pub async fn sync_pull_paged(
         &self,
         have: &VersionVector,
@@ -252,7 +250,7 @@ impl Library {
         let mut complete = false;
         let mut have = self.vector().await?;
         for _ in 0..MAX_PAGES {
-            match peer.pull_paged(&have, page, &SnapshotCursor::default()).await? {
+            match peer.pull(&have, page, Some(&SnapshotCursor::default())).await? {
                 PullReply::Ops { ops, complete: last } => {
                     if ops.len() > page {
                         return Err(Error::Sync(format!("the peer sent {} edits when asked for {page}", ops.len())));
@@ -486,7 +484,7 @@ impl Library {
         let mut run = Vec::new();
         for _ in 0..MAX_PAGES {
             let vector = vector_lacking(theirs, origin, after);
-            match peer.pull(&vector, self.limits().pull_page.clamp(1, MAX_PAGE)).await? {
+            match peer.pull(&vector, self.limits().pull_page.clamp(1, MAX_PAGE), None).await? {
                 PullReply::Ops { ops, complete } => {
                     let before = run.len();
                     for op in ops.into_iter().filter(|op| op.origin == origin) {
@@ -649,12 +647,8 @@ impl Peer for Library {
         self.sync_hello().await
     }
 
-    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        self.sync_pull(have, Some(limit)).await
-    }
-
-    async fn pull_paged(&self, have: &VersionVector, limit: usize, cursor: &SnapshotCursor) -> Result<PullReply> {
-        self.sync_pull_paged(have, Some(limit), Some(cursor)).await
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
+        self.sync_pull_paged(have, Some(limit), cursor).await
     }
 
     async fn file(&self, hash: &ImageHash) -> Result<Option<crate::source::Source>> {

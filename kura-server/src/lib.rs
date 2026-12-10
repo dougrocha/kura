@@ -113,7 +113,6 @@ pub async fn run(
     run_reporting(paths, config_file, args, |ready| println!("kura-server ready {ready}")).await
 }
 
-/// `run`, handing the ready line's JSON to `ready` in place of printing it.
 pub async fn run_reporting(
     paths: LibraryPaths,
     config_file: kura_core::ConfigFile,
@@ -158,7 +157,7 @@ pub async fn run_reporting(
                 if let Some(e) = started.not_announced() {
                     eprintln!("kura-server: devices nearby can't find this one: {e}");
                 }
-                sync_ready = Some(SyncReady::Control(started.control.clone()));
+                sync_ready = Some(SyncReady::Control(started.control.to_string()));
                 syncing = Some(started);
             }
             Err(e) => {

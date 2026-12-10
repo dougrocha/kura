@@ -125,11 +125,11 @@ struct SettingsView: View {
     }
 
     private func countDevices() async {
-        guard let socket = library.syncSocket else {
+        guard let address = library.controlAddress else {
             deviceCount = nil
             return
         }
-        if let devices = try? await SyncControl(address: socket).devices() {
+        if let devices = try? await SyncControl(address: address).devices() {
             deviceCount = devices.count
         }
     }

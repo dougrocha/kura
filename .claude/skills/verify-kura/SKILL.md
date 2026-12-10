@@ -5,7 +5,7 @@ description: Drive the real Kura app (the `kura` CLI, the HTTP API and its chang
 
 # Verify Kura
 
-`kv.sh` (in this folder, prints its usage with no arguments) builds the debug binary, starts throwaway instances under `/tmp/kv-<run>/`, checks their isolation, drives them, and tears them down. Pick the recipe for the feature you are proving:
+`kv.sh` (in this folder; no arguments prints its usage) runs throwaway instances. Pick the recipe for the feature you are proving:
 
 | Feature | File |
 | --- | --- |
@@ -28,7 +28,7 @@ The user's own Kura runs on this machine: the Mac app's `kura serve --sync` (syn
 ```sh
 KV=.claude/skills/verify-kura/kv.sh
 $KV build
-$KV up a --sync          # prints KV_RUN=r1234 first: export it, every later call needs it
+$KV up a --sync          # export the KV_RUN it prints
 export KV_RUN=r1234
 $KV doctor a             # require exit 0 before driving, and again whenever a result looks off
 ```
@@ -46,7 +46,7 @@ Save evidence under `/tmp/kura-verify/$KV_RUN/<feature>/`. `down` keeps it.
 
 ## Cleanup
 
-Run `$KV down` after every attempt, including failed ones. It exits 1, naming what is left, if any process of the run survives.
+Run `$KV down` after every attempt, including failed ones.
 
 ## Not covered
 

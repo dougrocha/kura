@@ -1,6 +1,6 @@
 # HTTP API and change feed
 
-The Mac app and other clients use this API. Routes are in `kura-server/src/routes.rs`. The sync routes are on the control socket instead (see [sync.md](./sync.md)).
+Sync routes are on the control socket: [sync.md](./sync.md).
 
 Preconditions: `$KV up t`, `$KV doctor t` exits 0, `. /tmp/kv-$KV_RUN/t/env`, `E=/tmp/kura-verify/$KV_RUN/http-api; mkdir -p $E`.
 

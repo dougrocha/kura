@@ -7,7 +7,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::{ControlOn, SyncEvent, Syncing, start},
+    sync::{ControlAddress, ControlOn, SyncEvent, Syncing, start},
     tailnet::{Link, Node as TsNode, Tailnet, Tailscale},
 };
 use rustls::{
@@ -299,7 +299,8 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     server.device().paired.add(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
     mac.device.paired.add(record(theirs, Some(server.address.to_string()))).unwrap();
 
-    let client = reqwest::Client::builder().unix_socket(server.control.as_str()).no_proxy().build().unwrap();
+    let ControlAddress::Socket(socket) = &server.control else { panic!("{}", server.control) };
+    let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
     let response = client.post("http://kura/sync/now").send().await.unwrap();
     assert_eq!(response.status(), 200);
     let body: serde_json::Value = response.json().await.unwrap();
@@ -315,7 +316,8 @@ async fn the_control_routes_on_loopback_answer_only_with_the_token() {
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
     let phone = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Loopback).await.unwrap();
-    let (token, at) = phone.control.strip_prefix("tcp://").unwrap().split_once('@').unwrap();
+    let ControlAddress::Loopback { token, port } = &phone.control else { panic!("{}", phone.control) };
+    let at = format!("127.0.0.1:{port}");
     assert!(!paths.device.join("sync.sock").exists());
 
     let url = format!("http://{at}/sync/device");
@@ -341,7 +343,8 @@ async fn edits_made_on_a_device_with_loopback_control_reach_the_mac_and_come_bac
     let phone = start(phone_lib.clone(), &paths.device, local, Duration::from_secs(3600), link, ControlOn::Loopback)
         .await
         .unwrap();
-    let (token, at) = phone.control.strip_prefix("tcp://").unwrap().split_once('@').unwrap();
+    let ControlAddress::Loopback { token, port } = &phone.control else { panic!("{}", phone.control) };
+    let at = format!("127.0.0.1:{port}");
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let control =
         |method: reqwest::Method, path: &str| http.request(method, format!("http://{at}{path}")).bearer_auth(token);
@@ -453,16 +456,15 @@ async fn applying_pulled_edits_is_not_a_local_edit_so_it_pokes_nobody_back() {
     let server = Node::start(&tmp.path().join("server")).await;
     mac.trust(&server);
     server.trust(&mac);
-    let mut edits = server.lib.local_edits();
+    let head = server.lib.local_head().await.unwrap();
 
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
     server.lib.pull_from(&server.to(&mac)).await.unwrap();
     assert_eq!(names(&server.lib).await, names(&mac.lib).await);
-    assert!(!edits.has_changed().unwrap());
+    assert_eq!(server.lib.local_head().await.unwrap(), head);
 
     let _ = server.lib.add(Source::bytes(png(2), None), ImageName::parse("dog").unwrap(), &[], None).await.unwrap();
-    assert!(edits.has_changed().unwrap());
-    edits.mark_unchanged();
+    let head = server.lib.local_head().await.unwrap();
     mac.lib.pull_from(&mac.to(&server)).await.unwrap();
-    assert!(!edits.has_changed().unwrap());
+    assert_eq!(server.lib.local_head().await.unwrap(), head);
 }

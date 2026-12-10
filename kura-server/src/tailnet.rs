@@ -36,7 +36,6 @@ pub struct UserId(pub u64);
 pub struct Node {
     pub id: NodeId,
     pub user: UserId,
-    /// The short MagicDNS name, such as `laptop`.
     pub name: String,
     pub ips: Vec<IpAddr>,
     /// Tagged nodes belong to the tailnet, not to a person.

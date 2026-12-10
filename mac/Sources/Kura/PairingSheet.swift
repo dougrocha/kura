@@ -157,7 +157,6 @@ private extension CIImage {
 }
 
 #if os(macOS)
-/// Pairing from this Mac: the address and code another device shows.
 private struct CodeEntry: View {
     let model: DevicesModel
     let back: () -> Void

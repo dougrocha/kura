@@ -566,7 +566,6 @@ async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {
     Ok(())
 }
 
-/// `100.64.0.7:7879` out of `kura://pair?address=100.64.0.7:7879&code=482913`.
 fn address_in_pair_link(link: &str) -> Option<&str> {
     link.split(['?', '&']).find_map(|pair| pair.strip_prefix("address="))
 }

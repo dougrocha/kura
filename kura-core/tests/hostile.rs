@@ -4,8 +4,8 @@ use std::path::Path;
 
 use common::copy_dir;
 use kura_core::{
-    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Op, Peer, PullReply, RawEdit, Source,
-    Timestamp, VersionVector,
+    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Op, Peer, PullReply, RawEdit,
+    SnapshotCursor, Source, Timestamp, VersionVector,
 };
 use serde_json::{Value, json};
 
@@ -40,8 +40,13 @@ impl Peer for Liar<'_> {
         Ok(serde_json::from_value(value).unwrap())
     }
 
-    async fn pull(&self, have: &VersionVector, limit: usize) -> kura_core::Result<PullReply> {
-        let mut value = serde_json::to_value(self.inner.pull(have, limit).await?).unwrap();
+    async fn pull(
+        &self,
+        have: &VersionVector,
+        limit: usize,
+        cursor: Option<&SnapshotCursor>,
+    ) -> kura_core::Result<PullReply> {
+        let mut value = serde_json::to_value(self.inner.pull(have, limit, cursor).await?).unwrap();
         (self.reply)(&mut value);
         Ok(serde_json::from_value(value).unwrap())
     }
@@ -279,8 +284,13 @@ impl Peer for Tamper<'_> {
         self.inner.hello().await
     }
 
-    async fn pull(&self, have: &VersionVector, limit: usize) -> kura_core::Result<PullReply> {
-        let mut reply = self.inner.pull(have, limit).await?;
+    async fn pull(
+        &self,
+        have: &VersionVector,
+        limit: usize,
+        cursor: Option<&SnapshotCursor>,
+    ) -> kura_core::Result<PullReply> {
+        let mut reply = self.inner.pull(have, limit, cursor).await?;
         if let PullReply::Ops { ops, .. } = &mut reply {
             (self.ops)(ops);
         }
