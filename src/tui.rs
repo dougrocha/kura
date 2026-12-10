@@ -266,12 +266,16 @@ impl KuraApp {
         }
     }
 
-    fn copy_selected_to_clipboard(&self) {
-        let Some(img) = self.selected() else { return };
-        let Ok(ctx) = clipboard() else {
-            return;
-        };
-        let _ = ctx.write_image(&self.lib.path_of(img));
+    /// Copies the selected image, and says in the footer when it can't.
+    fn copy_selected_to_clipboard(&self) -> bool {
+        let Some(img) = self.selected() else { return false };
+        match clipboard().and_then(|ctx| ctx.write_image(&self.lib.path_of(img))) {
+            Ok(()) => true,
+            Err(err) => {
+                kura_core::warn(format!("couldn't copy {}: {err}", img.name()));
+                false
+            }
+        }
     }
 
     fn open_selected(&self) {
@@ -379,8 +383,8 @@ impl App for KuraApp {
                         KeyCode::Char('j') | KeyCode::Down => self.select_next(),
                         KeyCode::Char('k') | KeyCode::Up => self.select_prev(),
                         KeyCode::Enter => {
-                            self.copy_selected_to_clipboard();
-                            if self.mode == Mode::Pick && self.close_after_copy {
+                            let copied = self.copy_selected_to_clipboard();
+                            if copied && self.mode == Mode::Pick && self.close_after_copy {
                                 self.should_quit = true;
                             }
                         }
