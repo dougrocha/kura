@@ -1,0 +1,5 @@
+# Build against the committed .sqlx/ query cache, so a build never needs a
+# database. `cargo sqlx prepare` (just sqlx-prepare) sets SQLX_OFFLINE=false
+# itself, which this does not override.
+[env]
+SQLX_OFFLINE = "true"

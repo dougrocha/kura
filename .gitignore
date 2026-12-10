@@ -2,5 +2,4 @@
 dev.db
 .env
 .kura-dev
-/.cargo/config.toml
 /.claude/worktrees/

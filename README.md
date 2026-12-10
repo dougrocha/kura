@@ -240,15 +240,16 @@ a pinned commit:
 - `scuttle-sync`, from [scuttle-db](https://github.com/dougrocha/scuttle-db):
   the replication core behind sync.
 
-To change one of them and Kura together, point Kura at your checkout in an
-untracked `.cargo/config.toml` instead of editing `Cargo.toml`:
+To change one of them and Kura together, point Kura at your checkout in
+`~/.cargo/config.toml` instead of editing `Cargo.toml`. A `[patch]` for these
+URLs only affects projects that depend on them:
 
 ```toml
 [patch."ssh://git@github.com/dougrocha/hako.git"]
-hako = { path = "../hako" }
+hako = { path = "/home/you/dev/hako" }
 
 [patch."https://github.com/dougrocha/scuttle-db"]
-scuttle-sync = { path = "../scuttle-db/scuttle-sync" }
+scuttle-sync = { path = "/home/you/dev/scuttle-db/scuttle-sync" }
 ```
 
 Delete it to go back to the pinned commits, then bump `rev` in `Cargo.toml`
@@ -263,7 +264,8 @@ just ci       # lint, tests, and that .sqlx/ is current
 ```
 
 Kura uses sqlx's compile-time checked queries. The query cache in `.sqlx/` is
-committed, so a normal build doesn't need a database. After changing a query,
+committed, and `.cargo/config.toml` sets `SQLX_OFFLINE=true`, so a normal
+build never needs a database. After changing a query,
 run `just sqlx-prepare` and commit `.sqlx/`. It migrates `dev.db` (used only
 while compiling) and regenerates the cache.
 
