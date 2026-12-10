@@ -28,15 +28,15 @@ impl SyncNote {
         }
     }
 
-    pub fn text(&self) -> Option<String> {
-        Some(match self {
+    pub fn footer(&self) -> Footer {
+        Footer::Show(match self {
             Self::Event(SyncEvent::Synced { device, files: 0, .. }) => format!("synced with {device}"),
             Self::Event(SyncEvent::Synced { device, files, .. }) => {
                 format!("synced with {device} · {}", kura_core::plural(*files, "image"))
             }
             Self::Event(SyncEvent::Failing { device, unreachable: true, .. }) => format!("can't reach {device}"),
             Self::Event(SyncEvent::Failing { why, .. }) => headline(why).to_owned(),
-            Self::Event(SyncEvent::Recovered { .. }) => return None,
+            Self::Event(SyncEvent::Recovered { .. }) => return Footer::Clear,
             Self::Event(SyncEvent::Joined { device }) => format!("Now syncing with {device} (Tailscale)"),
             Self::Event(SyncEvent::TailscaleOff { .. }) => {
                 "Tailscale isn't running: syncing code pairs only".to_owned()
@@ -44,6 +44,11 @@ impl SyncNote {
             Self::Off(why) => format!("sync is off: {why}"),
         })
     }
+}
+
+pub enum Footer {
+    Show(String),
+    Clear,
 }
 
 fn headline(why: &str) -> &str {
@@ -55,10 +60,9 @@ pub struct Live {
     task: JoinHandle<()>,
 }
 
-impl Live {
-    pub async fn stop(self) {
+impl Drop for Live {
+    fn drop(&mut self) {
         self.task.abort();
-        let _ = self.task.await;
     }
 }
 
@@ -68,7 +72,7 @@ pub fn open(library: Library, device: PathBuf, bind: SocketAddr, link: Link) -> 
 }
 
 async fn run(library: Library, device: PathBuf, bind: SocketAddr, link: Link, notes: UnboundedSender<SyncNote>) {
-    let mut syncing = match sync::start(library, &device, bind, sync::DEFAULT_EVERY, link).await {
+    let mut syncing = match sync::start(library, &device, bind, sync::DEFAULT_PULL_INTERVAL, link).await {
         Ok(syncing) => syncing,
         Err(e) => {
             let _ = notes.send(SyncNote::Off(e.to_string()));

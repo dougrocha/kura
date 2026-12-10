@@ -6,7 +6,7 @@ use crate::{
     caption::CaptionSource,
     error::{Error, Result, internal},
     store::{Query, Store, sync::ReplicaRow},
-    sync::{Edit, record},
+    sync::{Edit, SafeExtension, record},
 };
 
 pub(crate) async fn run(store: &Store) -> Result<()> {
@@ -33,10 +33,14 @@ async fn bootstrap_sync(store: &Store) -> Result<()> {
         let at = u64::try_from(image.created_at.as_millisecond()).unwrap_or(0);
         let (ocr, manual) = tx.caption_rows(&image.hash).await?;
         let hash = image.hash.clone();
+        let Some(extension) = SafeExtension::parse(&image.extension) else {
+            crate::warn(format!("not syncing {}: its file extension '{}' is unusual", image.name, image.extension));
+            continue;
+        };
         let mut edits = vec![Edit::Add {
             image: hash.clone(),
             name: image.name,
-            extension: image.extension,
+            extension,
             created_at: image.created_at,
             tags: image.tags,
         }];

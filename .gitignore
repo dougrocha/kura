@@ -3,4 +3,3 @@ dev.db
 .env
 .kura-dev
 /.claude/worktrees/
-/.agents/

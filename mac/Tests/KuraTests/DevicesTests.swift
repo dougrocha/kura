@@ -11,14 +11,14 @@ struct DevicesTests {
 
     @Test func readsThisDeviceSignedInToTailscale() throws {
         let device = try decode(
-            SyncDevice.self,
+            ThisDevice.self,
             """
             {"name":"mac","fingerprint":"ab","short":"ab12","port":7879,
              "tailscale":{"enabled":true,"login":"doug@example.com","name":"macbook","address":"macbook:7879",
                           "ips":["100.64.0.1","fd7a:115c:a1e0::1"]}}
             """)
         #expect(device.port == 7879)
-        let tailscale = try #require(device.tailscale)
+        let tailscale = device.tailscale
         #expect(tailscale.enabled)
         #expect(
             tailscale.account

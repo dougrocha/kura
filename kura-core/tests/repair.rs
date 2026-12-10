@@ -210,3 +210,43 @@ async fn a_value_waiting_to_be_sent_is_kept_when_a_peers_snapshot_shows_it() {
     assert!(report.snapshot, "C lacks D's trimmed edit, so D answers with a snapshot");
     assert_eq!(report.reasserted, 1, "the fork's tag is still C's to send");
 }
+
+struct FailsFirstPull<'a> {
+    inner: &'a Library,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+impl Peer for FailsFirstPull<'_> {
+    async fn hello(&self) -> Result<Hello> {
+        self.inner.hello().await
+    }
+    async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
+        if !self.failed.swap(true, Ordering::SeqCst) {
+            return Err(kura_core::Error::Sync("connection lost".into()));
+        }
+        self.inner.pull(have, limit).await
+    }
+    async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
+        self.inner.file(hash).await
+    }
+}
+
+#[tokio::test]
+async fn a_peer_failing_for_another_reason_is_not_taken_as_refusing_the_fork() {
+    let f = forked(false, false).await;
+    let d = open_trimming(&f.x_root.with_file_name("d")).await;
+    let _ = add(&d, 2, "dog").await;
+    let x = open(&f.x_root).await;
+    x.pull_from(&d).await.unwrap();
+    d.pull_from(&x).await.unwrap();
+    x.close().await;
+    let before = d.sync_status().await.unwrap().vector;
+
+    let peer = FailsFirstPull { inner: &f.b, failed: false.into() };
+    let err = d.repair_from(&peer).await.unwrap_err();
+    assert!(err.to_string().contains("connection lost"), "{err}");
+    assert_eq!(d.sync_status().await.unwrap().vector, before, "nothing was cut");
+
+    d.repair_from(&f.b).await.unwrap();
+    assert_eq!(d.sync_status().await.unwrap().vector.seq(f.x_id), f.b.sync_status().await.unwrap().vector.seq(f.x_id));
+}

@@ -15,7 +15,7 @@ use crate::device::{Device, Fingerprint, clean_name};
 
 const SERVICE: &str = "_kura._tcp.local.";
 const VERSION: &str = "1";
-const MAX_LABEL: usize = 63;
+const MAX_DNS_LABEL: usize = 63;
 
 /// One mDNS daemon, for announcing this device and browsing for others.
 /// Cloning shares it; when the last clone drops, the daemon stops and this
@@ -65,7 +65,7 @@ impl Drop for Daemon {
 }
 
 fn register(daemon: &ServiceDaemon, name: &str, fingerprint: Fingerprint, port: u16) -> Result<()> {
-    let instance = truncate(name, MAX_LABEL);
+    let instance = truncate(name, MAX_DNS_LABEL);
     let host = host_name(fingerprint);
     let txt = [("fp", fingerprint.to_string()), ("v", VERSION.to_owned())];
     let info = ServiceInfo::new(SERVICE, instance, &host, (), port, &txt[..]).map_err(why)?.enable_addr_auto();
@@ -94,11 +94,11 @@ pub struct Nearby {
     pub address: String,
 }
 
-const LOOK: Duration = Duration::from_millis(1500);
+const NEARBY_LISTEN: Duration = Duration::from_millis(1500);
 
 /// The devices announcing sync on this network, other than `device`.
 pub async fn nearby_devices(discovery: Option<&Discovery>, device: &Device) -> Result<Vec<Nearby>> {
-    let mut nearby = browse(discovery, LOOK, None).await?;
+    let mut nearby = browse(discovery, NEARBY_LISTEN, None).await?;
     nearby.retain(|n| n.fingerprint != device.key.fingerprint());
     Ok(nearby)
 }

@@ -9,6 +9,8 @@ use crate::{
     sync::{CaptionValue, ImageDoc, RawEdit},
 };
 
+const PEER_WINDOW: &str = "-30 days";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReplicaRow {
     pub(crate) me: ReplicaId,
@@ -17,12 +19,12 @@ pub(crate) struct ReplicaRow {
 }
 
 #[derive(Debug)]
-pub(crate) struct Stored {
+pub(crate) struct LoadedLogIndex {
     ops: BTreeMap<(ReplicaId, u64), Stamp>,
     bases: BTreeMap<ReplicaId, Head>,
 }
 
-impl Stored {
+impl LoadedLogIndex {
     pub(crate) fn of(parts: &LogParts<RawEdit>) -> Self {
         let ops = parts.runs.iter().flat_map(|r| r.ops.iter().map(|op| ((op.origin, op.seq), op.stamp))).collect();
         let bases = parts.runs.iter().filter_map(|r| Some((r.origin, r.base?))).collect();
@@ -158,7 +160,7 @@ impl Tx {
         Ok(LogParts { me: replica.me, restored: replica.restored, runs: runs.into_values().collect() })
     }
 
-    pub(crate) async fn save_log(&mut self, before: &Stored, after: &LogParts<RawEdit>) -> Result<()> {
+    pub(crate) async fn save_log(&mut self, before: &LoadedLogIndex, after: &LogParts<RawEdit>) -> Result<()> {
         let new: BTreeSet<(ReplicaId, u64)> =
             after.runs.iter().flat_map(|r| r.ops.iter().map(|op| (op.origin, op.seq))).collect();
         for (origin, seq) in before.ops.keys().filter(|key| !new.contains(key)) {
@@ -329,9 +331,9 @@ impl Tx {
         Ok(())
     }
 
-    pub(crate) async fn queue_values_of(&mut self, origin: ReplicaId, keep: impl Fn(Stamp) -> bool) -> Result<()> {
+    pub(crate) async fn queue_values_after(&mut self, origin: ReplicaId, head: Option<Head>) -> Result<()> {
         for (image, doc) in self.all_docs().await? {
-            for stamp in doc.stamps().filter(|s| s.replica() == origin && keep(*s)) {
+            for stamp in doc.stamps().filter(|s| s.replica() == origin && head.is_none_or(|h| *s > h.stamp)) {
                 let (image, stamp) = (image.as_str(), stamp.to_string());
                 sqlx::query!("INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)", image, stamp)
                     .execute(&mut *self.tx)
@@ -363,7 +365,8 @@ impl Tx {
 
     pub(crate) async fn peer_vectors(&mut self) -> Result<Vec<VersionVector>> {
         let rows = sqlx::query_scalar!(
-            r#"SELECT vector AS "vector!" FROM sync_peers WHERE last_seen > datetime('now', '-30 days')"#
+            r#"SELECT vector AS "vector!" FROM sync_peers WHERE last_seen > datetime('now', ?)"#,
+            PEER_WINDOW
         )
         .fetch_all(&mut *self.tx)
         .await

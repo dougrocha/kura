@@ -37,12 +37,12 @@ use crate::{
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
-    tailnet::{self, Link, Node, NodeId, Tailnet},
+    tailnet::{self, Link, Node, NodeId, Route, Tailnet},
     tls::{self, Caller},
 };
 
 pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SYNC_PORT);
-pub const DEFAULT_EVERY: Duration = Duration::from_secs(60);
+pub const DEFAULT_PULL_INTERVAL: Duration = Duration::from_secs(60);
 
 const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 const PULLS_AT_ONCE: usize = 8;
@@ -278,13 +278,18 @@ impl SyncStatus {
             return Err(RoundNotDone::NotRunning);
         }
         let mut rounds = self.0.rounds.subscribe();
+        let wanted = self.ask_for_round();
+        let finished = tokio::time::timeout(limit, rounds.wait_for(|r| r.asked_finished >= wanted)).await.is_ok();
+        if finished { Ok(()) } else { Err(RoundNotDone::Running) }
+    }
+
+    fn ask_for_round(&self) -> u64 {
         let mut wanted = 0;
         self.0.rounds.send_modify(|r| {
             wanted = r.asked_started + 1;
             self.0.now.notify_one();
         });
-        let finished = tokio::time::timeout(limit, rounds.wait_for(|r| r.asked_finished >= wanted)).await.is_ok();
-        if finished { Ok(()) } else { Err(RoundNotDone::Running) }
+        wanted
     }
 
     fn asked_round_started(&self) {
@@ -317,10 +322,13 @@ impl SyncStatus {
         self.0.port
     }
 
-    pub(crate) fn reached_over_tailnet(&self, fingerprint: Fingerprint, seen: Seen) -> bool {
+    pub(crate) fn reached_over_tailnet(&self, fingerprint: Fingerprint, seen: Seen) -> Sighting {
         let mut devices = self.devices();
         let tracked = devices.entry(fingerprint).or_default();
-        tracked.tailnet.replace(seen).is_none()
+        match tracked.tailnet.replace(seen) {
+            None => Sighting::First,
+            Some(_) => Sighting::Again,
+        }
     }
 
     pub(crate) fn seen_over_tailnet(&self) -> Vec<(Fingerprint, Seen)> {
@@ -328,9 +336,9 @@ impl SyncStatus {
         devices.iter().filter_map(|(fingerprint, t)| Some((*fingerprint, t.tailnet.clone()?))).collect()
     }
 
-    fn tailnet_running(&self, running: bool) -> bool {
+    fn note_tailnet_running(&self, running: bool) -> TailnetChange {
         let before = self.0.tailnet_up.lock().expect("no panics while held").replace(running);
-        before != Some(running) && !running
+        if before != Some(running) && !running { TailnetChange::Stopped } else { TailnetChange::NoNews }
     }
 
     fn node_due(&self, node: &NodeId, now: Instant) -> bool {
@@ -342,7 +350,7 @@ impl SyncStatus {
     }
 
     fn node_failed(&self, node: &NodeId, now: Instant) {
-        self.0.nodes.lock().expect("no panics while held").entry(node.clone()).or_default().starts_failing(now);
+        self.0.nodes.lock().expect("no panics while held").entry(node.clone()).or_default().record_failure(now);
     }
 
     fn tell(&self, event: SyncEvent) {
@@ -364,23 +372,47 @@ impl SyncStatus {
         self.devices().get(&fingerprint).is_none_or(|t| t.backoff.due(now))
     }
 
-    fn synced(&self, fingerprint: Fingerprint) -> bool {
+    fn synced(&self, fingerprint: Fingerprint) -> Recovery {
         let mut devices = self.devices();
         let tracked = devices.entry(fingerprint).or_default();
         tracked.status = DeviceStatus { last_synced: Some(Timestamp::now()), last_error: None };
-        tracked.backoff.succeeded()
+        tracked.backoff.record_success()
     }
 
-    fn failed(&self, fingerprint: Fingerprint, why: &str, now: Instant) -> bool {
+    fn failed(&self, fingerprint: Fingerprint, why: &str, now: Instant) -> Failure {
         let mut devices = self.devices();
         let tracked = devices.entry(fingerprint).or_default();
         tracked.status.last_error = Some(why.to_owned());
-        tracked.backoff.starts_failing(now)
+        tracked.backoff.record_failure(now)
     }
 
     fn devices(&self) -> std::sync::MutexGuard<'_, HashMap<Fingerprint, Tracked>> {
         self.0.devices.lock().expect("no panics while held")
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sighting {
+    First,
+    Again,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TailnetChange {
+    Stopped,
+    NoNews,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    Recovered,
+    AlreadyFine,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    First,
+    Repeat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,7 +477,7 @@ fn claim_socket(
     dir: &std::path::Path,
     socket: &std::path::Path,
 ) -> kura_core::Result<(std::os::unix::net::UnixListener, FileId)> {
-    let _lock = device::lock(dir)?;
+    let _lock = device::DeviceLock::acquire(dir)?;
     match std::os::unix::net::UnixStream::connect(socket) {
         Ok(_) => {
             return Err(kura_core::Error::Setup(format!(
@@ -490,7 +522,7 @@ async fn require_trusted(
     next: Next,
 ) -> Response {
     let (device, link, who) = (ctx.device.clone(), ctx.link.clone(), caller.clone());
-    match blocking(move || device.trust(&who, link.enabled())).await {
+    match blocking(move || device.trust(&who, link.enabled().into())).await {
         Ok(Some(_)) => next.run(request).await,
         Ok(None) => ApiError::request(
             StatusCode::FORBIDDEN,
@@ -626,7 +658,7 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
 }
 
 fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, report: &PullReport) {
-    if status.synced(fingerprint) {
+    if status.synced(fingerprint) == Recovery::Recovered {
         status.tell(SyncEvent::Recovered { device: name.to_owned() });
     }
     if report.applied > 0 || report.files > 0 {
@@ -637,7 +669,7 @@ fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, repo
 
 fn report_failed(status: &SyncStatus, name: &str, fingerprint: Fingerprint, error: &kura_core::Error) {
     let why = reason(error);
-    if status.failed(fingerprint, &why, Instant::now()) {
+    if status.failed(fingerprint, &why, Instant::now()) == Failure::First {
         let (device, unreachable) = (name.to_owned(), error.is_unreachable());
         status.tell(SyncEvent::Failing { device, why, unreachable });
     }
@@ -650,63 +682,100 @@ async fn pull_over_tailnet(
     blocked: &[Blocked],
     asked: bool,
 ) -> HashSet<Fingerprint> {
-    let Context { device, link, status, .. } = ctx;
+    let device = &ctx.device;
+    pull_over_tailnet_with(ctx, paired, blocked, asked, |route| pull_node(library, device, route)).await
+}
+
+struct Reached {
+    report: PullReport,
+    fingerprint: Fingerprint,
+}
+
+struct Failed {
+    error: kura_core::Error,
+    fingerprint: Option<Fingerprint>,
+}
+
+async fn pull_node(library: &Library, device: &Device, route: Route) -> Result<Reached, Failed> {
+    let pin = tls::Pin::Tailnet(device.blocked.clone());
+    let peer = HttpPeer::build(&route.remote.to_string(), device, pin, Some(route.local))
+        .map_err(|error| Failed { error, fingerprint: None })?;
+    match pull_peer(library, &peer, false).await {
+        Ok(report) => {
+            let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
+            Ok(Reached { report, fingerprint })
+        }
+        Err(error) => Err(Failed { error, fingerprint: peer.fingerprint() }),
+    }
+}
+
+fn pull_targets<'a>(
+    me: &Node,
+    peers: &'a [Node],
+    blocked: &[Blocked],
+    port: u16,
+    due: impl Fn(&Node) -> bool,
+) -> Vec<(&'a Node, Route)> {
+    let removed = |node: &Node| blocked.iter().any(|b| b.node.as_ref() == Some(&node.id));
+    peers
+        .iter()
+        .filter(|node| node.online && tailnet::is_mine(me, node) && !removed(node) && due(node))
+        .filter_map(|node| Some((node, tailnet::route(me, node, port)?)))
+        .collect()
+}
+
+async fn pull_over_tailnet_with<Fut: Future<Output = Result<Reached, Failed>>>(
+    ctx: &Context,
+    paired: &[PairedDevice],
+    blocked: &[Blocked],
+    asked: bool,
+    pull: impl Fn(Route) -> Fut,
+) -> HashSet<Fingerprint> {
+    let Context { link, status, .. } = ctx;
     let mut reached = HashSet::new();
-    if !link.is_enabled().await {
+    if !link.enabled_off_thread().await {
         return reached;
     }
     let state = link.status().await;
     let running = matches!(state, Tailnet::Running { .. });
-    if status.tailnet_running(running)
+    if status.note_tailnet_running(running) == TailnetChange::Stopped
         && let Tailnet::Off { why, installed: true } = &state
     {
         status.tell(SyncEvent::TailscaleOff { why: why.clone() });
     }
     let Tailnet::Running { me, peers, .. } = state else { return reached };
-    let removed = |node: &Node| blocked.iter().any(|b| b.node.as_ref() == Some(&node.id));
     let name = |fingerprint: Fingerprint, node: &Node| {
         paired.iter().find(|d| d.fingerprint == fingerprint).map_or(node.name.clone(), |d| d.name.clone())
     };
-    let mut targets = Vec::new();
-    for node in &peers {
-        let wanted = node.online && tailnet::is_mine(&me, node) && !removed(node);
-        if wanted
-            && (asked || status.node_due(&node.id, Instant::now()))
-            && let Some((remote, local)) = tailnet::route(&me, node, status.port())
-        {
-            targets.push((node, remote.to_string(), local));
-        }
-    }
+    let targets =
+        pull_targets(&me, &peers, blocked, status.port(), |node| asked || status.node_due(&node.id, Instant::now()));
     let mut waiting = targets.into_iter();
     let mut pulls = FuturesUnordered::new();
     loop {
         while pulls.len() < PULLS_AT_ONCE
-            && let Some((node, address, local)) = waiting.next()
+            && let Some((node, route)) = waiting.next()
         {
-            pulls.push(async move {
-                let pulled = pull_node(library, device, &address, local).await;
-                (node, address, pulled)
-            });
+            let pulling = pull(route);
+            pulls.push(async move { (node, route.remote.to_string(), pulling.await) });
         }
         let Some((node, address, pulled)) = pulls.next().await else { break };
         match pulled {
-            (Ok(report), Some(fingerprint)) => {
+            Ok(Reached { report, fingerprint }) => {
                 status.node_reached(&node.id);
                 let seen = Seen { node: node.id.clone(), name: node.name.clone(), address };
-                let first = status.reached_over_tailnet(fingerprint, seen);
-                if first && !paired.iter().any(|d| d.fingerprint == fingerprint) {
+                let sighting = status.reached_over_tailnet(fingerprint, seen);
+                if sighting == Sighting::First && !paired.iter().any(|d| d.fingerprint == fingerprint) {
                     status.tell(SyncEvent::Joined { device: node.name.clone() });
                 }
                 reached.insert(fingerprint);
                 report_pulled(status, &name(fingerprint, node), fingerprint, &report);
             }
-            (Ok(_), None) => {}
-            (Err(e), fingerprint) => {
+            Err(Failed { error, fingerprint }) => {
                 status.node_failed(&node.id, Instant::now());
                 if let Some(fingerprint) =
                     fingerprint.filter(|f| status.seen_over_tailnet().iter().any(|(s, _)| s == f))
                 {
-                    report_failed(status, &name(fingerprint, node), fingerprint, &e);
+                    report_failed(status, &name(fingerprint, node), fingerprint, &error);
                 }
             }
         }
@@ -714,21 +783,11 @@ async fn pull_over_tailnet(
     reached
 }
 
-async fn pull_node(
-    library: &Library,
-    device: &Device,
-    address: &str,
-    local: IpAddr,
-) -> (kura_core::Result<PullReport>, Option<Fingerprint>) {
-    match HttpPeer::build(address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
-        Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
-        Err(e) => (Err(e), None),
-    }
-}
-
 fn reason(error: &kura_core::Error) -> String {
     match error {
-        kura_core::Error::Sync(why) | kura_core::Error::Unreachable(why) => why.clone(),
+        kura_core::Error::Sync(why) | kura_core::Error::HistoryDiverged(why) | kura_core::Error::Unreachable(why) => {
+            why.clone()
+        }
         other => other.to_string(),
     }
 }
@@ -744,16 +803,16 @@ impl Backoff {
         self.retry_at.is_none_or(|at| now >= at)
     }
 
-    fn starts_failing(&mut self, now: Instant) -> bool {
+    fn record_failure(&mut self, now: Instant) -> Failure {
         self.failures += 1;
         self.retry_at = Some(now + wait_after(self.failures));
-        self.failures == 1
+        if self.failures == 1 { Failure::First } else { Failure::Repeat }
     }
 
-    fn succeeded(&mut self) -> bool {
+    fn record_success(&mut self) -> Recovery {
         let was_failing = self.failures > 0;
         *self = Self::default();
-        was_failing
+        if was_failing { Recovery::Recovered } else { Recovery::AlreadyFine }
     }
 }
 
@@ -889,7 +948,7 @@ mod tests {
         let stranger = Caller {
             fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
             address: "127.0.0.1:1".parse().unwrap(),
-            node: None,
+            vouched: None,
         };
         let app = router(ctx).layer(Extension(stranger)).with_state(library);
 
@@ -933,101 +992,108 @@ mod tests {
         }
     }
 
-    fn loopback_tailnet(others: u8) -> Tailnet {
-        let node = |n: u8| Node {
+    fn node(n: u8) -> Node {
+        Node {
             id: NodeId(format!("node{n}")),
             user: UserId(1),
             name: format!("device{n}"),
-            ips: vec![Ipv4Addr::new(127, 0, 0, n).into()],
+            ips: vec![Ipv4Addr::new(100, 64, 0, n).into()],
             tagged: false,
             online: true,
-        };
+        }
+    }
+
+    fn tailnet_of(others: u8) -> Tailnet {
         Tailnet::Running { me: node(1), login: "me@example.com".into(), peers: (2..2 + others).map(node).collect() }
     }
 
-    /// Linux answers on all of 127.0.0.0/8; macOS only on 127.0.0.1 until
-    /// `just loopback` adds the rest.
-    fn loopback_aliases() -> bool {
-        if cfg!(target_os = "macos") && std::net::TcpListener::bind("127.0.0.9:0").is_err() {
-            eprintln!("skipped: 127.0.0.2-9 aren't on lo0; run `just loopback` to run this test");
-            return false;
-        }
-        true
+    fn context_over(root: &std::path::Path, tailnet: Tailnet) -> Arc<Context> {
+        let device = Arc::new(Device::open(&root.join("device")).unwrap());
+        let link = Link::new(Fixed(tailnet), kura_core::ConfigFile::at(root.join("config.toml")));
+        Context::new(device, link, SyncStatus::default(), None)
     }
 
-    async fn silent_nodes(others: u8) -> (u16, Arc<AtomicUsize>) {
-        let connected = Arc::new(AtomicUsize::new(0));
-        let first = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).await.unwrap();
-        let port = first.local_addr().unwrap().port();
-        let mut listeners = vec![first];
-        for n in 3..2 + others {
-            listeners.push(TcpListener::bind((Ipv4Addr::new(127, 0, 0, n), port)).await.unwrap());
-        }
-        for listener in listeners {
-            let connected = connected.clone();
-            tokio::spawn(async move {
-                let mut held = Vec::new();
-                while let Ok((stream, _)) = listener.accept().await {
-                    connected.fetch_add(1, Ordering::SeqCst);
-                    held.push(stream);
-                }
-            });
-        }
-        (port, connected)
+    fn fp(n: u8) -> Fingerprint {
+        format!("{n:02x}").repeat(32).parse().unwrap()
     }
 
-    async fn round_over(
-        root: &std::path::Path,
-        tailnet: Tailnet,
-        port: u16,
-    ) -> (Arc<Context>, Library, impl Future<Output = HashSet<Fingerprint>> + Send + 'static) {
-        let paths = LibraryPaths::under(root);
-        let device = Arc::new(Device::open(&paths.device).unwrap());
-        let library = Library::open(paths).await.unwrap();
-        let settings = kura_core::ConfigFile::at(root.join("config.toml"));
-        let link = Link::new(Fixed(tailnet), settings);
-        let ctx = Context::new(device, link, SyncStatus::listening_on(port), None);
-        let (lib, context) = (library.clone(), ctx.clone());
-        (ctx, library, async move { pull_over_tailnet(&lib, &context, &[], &[], true).await })
+    fn unreachable() -> Failed {
+        Failed { error: kura_core::Error::Unreachable("nobody answered".into()), fingerprint: None }
     }
 
     #[tokio::test]
     async fn the_devices_on_tailscale_are_pulled_from_at_once_not_one_after_another() {
-        if !loopback_aliases() {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
-        let (port, connected) = silent_nodes(3).await;
-        let (_ctx, _library, round) = round_over(tmp.path(), loopback_tailnet(3), port).await;
-        let round = tokio::spawn(round);
-
-        let all = async {
-            while connected.load(Ordering::SeqCst) < 3 {
-                tokio::time::sleep(Duration::from_millis(10)).await
-            }
-        };
-        let together = tokio::time::timeout(Duration::from_secs(2), all).await;
-        round.abort();
-        assert!(together.is_ok(), "only {} of 3 devices were tried within 2 s", connected.load(Ordering::SeqCst));
+        let ctx = context_over(tmp.path(), tailnet_of(3));
+        let all_three_started = tokio::sync::Barrier::new(3);
+        let round = pull_over_tailnet_with(&ctx, &[], &[], true, |_| async {
+            all_three_started.wait().await;
+            Err(unreachable())
+        });
+        let together = tokio::time::timeout(Duration::from_secs(5), round).await;
+        assert!(together.is_ok(), "the three pulls never ran together");
     }
 
     #[tokio::test]
     async fn each_device_on_tailscale_that_fails_backs_off_on_its_own() {
         let tmp = tempfile::tempdir().unwrap();
-        let tailnet = loopback_tailnet(3);
-        let port = {
-            let spare = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-            spare.local_addr().unwrap().port()
-        };
-        let (ctx, _library, round) = round_over(tmp.path(), tailnet, port).await;
-        assert!(round.await.is_empty());
+        let ctx = context_over(tmp.path(), tailnet_of(3));
+        let reached = pull_over_tailnet_with(&ctx, &[], &[], true, |_| async { Err(unreachable()) }).await;
+        assert!(reached.is_empty());
 
         let now = Instant::now();
         for n in 2..5 {
-            let node = NodeId(format!("node{n}"));
-            assert!(!ctx.status.node_due(&node, now), "node{n} wasn't backed off");
+            assert!(!ctx.status.node_due(&node(n).id, now), "node{n} wasn't backed off");
         }
         assert!(ctx.status.node_due(&NodeId("node9".into()), now));
+
+        let working = |route: Route| async move {
+            let IpAddr::V4(ip) = route.remote.ip() else { unreachable!() };
+            Ok(Reached { report: PullReport::default(), fingerprint: fp(ip.octets()[3]) })
+        };
+        let reached = pull_over_tailnet_with(&ctx, &[], &[], true, working).await;
+        assert_eq!(reached, HashSet::from([fp(2), fp(3), fp(4)]));
+        for n in 2..5 {
+            assert!(ctx.status.node_due(&node(n).id, now), "node{n} stayed backed off after answering");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_only_tailscale_vouches_for_is_announced_the_first_time_it_is_reached() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = context_over(tmp.path(), tailnet_of(1));
+        let mut events = ctx.status.events();
+        let pull = |_: Route| async { Ok(Reached { report: PullReport::default(), fingerprint: fp(7) }) };
+
+        let reached = pull_over_tailnet_with(&ctx, &[], &[], true, pull).await;
+        assert_eq!(reached, HashSet::from([fp(7)]));
+        assert_eq!(events.try_recv().unwrap(), SyncEvent::Joined { device: "device2".into() });
+        let seen = ctx.status.seen_over_tailnet();
+        assert_eq!(seen.len(), 1);
+        assert_eq!((seen[0].0, seen[0].1.address.as_str()), (fp(7), "100.64.0.2:7879"));
+
+        pull_over_tailnet_with(&ctx, &[], &[], true, pull).await;
+        assert!(events.try_recv().is_err(), "it was announced twice");
+    }
+
+    #[test]
+    fn only_my_online_unremoved_devices_that_are_due_and_have_a_route_are_pulled_from() {
+        let Tailnet::Running { me, mut peers, .. } = tailnet_of(8) else { unreachable!() };
+        peers[0].online = false;
+        peers[1].user = UserId(2);
+        peers[2].tagged = true;
+        peers[3].ips.clear();
+        peers[4].ips = vec!["fd7a:115c:a1e0::5".parse().unwrap()];
+        let removed =
+            Blocked { fingerprint: fp(9), node: Some(peers[5].id.clone()), name: "x".into(), at: Timestamp::now() };
+        let backing_off = peers[6].id.clone();
+
+        let wanted = |due: &dyn Fn(&Node) -> bool| -> Vec<String> {
+            let targets = pull_targets(&me, &peers, std::slice::from_ref(&removed), SYNC_PORT, due);
+            targets.iter().map(|(node, route)| format!("{} {}", node.name, route.remote)).collect()
+        };
+        assert_eq!(wanted(&|node| node.id != backing_off), ["device9 100.64.0.9:7879"]);
+        assert_eq!(wanted(&|_| true), ["device8 100.64.0.8:7879", "device9 100.64.0.9:7879"]);
     }
 
     #[test]
@@ -1038,14 +1104,14 @@ mod tests {
         let now = Instant::now();
         let mut backoff = Backoff::default();
         assert!(backoff.due(now));
-        assert!(backoff.starts_failing(now), "the first failure is the one to report");
-        assert!(!backoff.starts_failing(now), "later ones are not");
+        assert_eq!(backoff.record_failure(now), Failure::First, "the first failure is the one to report");
+        assert_eq!(backoff.record_failure(now), Failure::Repeat, "later ones are not");
         assert!(!backoff.due(now + Duration::from_secs(60)));
         assert!(backoff.due(now + Duration::from_secs(120)));
-        assert!(backoff.succeeded(), "it was failing");
-        assert!(!backoff.succeeded(), "and now it isn't");
+        assert_eq!(backoff.record_success(), Recovery::Recovered, "it was failing");
+        assert_eq!(backoff.record_success(), Recovery::AlreadyFine, "and now it isn't");
         assert!(backoff.due(now));
-        assert!(backoff.starts_failing(now), "after working again, the next failure is reported");
+        assert_eq!(backoff.record_failure(now), Failure::First, "after working again, the next failure is reported");
         assert_eq!(backoff.retry_at, Some(now + Duration::from_secs(60)));
     }
 }

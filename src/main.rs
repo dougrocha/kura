@@ -107,12 +107,8 @@ impl Setup {
 async fn browse(setup: Setup, mode: Mode, bind: std::net::SocketAddr) -> Result<()> {
     let Opened { lib, device, config } = setup.open().await?;
     let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
-    let (live, notes) = sync_for(mode, lib, device, bind, Link::real(setup.config_file)).unzip();
-    let ran = hako::run(app.with_sync(notes)).await;
-    if let Some(live) = live {
-        live.stop().await;
-    }
-    ran.into_diagnostic()
+    let (_live, notes) = sync_for(mode, lib, device, bind, Link::real(setup.config_file)).unzip();
+    hako::run(app.with_sync(notes)).await.into_diagnostic()
 }
 
 fn sync_for(
@@ -257,9 +253,8 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
         SyncAction::Pair { address: Some(address), code, .. } => {
             let device = Device::open(dir)?;
             if code.is_none() {
-                let port = running_port(dir).await;
                 let link = Link::real(config_file.clone());
-                if let Some(found) = kura_server::pair::pair_over_tailnet(&address, &device, &link, port).await? {
+                if let Some(found) = kura_server::pair::pair_over_tailnet(&address, &device, &link, SYNC_PORT).await? {
                     println!(
                         "Syncing with {} ({}) over Tailscale, no code needed.",
                         found.name,
@@ -268,19 +263,13 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                     return Ok(());
                 }
             }
-            let (name, address) = match address_of(&device, &address).await? {
-                Some(nearby) => {
-                    println!("Found {} at {}.", nearby.name, nearby.address);
-                    (nearby.name, nearby.address)
-                }
-                None => (address.clone(), address),
-            };
+            let Target { name, address } = resolve_target(&device, address).await?;
             let code = match code {
                 Some(code) => code,
                 None => ask(&format!("Code shown on {name}: "))?,
             };
             let them =
-                kura_server::pair::pair_with(&address, &device, code.parse()?, Some(running_port(dir).await)).await?;
+                kura_server::pair::pair_with(&address, &device, code.parse()?, sync_port_here(dir).await).await?;
             println!("Paired with {} ({}).", them.name, them.fingerprint.short());
         }
         SyncAction::Devices => {
@@ -344,9 +333,8 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
     Ok(())
 }
 
-async fn running_port(dir: &Path) -> u16 {
-    let running = kura_server::control::running_device(dir).await.ok().flatten();
-    running.map_or(SYNC_PORT, |r| r.port)
+async fn sync_port_here(dir: &Path) -> Option<u16> {
+    kura_server::control::running_device(dir).await.ok().flatten().map(|running| running.port)
 }
 
 async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile) {
@@ -422,16 +410,23 @@ fn ask(prompt: &str) -> kura_core::Result<String> {
     Ok(line.trim().to_owned())
 }
 
-async fn address_of(device: &Device, which: &str) -> kura_core::Result<Option<Nearby>> {
+struct Target {
+    name: String,
+    address: String,
+}
+
+async fn resolve_target(device: &Device, which: String) -> kura_core::Result<Target> {
     let is_ip = which.parse::<std::net::IpAddr>().is_ok() || which.parse::<std::net::SocketAddr>().is_ok();
-    if is_ip {
-        return Ok(None);
-    }
-    let mut named: Vec<Nearby> = nearby_devices(None, device).await.unwrap_or_default();
+    let mut named: Vec<Nearby> =
+        if is_ip { Vec::new() } else { nearby_devices(None, device).await.unwrap_or_default() };
     named.retain(|n| n.name == which);
     match named.len() {
-        0 => Ok(None),
-        1 => Ok(named.pop()),
+        0 => Ok(Target { name: which.clone(), address: which }),
+        1 => {
+            let nearby = named.remove(0);
+            println!("Found {} at {}.", nearby.name, nearby.address);
+            Ok(Target { name: nearby.name, address: nearby.address })
+        }
         n => {
             let shorts: Vec<_> = named.iter().map(|n| n.fingerprint.short()).collect();
             Err(kura_core::Error::Sync(format!(

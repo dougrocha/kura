@@ -12,7 +12,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     device::{Device, Fingerprint},
-    tls::{self, NOT_PAIRED, NOT_THAT_DEVICE, REMOVED, SWAPPED},
+    tls::{self, PinRefused},
     wire::ErrorBody,
 };
 
@@ -25,7 +25,7 @@ const MAX_SHOWN_ERROR: usize = 1000;
 pub struct HttpPeer {
     base: Url,
     client: Client,
-    seen: Arc<Mutex<Option<Fingerprint>>>,
+    last_accepted: Arc<Mutex<Option<Fingerprint>>>,
 }
 
 impl HttpPeer {
@@ -47,9 +47,9 @@ impl HttpPeer {
     /// address on a local network.
     pub(crate) fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
         let base = sync_url(address)?;
-        let seen = Arc::new(Mutex::new(None));
+        let last_accepted = Arc::new(Mutex::new(None));
         let client = Client::builder()
-            .tls_backend_preconfigured(tls::client_config(&device.key, pin, seen.clone())?)
+            .tls_backend_preconfigured(tls::client_config(&device.key, pin, last_accepted.clone())?)
             .local_address(local)
             .no_proxy()
             .connect_timeout(Duration::from_secs(5))
@@ -57,12 +57,12 @@ impl HttpPeer {
             .redirect(Policy::none())
             .build()
             .map_err(|e| failed(&e))?;
-        Ok(Self { base, client, seen })
+        Ok(Self { base, client, last_accepted })
     }
 
     /// The device that answered the last connection, once there has been one.
     pub fn fingerprint(&self) -> Option<Fingerprint> {
-        *self.seen.lock().expect("no panics while held")
+        *self.last_accepted.lock().expect("no panics while held")
     }
 
     pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
@@ -83,22 +83,25 @@ impl HttpPeer {
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         request.send().await.map_err(|e| {
-            let why = cause(&e);
-            if why.contains(NOT_PAIRED) {
-                Error::Sync(format!("{}: {NOT_PAIRED}; pair the two devices first", self.address()))
-            } else if why.contains(NOT_THAT_DEVICE) {
-                Error::Unreachable(format!("{}: {NOT_THAT_DEVICE}; its address may have changed", self.address()))
-            } else if why.contains(REMOVED) {
-                Error::Sync(format!("{}: {REMOVED}; sync it again to bring it back", self.address()))
-            } else if why.contains(SWAPPED) {
-                Error::Sync(format!("{}: {SWAPPED}; nothing was saved, try again", self.address()))
-            } else if e.is_connect() {
-                Error::Unreachable(format!(
-                    "couldn't reach {}: is `kura serve --sync` running there? ({why})",
-                    self.address()
-                ))
-            } else {
-                failed(&e)
+            let address = self.address();
+            match PinRefused::behind(&e) {
+                Some(refused @ PinRefused::NotPaired) => {
+                    Error::Sync(format!("{address}: {refused}; pair the two devices first"))
+                }
+                Some(refused @ PinRefused::NotThatDevice) => {
+                    Error::Unreachable(format!("{address}: {refused}; its address may have changed"))
+                }
+                Some(refused @ PinRefused::Removed) => {
+                    Error::Sync(format!("{address}: {refused}; sync it again to bring it back"))
+                }
+                Some(refused @ PinRefused::Swapped) => {
+                    Error::Sync(format!("{address}: {refused}; nothing was saved, try again"))
+                }
+                None if e.is_connect() => Error::Unreachable(format!(
+                    "couldn't reach {address}: is `kura serve --sync` running there? ({})",
+                    cause(&e)
+                )),
+                None => failed(&e),
             }
         })
     }
@@ -126,6 +129,10 @@ impl HttpPeer {
                 let code = error.map_or_else(String::new, |e| printable(&e.code));
                 return Err(Error::Refused { status: status.as_u16(), code, message });
             }
+            if error.as_ref().is_some_and(|e| e.code == "history_diverged") {
+                let why = message.strip_prefix("sync failed: ").unwrap_or(&message);
+                return Err(Error::HistoryDiverged(format!("the peer refused: {why}")));
+            }
             return Err(Error::Sync(match (error.as_ref().map(|e| e.code.as_str()), message.as_str()) {
                 (Some("sync_failed"), _) => {
                     format!("the peer refused: {}", message.strip_prefix("sync failed: ").unwrap_or(&message))
@@ -144,11 +151,11 @@ impl HttpPeer {
 }
 
 fn sync_url(address: &str) -> Result<Url> {
-    let (mut base, port_named) = parse_address(address)?;
-    if !port_named {
-        base.set_port(Some(SYNC_PORT)).map_err(|()| not_an_address(address))?;
+    let ParsedAddress { mut url, named_port } = parse_address(address)?;
+    if named_port.is_none() {
+        url.set_port(Some(SYNC_PORT)).map_err(|()| not_an_address(address))?;
     }
-    Ok(base)
+    Ok(url)
 }
 
 fn not_an_address(address: &str) -> Error {
@@ -158,7 +165,12 @@ fn not_an_address(address: &str) -> Error {
     })
 }
 
-fn parse_address(address: &str) -> Result<(Url, bool)> {
+struct ParsedAddress {
+    url: Url,
+    named_port: Option<u16>,
+}
+
+fn parse_address(address: &str) -> Result<ParsedAddress> {
     if address.contains('/') {
         return Err(not_an_address(address));
     }
@@ -167,14 +179,13 @@ fn parse_address(address: &str) -> Result<(Url, bool)> {
         return Err(not_an_address(address));
     }
     // `Url` drops a default port, so `:443` reads as no port: look at the input.
-    let port_named = base.port().is_some() || address.ends_with(":443");
-    Ok((base, port_named))
+    let named_port = base.port().or_else(|| address.ends_with(":443").then_some(443));
+    Ok(ParsedAddress { url: base, named_port })
 }
 
 pub(crate) fn host_and_port(address: &str) -> Result<(String, Option<u16>)> {
-    let (base, port_named) = parse_address(address)?;
-    let host = base.host_str().unwrap_or_default().to_owned();
-    Ok((host, port_named.then(|| base.port_or_known_default().unwrap_or(443))))
+    let ParsedAddress { url, named_port } = parse_address(address)?;
+    Ok((url.host_str().unwrap_or_default().to_owned(), named_port))
 }
 
 async fn read_capped(response: reqwest::Response) -> Result<Vec<u8>> {
@@ -231,5 +242,21 @@ impl Peer for HttpPeer {
             status if status.is_success() => Ok(Some(Source::stream(response.bytes_stream(), None))),
             status => Err(Error::Sync(format!("the peer answered {status} for {hash}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply_of(len: usize) -> reqwest::Response {
+        reqwest::Response::from(axum::http::Response::new(vec![0u8; len]))
+    }
+
+    #[tokio::test]
+    async fn a_reply_over_the_cap_is_refused_and_a_small_one_is_read() {
+        assert_eq!(read_capped(reply_of(1024)).await.unwrap().len(), 1024);
+        let err = read_capped(reply_of(MAX_REPLY + 1)).await.unwrap_err();
+        assert!(err.to_string().contains("larger than 64 MiB"), "{err}");
     }
 }

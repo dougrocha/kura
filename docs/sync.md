@@ -454,7 +454,7 @@ and each pull opens its own.
 The `tailscale` command is looked for in fixed places first, including the Mac
 app's bundle (`CLI_PATHS` in `tailnet.rs`), then on the search path. Its time
 limit and how long a stopped Tailscale is left alone are `CLI_TIMEOUT` and
-`OFF_FOR`. It runs with `TAILSCALE_BE_CLI=1`, since without it the Mac app
+`OFF_CACHE_TTL`. It runs with `TAILSCALE_BE_CLI=1`, since without it the Mac app
 opens its window. A command that is missing, fails or hangs means "not over
 Tailscale" and never grants trust.
 
@@ -514,7 +514,7 @@ runs out, or at once on Sync Now.
   for sync. It has the CLI and the server.
 - **The loop.** With `--sync`, the server pulls from your devices on Tailscale
   and then from every paired device it didn't reach that way, when it starts and
-  then every `DEFAULT_EVERY` (`kura-server/src/sync.rs`). It reads `paired.json`
+  then every `DEFAULT_PULL_INTERVAL` (`kura-server/src/sync.rs`). It reads `paired.json`
   and `blocked.json` each round, so pairing and removing take effect without a
   restart. A device that fails backs off, up to `MAX_BACKOFF`, and a success
   resets that. The server prints a line when a pull applied something, when a
@@ -658,7 +658,7 @@ cleanup should change.
   (`kura-core/src/sync/session.rs`) doesn't collect the files it promoted
   before a failure, as `receive_ops` and `fetch_waiting` now do. `kura doctor`
   reports them and `kura doctor --fix` removes them; nothing is lost. Fixing it means ending
-  `receive_snapshot` through the same `settle` step.
+  `receive_snapshot` through the same `commit_or_release_files` step.
 - **A full-library snapshot must fit in one reply.** `sync_pull` sends every doc
   in one snapshot, and the client refuses a reply over `MAX_REPLY`
   (`kura-server/src/peer.rs`). By a rough estimate that's around 200,000

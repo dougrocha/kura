@@ -112,8 +112,13 @@ impl ConfigFile {
         if let Some(value) = self.bool_at(&doc, "mac.relaunch_when_hidden")? {
             config.relaunch_when_hidden = value;
         }
-        self.bool_at(&doc, "sync.tailscale")?;
+        self.validate_sync_keys(&doc)?;
         Ok(config)
+    }
+
+    fn validate_sync_keys(&self, doc: &DocumentMut) -> Result<()> {
+        self.bool_at(doc, "sync.tailscale")?;
+        Ok(())
     }
 
     fn invalid(&self, key: &str, message: &str) -> ConfigError {

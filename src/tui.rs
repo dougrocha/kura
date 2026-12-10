@@ -16,7 +16,7 @@ use kura_core::{
     ThumbSize,
 };
 
-use crate::live_sync::SyncNote;
+use crate::live_sync::{Footer, SyncNote};
 
 pub enum Action {
     Rename { hash: ImageHash, new_name: String },
@@ -132,13 +132,31 @@ impl KuraApp {
     }
 
     fn show_sync_note(&mut self, note: &SyncNote) {
-        match note.text() {
-            Some(text) => self.footer_note = Some(FooterNote { text, device: note.device().map(str::to_owned) }),
-            None if self.footer_note.as_ref().is_some_and(|shown| shown.device.as_deref() == note.device()) => {
+        match note.footer() {
+            Footer::Show(text) => {
+                self.footer_note = Some(FooterNote { text, device: note.device().map(str::to_owned) });
+            }
+            Footer::Clear
+                if self.footer_note.as_ref().is_some_and(|shown| shown.device.as_deref() == note.device()) =>
+            {
                 self.footer_note = None;
             }
-            None => {}
+            Footer::Clear => {}
         }
+    }
+
+    fn footer_parts_most_important_first(&self) -> Vec<Span<'static>> {
+        let mut parts = Vec::new();
+        if let Some(error) = &self.search_error {
+            parts.push(Span::styled(error.clone(), Style::default().fg(Color::Red)));
+        }
+        if let Some(note) = &self.footer_note {
+            parts.push(Span::styled(note.text.clone(), DIM));
+        }
+        if self.search_error.is_none() && self.coverage.unread > 0 {
+            parts.push(Span::styled(format!("{} not read yet", self.coverage.unread), DIM));
+        }
+        parts
     }
 
     fn load_selected_image(&mut self) {
@@ -490,17 +508,13 @@ impl App for KuraApp {
             format!("Images {}/{}  /{}  [Esc] clear", self.hits.len(), self.coverage.images, self.search_query)
         };
 
-        let mut parts = Vec::new();
-        if let Some(error) = &self.search_error {
-            parts.push(Span::styled(error.as_str(), Style::default().fg(Color::Red)));
-        }
-        if let Some(note) = &self.footer_note {
-            parts.push(Span::styled(note.text.as_str(), DIM));
-        }
-        if self.search_error.is_none() && self.coverage.unread > 0 {
-            parts.push(Span::styled(format!("{} not read yet", self.coverage.unread), DIM));
-        }
-        let footer = Line::from(parts.into_iter().flat_map(|part| [Span::raw("  "), part]).skip(1).collect::<Vec<_>>());
+        let footer = Line::from(
+            self.footer_parts_most_important_first()
+                .into_iter()
+                .flat_map(|part| [Span::raw("  "), part])
+                .skip(1)
+                .collect::<Vec<_>>(),
+        );
 
         let list = List::new(items)
             .block(Block::default().borders(Borders::ALL).title(list_title).title_bottom(footer))

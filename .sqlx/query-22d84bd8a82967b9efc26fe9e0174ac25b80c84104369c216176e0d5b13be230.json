@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT vector AS \"vector!\" FROM sync_peers WHERE last_seen > datetime('now', '-30 days')",
+  "query": "SELECT vector AS \"vector!\" FROM sync_peers WHERE last_seen > datetime('now', ?)",
   "describe": {
     "columns": [
       {
@@ -10,11 +10,11 @@
       }
     ],
     "parameters": {
-      "Right": 0
+      "Right": 1
     },
     "nullable": [
       false
     ]
   },
-  "hash": "f220f9ad138a5a4c363d5803f3572b45b2bb90aa6f0c684f099857d58ef5c1d8"
+  "hash": "22d84bd8a82967b9efc26fe9e0174ac25b80c84104369c216176e0d5b13be230"
 }

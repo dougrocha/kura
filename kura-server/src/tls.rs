@@ -4,7 +4,8 @@
 //! replay a paired device's certificate.
 
 use std::{
-    io,
+    error::Error as StdError,
+    fmt, io,
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
@@ -24,33 +25,80 @@ use rustls::{
     server::danger::{ClientCertVerified, ClientCertVerifier},
     version::TLS13,
 };
-use tokio::{net::TcpListener, sync::Semaphore};
-use tokio_rustls::TlsAcceptor;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::Semaphore,
+};
+use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
 use crate::{
     device::{BlockedDevices, DeviceKey, Fingerprint, PairedDevices},
-    tailnet::{Link, Node},
+    tailnet::{Arrival, Link, Vouched},
 };
 
-const HANDSHAKE: Duration = Duration::from_secs(10);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-const HEADER_READ: Duration = Duration::from_secs(10);
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 const MAX_CONNECTIONS: usize = 64;
-
-pub(crate) const NOT_PAIRED: &str = "that device isn't paired with this one";
-
-pub(crate) const NOT_THAT_DEVICE: &str = "the device answering isn't the one you named";
-
-pub(crate) const REMOVED: &str = "you removed that device";
-
-pub(crate) const SWAPPED: &str = "the device answering changed partway through pairing";
 
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) address: SocketAddr,
-    pub(crate) node: Option<Node>,
+    pub(crate) vouched: Option<Vouched>,
+}
+
+/// Why a client refused the certificate the server showed. It travels inside
+/// the rustls error, so [`PinRefused::behind`] can find it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinRefused {
+    NotPaired,
+    NotThatDevice,
+    Removed,
+    Swapped,
+}
+
+impl fmt::Display for PinRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotPaired => "that device isn't paired with this one",
+            Self::NotThatDevice => "the device answering isn't the one you named",
+            Self::Removed => "you removed that device",
+            Self::Swapped => "the device answering changed partway through pairing",
+        })
+    }
+}
+
+impl StdError for PinRefused {}
+
+impl From<PinRefused> for TlsError {
+    fn from(refused: PinRefused) -> Self {
+        Self::Other(rustls::OtherError(Arc::new(refused)))
+    }
+}
+
+impl PinRefused {
+    pub(crate) fn behind(error: &(dyn StdError + 'static)) -> Option<Self> {
+        let mut link = Some(error);
+        while let Some(error) = link {
+            if let Some(refused) = Self::carried_by(error) {
+                return Some(refused);
+            }
+            link = error.source();
+        }
+        None
+    }
+
+    fn carried_by(error: &(dyn StdError + 'static)) -> Option<Self> {
+        let mut inner = error;
+        while let Some(wrapper) = inner.downcast_ref::<io::Error>() {
+            inner = wrapper.get_ref()?;
+        }
+        let tls = inner.downcast_ref::<TlsError>()?;
+        let TlsError::Other(other) = tls else { return None };
+        other.0.downcast_ref::<Self>().copied()
+    }
 }
 
 fn provider() -> Arc<CryptoProvider> {
@@ -85,10 +133,10 @@ pub(crate) enum Pin {
 pub(crate) fn client_config(
     device: &DeviceKey,
     pin: Pin,
-    seen: Arc<Mutex<Option<Fingerprint>>>,
+    last_accepted: Arc<Mutex<Option<Fingerprint>>>,
 ) -> kura_core::Result<ClientConfig> {
     let provider = provider();
-    let verifier = PinnedServer { pin, seen, algorithms: provider.signature_verification_algorithms };
+    let verifier = PinnedServer { pin, last_accepted, algorithms: provider.signature_verification_algorithms };
     ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&TLS13])
         .map_err(tls_error)?
@@ -98,7 +146,7 @@ pub(crate) fn client_config(
         .map_err(tls_error)
 }
 
-pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Router, link: Link) -> io::Result<()> {
+pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Router, link: Link) -> ! {
     let acceptor = TlsAcceptor::from(Arc::new(config));
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
@@ -116,16 +164,34 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
         let (acceptor, app, link) = (acceptor.clone(), app.clone(), link.clone());
         tokio::spawn(async move {
             let _slot = slot;
-            let Ok(local) = tcp.local_addr() else { return };
-            let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE, acceptor.accept(tcp)).await else { return };
-            let Some(cert) = tls.get_ref().1.peer_certificates().and_then(|certs| certs.first()) else { return };
-            let node = link.vouch(local, address).await;
-            let caller = Caller { fingerprint: Fingerprint::of(cert), address, node };
+            let Some(handshaken) = Handshaken::accept(&acceptor, tcp, address).await else { return };
+            let (caller, tls) = handshaken.vouched_by(&link).await;
             let service = TowerToHyperService::new(app.layer(Extension(caller)));
             let mut http = auto::Builder::new(TokioExecutor::new()).http1_only();
-            http.http1().timer(TokioTimer::new()).header_read_timeout(HEADER_READ);
+            http.http1().timer(TokioTimer::new()).header_read_timeout(HEADER_READ_TIMEOUT);
             let _ = http.serve_connection(TokioIo::new(tls), service).await;
         });
+    }
+}
+
+struct Handshaken {
+    tls: TlsStream<TcpStream>,
+    local: SocketAddr,
+    address: SocketAddr,
+    fingerprint: Fingerprint,
+}
+
+impl Handshaken {
+    async fn accept(acceptor: &TlsAcceptor, tcp: TcpStream, address: SocketAddr) -> Option<Self> {
+        let local = tcp.local_addr().ok()?;
+        let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(tcp)).await.ok()?.ok()?;
+        let fingerprint = Fingerprint::of(tls.get_ref().1.peer_certificates()?.first()?);
+        Some(Self { tls, local, address, fingerprint })
+    }
+
+    async fn vouched_by(self, link: &Link) -> (Caller, TlsStream<TcpStream>) {
+        let vouched = link.vouch(Arrival::new(self.local, self.address)).await.ok();
+        (Caller { fingerprint: self.fingerprint, address: self.address, vouched }, self.tls)
     }
 }
 
@@ -189,7 +255,7 @@ fn may_block<T>(read: impl FnOnce() -> T) -> T {
 #[derive(Debug)]
 struct PinnedServer {
     pin: Pin,
-    seen: Arc<Mutex<Option<Fingerprint>>>,
+    last_accepted: Arc<Mutex<Option<Fingerprint>>>,
     algorithms: WebPkiSupportedAlgorithms,
 }
 
@@ -203,23 +269,23 @@ impl ServerCertVerifier for PinnedServer {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, TlsError> {
         let fingerprint = Fingerprint::of(end_entity);
-        let wrong = |why: &str| Err(TlsError::General(why.to_owned()));
-        let mut seen = self.seen.lock().expect("no panics while held");
+        let unreadable = |e: kura_core::Error| TlsError::General(e.to_string());
+        let mut accepted = self.last_accepted.lock().expect("no panics while held");
         match &self.pin {
             Pin::Paired(paired) => match may_block(|| paired.trusts(fingerprint)) {
-                Ok(true) => *seen = Some(fingerprint),
-                Ok(false) => return wrong(NOT_PAIRED),
-                Err(e) => return wrong(&e.to_string()),
+                Ok(true) => *accepted = Some(fingerprint),
+                Ok(false) => return Err(PinRefused::NotPaired.into()),
+                Err(e) => return Err(unreadable(e)),
             },
-            Pin::Exactly(wanted) if *wanted == fingerprint => *seen = Some(fingerprint),
-            Pin::Exactly(_) => return wrong(NOT_THAT_DEVICE),
+            Pin::Exactly(wanted) if *wanted == fingerprint => *accepted = Some(fingerprint),
+            Pin::Exactly(_) => return Err(PinRefused::NotThatDevice.into()),
             Pin::Tailnet(blocked) => match may_block(|| blocked.blocks(fingerprint, None)) {
-                Ok(false) => *seen = Some(fingerprint),
-                Ok(true) => return wrong(REMOVED),
-                Err(e) => return wrong(&e.to_string()),
+                Ok(false) => *accepted = Some(fingerprint),
+                Ok(true) => return Err(PinRefused::Removed.into()),
+                Err(e) => return Err(unreadable(e)),
             },
-            Pin::FirstSeen if *seen.get_or_insert(fingerprint) == fingerprint => {}
-            Pin::FirstSeen => return wrong(SWAPPED),
+            Pin::FirstSeen if *accepted.get_or_insert(fingerprint) == fingerprint => {}
+            Pin::FirstSeen => return Err(PinRefused::Swapped.into()),
         }
         Ok(ServerCertVerified::assertion())
     }

@@ -14,7 +14,10 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::P
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::{tailnet::NodeId, tls::Caller};
+use crate::{
+    tailnet::{NodeId, TailscaleSync},
+    tls::Caller,
+};
 
 const KEY_FILE: &str = "device.pem";
 const PAIRED_FILE: &str = "paired.json";
@@ -57,24 +60,34 @@ impl Device {
         })
     }
 
-    pub(crate) fn trust(&self, caller: &Caller, tailscale: bool) -> Result<Option<Trust>> {
+    pub(crate) fn trust(&self, caller: &Caller, tailscale: TailscaleSync) -> Result<Option<Trust>> {
         if self.paired.trusts(caller.fingerprint)? {
             return Ok(Some(Trust::Code));
         }
-        let Some(node) = caller.node.as_ref().filter(|_| tailscale) else { return Ok(None) };
-        if self.blocked.blocks(caller.fingerprint, Some(&node.id))? {
+        let (TailscaleSync::On, Some(vouched)) = (tailscale, &caller.vouched) else { return Ok(None) };
+        let node = &vouched.node().id;
+        if self.blocked.blocks(caller.fingerprint, Some(node))? {
             return Ok(None);
         }
-        Ok(Some(Trust::Tailnet(node.id.clone())))
+        Ok(Some(Trust::Tailnet(node.clone())))
     }
 
     /// Stops trusting a device however it was trusted, and blocks it. `node` is
     /// the Tailscale node it was seen as, if it was. Returns whether it had been
     /// paired with a code.
     pub fn remove(&self, fingerprint: Fingerprint, node: Option<NodeId>, name: &str) -> Result<bool> {
-        self.blocked.add(Blocked { fingerprint, node, name: clean_name(name), at: Timestamp::now() })?;
-        self.paired.remove(fingerprint)
+        let held = DeviceLock::acquire(&self.dir)?;
+        self.blocked.add_held(&held, Blocked { fingerprint, node, name: clean_name(name), at: Timestamp::now() })?;
+        self.paired.remove_held(&held, fingerprint)
     }
+}
+
+/// Pairs `device` with a code: any block on its certificate is lifted, and it
+/// is paired.
+pub(crate) fn pair_by_code(paired: &PairedDevices, blocked: &BlockedDevices, device: PairedDevice) -> Result<()> {
+    let held = DeviceLock::acquire(&paired.0.dir)?;
+    blocked.lift_certificate_held(&held, device.fingerprint)?;
+    paired.add_held(&held, device)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -146,7 +159,7 @@ impl DeviceKey {
         let pem = match read_if_present(&file)? {
             Some(pem) => pem,
             None => {
-                let _lock = lock(dir)?;
+                let _lock = DeviceLock::acquire(dir)?;
                 match read_if_present(&file)? {
                     Some(pem) => pem,
                     None => create(dir, &file)?,
@@ -217,7 +230,10 @@ impl<T: Serialize + DeserializeOwned> Store<T> {
     }
 
     fn change(&self, edit: impl FnOnce(&mut Vec<T>) -> bool) -> Result<bool> {
-        let _lock = lock(&self.dir)?;
+        self.change_held(&DeviceLock::acquire(&self.dir)?, edit)
+    }
+
+    fn change_held(&self, _held: &DeviceLock, edit: impl FnOnce(&mut Vec<T>) -> bool) -> Result<bool> {
         let mut items = self.list()?;
         let changed = edit(&mut items);
         if changed {
@@ -275,8 +291,12 @@ impl PairedDevices {
 
     /// Adds `device`, in place of any earlier pairing with the same fingerprint.
     pub fn add(&self, device: PairedDevice) -> Result<()> {
+        self.add_held(&DeviceLock::acquire(&self.0.dir)?, device)
+    }
+
+    fn add_held(&self, held: &DeviceLock, device: PairedDevice) -> Result<()> {
         self.0
-            .change(|devices| {
+            .change_held(held, |devices| {
                 devices.retain(|d| d.fingerprint != device.fingerprint);
                 devices.push(device);
                 true
@@ -286,7 +306,11 @@ impl PairedDevices {
 
     /// Whether a device with that fingerprint was paired.
     pub fn remove(&self, fingerprint: Fingerprint) -> Result<bool> {
-        self.0.change(|devices| {
+        self.remove_held(&DeviceLock::acquire(&self.0.dir)?, fingerprint)
+    }
+
+    fn remove_held(&self, held: &DeviceLock, fingerprint: Fingerprint) -> Result<bool> {
+        self.0.change_held(held, |devices| {
             let before = devices.len();
             devices.retain(|d| d.fingerprint != fingerprint);
             devices.len() != before
@@ -337,8 +361,12 @@ impl BlockedDevices {
 
     /// Blocks a device, in place of any earlier entry for its certificate.
     pub fn add(&self, blocked: Blocked) -> Result<()> {
+        self.add_held(&DeviceLock::acquire(&self.0.dir)?, blocked)
+    }
+
+    fn add_held(&self, held: &DeviceLock, blocked: Blocked) -> Result<()> {
         self.0
-            .change(|list| {
+            .change_held(held, |list| {
                 list.retain(|b| b.fingerprint != blocked.fingerprint);
                 list.push(blocked);
                 true
@@ -347,7 +375,11 @@ impl BlockedDevices {
     }
 
     pub fn lift_certificate(&self, fingerprint: Fingerprint) -> Result<bool> {
-        self.0.change(|list| {
+        self.lift_certificate_held(&DeviceLock::acquire(&self.0.dir)?, fingerprint)
+    }
+
+    fn lift_certificate_held(&self, held: &DeviceLock, fingerprint: Fingerprint) -> Result<bool> {
+        self.0.change_held(held, |list| {
             let before = list.len();
             list.retain(|b| b.fingerprint != fingerprint);
             list.len() != before
@@ -376,15 +408,21 @@ fn read_if_present(file: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-pub(crate) fn lock(dir: &Path) -> Result<File> {
-    let file = dir.join(LOCK_FILE);
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let lock = options.open(&file).map_err(|e| setup(&file, e))?;
-    lock.lock().map_err(|e| setup(&file, e))?;
-    Ok(lock)
+pub(crate) struct DeviceLock {
+    _file: File,
+}
+
+impl DeviceLock {
+    pub(crate) fn acquire(dir: &Path) -> Result<Self> {
+        let file = dir.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let lock = options.open(&file).map_err(|e| setup(&file, e))?;
+        lock.lock().map_err(|e| setup(&file, e))?;
+        Ok(Self { _file: lock })
+    }
 }
 
 fn write_private(dir: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
@@ -429,7 +467,7 @@ fn setup(path: &Path, e: impl fmt::Display) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tailnet::{Node, UserId};
+    use crate::tailnet::{Node, UserId, vouched};
 
     #[test]
     fn a_device_keeps_its_key_and_two_devices_differ() {
@@ -479,7 +517,7 @@ mod tests {
     }
 
     fn caller(fingerprint: Fingerprint, node: Option<Node>) -> Caller {
-        Caller { fingerprint, address: "100.64.0.2:5000".parse().unwrap(), node }
+        Caller { fingerprint, address: "100.64.0.2:5000".parse().unwrap(), vouched: node.map(vouched) }
     }
 
     fn node(id: &str) -> Node {
@@ -498,15 +536,15 @@ mod tests {
             PairedDevice { fingerprint: fp(1), name: "mac".into(), paired_at: Timestamp::now(), address: None };
         me.paired.add(paired).unwrap();
 
-        for tailscale in [true, false] {
+        for tailscale in [TailscaleSync::On, TailscaleSync::Off] {
             assert_eq!(me.trust(&caller(fp(1), None), tailscale).unwrap(), Some(Trust::Code));
         }
-        assert_eq!(me.trust(&caller(fp(2), None), true).unwrap(), None);
+        assert_eq!(me.trust(&caller(fp(2), None), TailscaleSync::On).unwrap(), None);
         let vouched = caller(fp(2), Some(node("n2")));
-        assert_eq!(me.trust(&vouched, true).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
-        assert_eq!(me.trust(&vouched, false).unwrap(), None);
+        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
+        assert_eq!(me.trust(&vouched, TailscaleSync::Off).unwrap(), None);
         me.blocked.add(Blocked { fingerprint: fp(2), node: None, name: "x".into(), at: Timestamp::now() }).unwrap();
-        assert_eq!(me.trust(&vouched, true).unwrap(), None);
+        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), None);
         assert!(me.blocked.lift_certificate(fp(2)).unwrap());
         me.blocked
             .add(Blocked {
@@ -516,13 +554,13 @@ mod tests {
                 at: Timestamp::now(),
             })
             .unwrap();
-        assert_eq!(me.trust(&vouched, true).unwrap(), None);
+        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), None);
         assert_eq!(
-            me.trust(&caller(fp(2), Some(node("n3"))), true).unwrap(),
+            me.trust(&caller(fp(2), Some(node("n3"))), TailscaleSync::On).unwrap(),
             Some(Trust::Tailnet(NodeId("n3".into())))
         );
         assert_eq!(me.blocked.lift_node(&NodeId("n2".into())).unwrap().len(), 1);
-        assert_eq!(me.trust(&vouched, true).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
+        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
     }
 
     #[test]
@@ -552,6 +590,27 @@ mod tests {
         assert!(!reopened.blocked.blocks(fp(7), None).unwrap());
 
         fs::write(tmp.path().join(BLOCKED_FILE), "not json").unwrap();
-        assert!(reopened.trust(&caller(fp(5), Some(node("n5"))), true).is_err());
+        assert!(reopened.trust(&caller(fp(5), Some(node("n5"))), TailscaleSync::On).is_err());
+    }
+
+    #[test]
+    fn removing_a_device_seen_only_over_tailscale_blocks_its_node_and_a_code_pairing_lifts_the_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = Device::open(tmp.path()).unwrap();
+        let on = TailscaleSync::On;
+        let seen_as_n1 = |certificate| caller(certificate, Some(node("n1")));
+        assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), Some(Trust::Tailnet(NodeId("n1".into()))));
+
+        assert!(!me.remove(fp(1), Some(NodeId("n1".into())), "iphone").unwrap(), "it was never paired");
+        assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), None, "its certificate is blocked");
+        assert_eq!(me.trust(&seen_as_n1(fp(2)), on).unwrap(), None, "so is whatever else its node shows");
+        assert_eq!(me.trust(&caller(fp(2), Some(node("n2"))), on).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
+
+        let paired =
+            PairedDevice { fingerprint: fp(1), name: "iphone".into(), paired_at: Timestamp::now(), address: None };
+        pair_by_code(&me.paired, &me.blocked, paired).unwrap();
+        assert_eq!(me.blocked.list().unwrap(), []);
+        assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), Some(Trust::Code));
+        assert_eq!(me.trust(&seen_as_n1(fp(2)), on).unwrap(), Some(Trust::Tailnet(NodeId("n1".into()))));
     }
 }

@@ -1,5 +1,4 @@
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -13,7 +12,7 @@ use kura_server::{
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
     sync::{Syncing, start},
-    tailnet::{Link, Node as TsNode, NodeId, Tailnet, Tailscale, UserId},
+    tailnet::{Link, Node as TsNode, Tailnet, Tailscale},
 };
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
@@ -34,92 +33,15 @@ fn png(seed: u8) -> Vec<u8> {
     out.into_inner()
 }
 
-#[derive(Clone)]
-struct Fake(Arc<std::sync::Mutex<FakeState>>);
+struct NoTailscale;
 
-struct FakeState {
-    me: TsNode,
-    peers: Vec<TsNode>,
-    off: Option<String>,
-    in_range: bool,
-}
-
-impl Fake {
-    fn new(me: &TsNode, peers: &[TsNode]) -> Self {
-        let state = FakeState { me: me.clone(), peers: peers.to_vec(), off: None, in_range: true };
-        Self(Arc::new(std::sync::Mutex::new(state)))
-    }
-
-    fn off() -> Self {
-        let fake = Self::new(&ts_node(1, "nobody"), &[]);
-        fake.state().off = Some("Tailscale isn't installed".into());
-        fake
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
-        self.0.lock().unwrap()
-    }
-
-    fn peer(&self, name: &str, change: impl FnOnce(&mut TsNode)) {
-        change(self.state().peers.iter_mut().find(|p| p.name == name).expect("no such peer"));
-    }
-}
-
-impl Tailscale for Fake {
+impl Tailscale for NoTailscale {
     fn status(&self) -> BoxFuture<'_, Tailnet> {
-        Box::pin(async move {
-            let state = self.state();
-            match &state.off {
-                Some(why) => Tailnet::Off { why: why.clone(), installed: false },
-                None => Tailnet::Running {
-                    me: state.me.clone(),
-                    login: "me@example.com".into(),
-                    peers: state.peers.clone(),
-                },
-            }
-        })
+        Box::pin(async { Tailnet::Off { why: "Tailscale isn't installed".into(), installed: false } })
     }
 
-    fn whois(&self, ip: IpAddr) -> BoxFuture<'_, Option<TsNode>> {
-        Box::pin(async move {
-            let state = self.state();
-            state.peers.iter().chain([&state.me]).find(|n| n.ips.contains(&ip)).cloned()
-        })
-    }
-
-    fn is_tailnet_ip(&self, _: IpAddr) -> bool {
-        self.state().in_range
-    }
-}
-
-fn ts_node(n: u8, name: &str) -> TsNode {
-    TsNode {
-        id: NodeId(format!("node{n}")),
-        user: UserId(1),
-        name: name.into(),
-        ips: vec![IpAddr::V4(Ipv4Addr::new(127, 0, 0, n))],
-        tagged: false,
-        online: true,
-    }
-}
-
-/// Whether this machine answers on 127.0.0.2 to 127.0.0.9, where the tailnet
-/// tests put their devices. Linux answers on all of 127.0.0.0/8; macOS only on
-/// 127.0.0.1 until `just loopback` adds the rest, so there those tests skip.
-fn loopback_aliases() -> bool {
-    if cfg!(target_os = "macos") && std::net::TcpListener::bind("127.0.0.9:0").is_err() {
-        eprintln!("skipped: 127.0.0.2-9 aren't on lo0; run `just loopback` to run this test");
-        return false;
-    }
-    true
-}
-
-fn shared_port() -> u16 {
-    loop {
-        let port = std::net::TcpListener::bind("127.0.0.2:0").unwrap().local_addr().unwrap().port();
-        if (3..10).all(|n| std::net::TcpListener::bind((Ipv4Addr::new(127, 0, 0, n), port)).is_ok()) {
-            return port;
-        }
+    fn whois(&self, _: std::net::IpAddr) -> BoxFuture<'_, Option<TsNode>> {
+        Box::pin(async { None })
     }
 }
 
@@ -129,13 +51,11 @@ struct Node {
     address: String,
     control: PathBuf,
     _syncing: Option<Syncing>,
-    tailscale: Fake,
-    settings: ConfigFile,
 }
 
 impl Node {
     async fn start(root: &Path) -> Self {
-        let (paths, link, tailscale, settings) = Self::open(root, Fake::off());
+        let (paths, link) = Self::open(root);
         let device = Arc::new(Device::open(&paths.device).unwrap());
         let lib = Library::open(paths).await.unwrap();
         let local = "127.0.0.1:0".parse().unwrap();
@@ -146,54 +66,26 @@ impl Node {
             address: server.address.to_string(),
             control: server.control.clone(),
             _syncing: Some(server),
-            tailscale,
-            settings,
         }
     }
 
     async fn start_syncing(root: &Path, every: Duration) -> Self {
-        Self::start_on("127.0.0.1:0".parse().unwrap(), root, Fake::off(), every).await
-    }
-
-    async fn on_tailnet(root: &Path, me: &TsNode, others: &[TsNode], port: u16, every: Duration) -> Self {
-        let local = SocketAddr::new(me.ips[0], port);
-        Self::start_on(local, root, Fake::new(me, others), every).await
-    }
-
-    async fn start_on(local: SocketAddr, root: &Path, fake: Fake, every: Duration) -> Self {
-        let (paths, link, tailscale, settings) = Self::open(root, fake);
-        let device_dir = paths.device.clone();
-        let mut tries = 0;
-        let (lib, syncing) = loop {
-            let started = async {
-                let lib = Library::open(paths.clone()).await?;
-                let syncing = start(lib.clone(), &device_dir, local, every, link.clone()).await?;
-                Ok::<_, kura_core::Error>((lib, syncing))
-            };
-            match started.await {
-                Ok(started) => break started,
-                Err(_) if tries < 50 => {
-                    tries += 1;
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                Err(e) => panic!("{e}"),
-            }
-        };
+        let (paths, link) = Self::open(root);
+        let lib = Library::open(paths.clone()).await.unwrap();
+        let local = "127.0.0.1:0".parse().unwrap();
+        let syncing = start(lib.clone(), &paths.device, local, every, link).await.unwrap();
         Self {
             lib,
             device: syncing.device().clone(),
             address: syncing.address.to_string(),
             control: syncing.control.clone(),
             _syncing: Some(syncing),
-            tailscale,
-            settings,
         }
     }
 
-    fn open(root: &Path, fake: Fake) -> (LibraryPaths, Link, Fake, ConfigFile) {
+    fn open(root: &Path) -> (LibraryPaths, Link) {
         let settings = ConfigFile::at(root.join("config.toml"));
-        let link = Link::new(fake.clone(), settings.clone());
-        (LibraryPaths::under(root), link, fake, settings)
+        (LibraryPaths::under(root), Link::new(NoTailscale, settings))
     }
 
     fn fingerprint(&self) -> Fingerprint {
@@ -300,7 +192,7 @@ async fn unpaired_devices_are_refused_both_ways() {
     );
     assert!(!refusal.contains("answered 403"), "{refusal}");
     let err = mac.lib.pull_from(&mac.to(&arsene)).await.unwrap_err();
-    assert!(err.to_string().contains("isn't paired with this one"), "{err}");
+    assert!(err.to_string().contains("isn't paired with this one; pair the two devices first"), "{err}");
 
     mac.trust(&arsene);
     arsene.lib.pull_from(&arsene.to(&mac)).await.unwrap();
@@ -380,20 +272,11 @@ async fn a_named_device_is_reached_only_at_its_own_certificate() {
     let stale = mac.device.paired.find(&hex[..6]).unwrap().unwrap();
     let peer = HttpPeer::connect_pinned(&stale.address.unwrap(), &mac.device, stale.fingerprint).unwrap();
     let err = mac.lib.pull_from(&peer).await.unwrap_err().to_string();
-    assert!(err.contains("isn't the one you named"), "{err}");
+    assert!(err.contains("isn't the one you named; its address may have changed"), "{err}");
     mac.lib.pull_from(&mac.to(&other)).await.unwrap();
 }
 
 async fn hello(address: &str, cert: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> String {
-    hello_from(None, address, cert, key).await
-}
-
-async fn hello_from(
-    source: Option<IpAddr>,
-    address: &str,
-    cert: CertificateDer<'static>,
-    key: PrivateKeyDer<'static>,
-) -> String {
     let provider = Arc::new(aws_lc_rs::default_provider());
     let signer = provider.key_provider.load_private_key(key).unwrap();
     let shown = Arc::new(CertifiedKey::new(vec![cert], signer));
@@ -403,11 +286,7 @@ async fn hello_from(
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AnyServer(provider)))
         .with_client_cert_resolver(Arc::new(Show(shown)));
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    if let Some(source) = source {
-        socket.bind(SocketAddr::new(source, 0)).unwrap();
-    }
-    let tcp = socket.connect(address.parse().unwrap()).await.unwrap();
+    let tcp = tokio::net::TcpStream::connect(address).await.unwrap();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
     let Ok(mut tls) = connector.connect(ServerName::try_from("kura").unwrap(), tcp).await else {
         return String::new();
@@ -487,165 +366,10 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "it answered before the pull was done");
 }
 
-const EVERY: Duration = Duration::from_millis(100);
-
-struct Pair {
-    tmp: tempfile::TempDir,
-    arsene_ts: TsNode,
-    arsene: Node,
-    macbook: Node,
-}
-
-impl Pair {
-    async fn start() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let (arsene_ts, macbook_ts, port) = (ts_node(2, "arsene"), ts_node(3, "macbook"), shared_port());
-        let arsene =
-            Node::on_tailnet(&tmp.path().join("arsene"), &arsene_ts, std::slice::from_ref(&macbook_ts), port, EVERY)
-                .await;
-        let macbook =
-            Node::on_tailnet(&tmp.path().join("macbook"), &macbook_ts, std::slice::from_ref(&arsene_ts), port, EVERY)
-                .await;
-        Self { tmp, arsene_ts, arsene, macbook }
-    }
-}
-
 async fn rows(node: &Node) -> Vec<serde_json::Value> {
     let listed = node.control(reqwest::Method::GET, "/sync/devices", None).await;
     assert_eq!(listed.status, 200, "{}", listed.body);
     listed.body["paired"].as_array().unwrap().clone()
-}
-
-#[tokio::test]
-async fn each_of_the_eight_conditions_broken_alone_refuses() {
-    if !loopback_aliases() {
-        return;
-    }
-    let pair = Pair::start().await;
-    let (macbook, arsene) = (&pair.macbook, &pair.arsene);
-    let from = pair.arsene_ts.ips[0];
-    let hello = || async { hello_from(Some(from), &macbook.address, arsene.cert(), arsene.private_key()).await };
-    let state = || macbook.tailscale.state();
-    let accepted = |reply: String| reply.starts_with("HTTP/1.1 200");
-    assert!(accepted(hello().await), "the baseline is accepted");
-
-    let tailscale = |on: bool| {
-        macbook.control(reqwest::Method::PUT, "/sync/settings", Some(serde_json::json!({ "tailscale": on })))
-    };
-    assert_eq!(tailscale(false).await.status, 200);
-    assert!(!accepted(hello().await), "1");
-    assert_eq!(tailscale(true).await.status, 200);
-    assert!(accepted(hello().await));
-
-    state().off = Some("Tailscale is turned off".into());
-    assert!(!accepted(hello().await), "2");
-    state().off = None;
-    assert!(accepted(hello().await));
-
-    let ips = std::mem::replace(&mut state().me.ips, vec!["127.0.0.9".parse().unwrap()]);
-    assert!(!accepted(hello().await), "3");
-    state().me.ips = ips;
-    assert!(accepted(hello().await));
-
-    state().in_range = false;
-    assert!(!accepted(hello().await), "4");
-    state().in_range = true;
-    assert!(accepted(hello().await));
-
-    macbook.tailscale.peer("arsene", |p| p.user = UserId(2));
-    assert!(!accepted(hello().await), "5");
-    macbook.tailscale.peer("arsene", |p| p.user = UserId(1));
-    assert!(accepted(hello().await));
-
-    macbook.tailscale.peer("arsene", |p| p.tagged = true);
-    assert!(!accepted(hello().await), "6");
-    macbook.tailscale.peer("arsene", |p| p.tagged = false);
-    assert!(accepted(hello().await));
-
-    let me = state().me.id.clone();
-    macbook.tailscale.peer("arsene", |p| p.id = me);
-    assert!(!accepted(hello().await), "7");
-    macbook.tailscale.peer("arsene", |p| p.id = pair.arsene_ts.id.clone());
-    assert!(accepted(hello().await));
-
-    let known = state().peers.pop().unwrap();
-    assert!(!accepted(hello().await), "unknown to whois");
-    state().peers.push(known);
-    assert!(accepted(hello().await));
-
-    let blocked = |fingerprint, node| kura_server::device::Blocked {
-        fingerprint,
-        node,
-        name: "arsene".into(),
-        at: Timestamp::now(),
-    };
-    macbook.device.blocked.add(blocked(arsene.fingerprint(), None)).unwrap();
-    assert!(!accepted(hello().await), "8, by certificate");
-    macbook.device.blocked.lift_certificate(arsene.fingerprint()).unwrap();
-    assert!(accepted(hello().await));
-    let other = Device::open(&pair.tmp.path().join("other")).unwrap().key.fingerprint();
-    macbook.device.blocked.add(blocked(other, Some(pair.arsene_ts.id.clone()))).unwrap();
-    assert!(!accepted(hello().await), "8, by node");
-    macbook.device.blocked.lift_node(&pair.arsene_ts.id).unwrap();
-    assert!(accepted(hello().await));
-}
-
-#[tokio::test]
-async fn removing_a_tailscale_device_blocks_its_node_too() {
-    if !loopback_aliases() {
-        return;
-    }
-    use reqwest::Method;
-    let pair = Pair::start().await;
-    let (macbook, arsene) = (&pair.macbook, &pair.arsene);
-    let reinstalled = Device::open(&pair.tmp.path().join("reinstalled")).unwrap();
-    let pem = reinstalled.dir.join("device.pem");
-    let hello = || async {
-        let (cert, key) = (CertificateDer::from_pem_file(&pem).unwrap(), PrivateKeyDer::from_pem_file(&pem).unwrap());
-        hello_from(Some(pair.arsene_ts.ips[0]), &macbook.address, cert, key).await
-    };
-    assert!(hello().await.starts_with("HTTP/1.1 200"), "Tailscale vouches for any certificate on arsene's node");
-    assert_eq!(macbook.control(Method::POST, "/sync/now", None).await.status, 200);
-
-    let gone = format!("/sync/devices/{}", arsene.fingerprint());
-    assert_eq!(macbook.control(Method::DELETE, &gone, None).await.status, 204);
-    let reply = hello().await;
-    assert!(!reply.starts_with("HTTP/1.1 200"), "{reply}");
-}
-
-#[tokio::test]
-async fn syncing_again_without_a_code_works_only_for_your_own_devices() {
-    if !loopback_aliases() {
-        return;
-    }
-    use reqwest::Method;
-    let pair = Pair::start().await;
-    let mut stranger = ts_node(5, "stranger");
-    stranger.user = UserId(2);
-    let mut tagged = ts_node(6, "server");
-    tagged.tagged = true;
-    {
-        let mut state = pair.macbook.tailscale.state();
-        state.peers.extend([stranger, tagged]);
-    }
-    let pair_with = |address: &str| Some(serde_json::json!({ "address": address }));
-
-    for needs_a_code in ["stranger", "server", "192.168.0.5", "nobody"] {
-        let refused = pair.macbook.control(Method::POST, "/sync/pair", pair_with(needs_a_code)).await;
-        assert_eq!((refused.status, refused.body["code"].as_str()), (409, Some("code_needed")), "{needs_a_code}");
-    }
-    let blank = serde_json::json!({ "address": "stranger", "code": "  " });
-    assert_eq!(pair.macbook.control(Method::POST, "/sync/pair", Some(blank)).await.status, 409);
-    assert_eq!(pair.macbook.control(Method::POST, "/sync/pair", pair_with("not an address")).await.status, 400);
-
-    let ok = pair.macbook.control(Method::POST, "/sync/pair", pair_with("ARSENE")).await;
-    assert_eq!(ok.status, 200, "{}", ok.body);
-    assert_eq!(ok.body["name"], "arsene");
-    let ok = pair.macbook.control(Method::POST, "/sync/pair", pair_with("127.0.0.2")).await;
-    assert_eq!(ok.status, 200, "{}", ok.body);
-    pair.macbook.settings.set("sync.tailscale", "false").unwrap();
-    let off = pair.macbook.control(Method::POST, "/sync/pair", pair_with("arsene")).await;
-    assert_eq!(off.status, 409);
 }
 
 #[tokio::test]

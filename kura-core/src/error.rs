@@ -29,6 +29,12 @@ pub enum Error {
     #[error("sync failed: {0}")]
     Sync(String),
 
+    /// The other device refused a pull because the two hold different edits from the
+    /// same device, after one was restored from a backup or copied. Unlike
+    /// [`Error::Sync`], a retry that claims less of that device's history can succeed.
+    #[error("sync failed: {0}")]
+    HistoryDiverged(String),
+
     /// The other device couldn't be connected to at all: nothing is listening
     /// at its address, or the network is down. Unlike [`Error::Sync`], looking
     /// for it elsewhere might help.
@@ -74,7 +80,7 @@ impl Error {
             Self::UnsupportedMedia => ErrorKind::Unsupported,
             Self::TooLarge { .. } => ErrorKind::TooLarge,
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => ErrorKind::Forbidden,
-            Self::Fetch { .. } | Self::Sync(_) | Self::Unreachable(_) => ErrorKind::Upstream,
+            Self::Fetch { .. } | Self::Sync(_) | Self::HistoryDiverged(_) | Self::Unreachable(_) => ErrorKind::Upstream,
             Self::LibraryInUse => ErrorKind::Busy,
             Self::Setup(_) | Self::Internal(_) => ErrorKind::Internal,
         }
@@ -95,6 +101,7 @@ impl Error {
             Self::Fetch { reason: FetchFailure::Forbidden, .. } => "fetch_forbidden",
             Self::Fetch { .. } => "fetch_failed",
             Self::Sync(_) | Self::Unreachable(_) => "sync_failed",
+            Self::HistoryDiverged(_) => "history_diverged",
             Self::Refused { .. } => "refused",
             Self::LibraryInUse => "library_in_use",
             Self::Setup(_) | Self::Internal(_) => "internal",

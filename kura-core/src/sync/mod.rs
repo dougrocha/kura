@@ -10,7 +10,7 @@ use scuttle_sync::{Op, ReplicaId, VersionVector};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-pub(crate) use doc::{CaptionValue, Edit, ImageDoc};
+pub(crate) use doc::{CaptionValue, Edit, ImageDoc, SafeExtension};
 pub(crate) use marker::Marks;
 pub(crate) use record::record_local;
 

@@ -15,7 +15,7 @@ use crate::error::blocking;
 
 const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 
-const OFF_FOR: Duration = Duration::from_secs(30);
+const OFF_CACHE_TTL: Duration = Duration::from_secs(30);
 
 const CLI_PATHS: [&str; 4] = [
     "/usr/bin/tailscale",
@@ -62,10 +62,6 @@ pub trait Tailscale: Send + Sync + 'static {
     fn status(&self) -> BoxFuture<'_, Tailnet>;
 
     fn whois(&self, ip: IpAddr) -> BoxFuture<'_, Option<Node>>;
-
-    fn is_tailnet_ip(&self, ip: IpAddr) -> bool {
-        in_tailnet_range(ip)
-    }
 }
 
 /// 100.64.0.0/10 and fd7a:115c:a1e0::/48, where Tailscale assigns addresses.
@@ -80,12 +76,18 @@ pub(crate) fn is_mine(me: &Node, node: &Node) -> bool {
     node.user == me.user && !node.tagged && node.id != me.id
 }
 
-pub(crate) fn route(me: &Node, node: &Node, port: u16) -> Option<(SocketAddr, IpAddr)> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub(crate) remote: SocketAddr,
+    pub(crate) local: IpAddr,
+}
+
+pub(crate) fn route(me: &Node, node: &Node, port: u16) -> Option<Route> {
     let mut theirs: Vec<IpAddr> = node.ips.clone();
     theirs.sort_by_key(IpAddr::is_ipv6);
     theirs.iter().find_map(|them| {
         let ours = me.ips.iter().find(|ip| ip.is_ipv4() == them.is_ipv4())?;
-        Some((SocketAddr::new(*them, port), *ours))
+        Some(Route { remote: SocketAddr::new(*them, port), local: *ours })
     })
 }
 
@@ -96,6 +98,78 @@ pub(crate) fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
         Some(ip) => node.ips.contains(&ip),
         None => node.name.eq_ignore_ascii_case(host.split('.').next().unwrap_or_default()),
     })
+}
+
+/// Whether `sync.tailscale` was on when it was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TailscaleSync {
+    On,
+    Off,
+}
+
+impl From<bool> for TailscaleSync {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
+/// A node Tailscale vouches for as another of this user's devices. Whether the
+/// user removed it is not looked at yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Vouched(Node);
+
+impl Vouched {
+    pub(crate) fn node(&self) -> &Node {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn vouched(node: Node) -> Vouched {
+    Vouched(node)
+}
+
+/// Where a connection came in and where from, as canonical addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Arrival {
+    local: IpAddr,
+    caller: IpAddr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    CallerNotOnTailnet,
+    SettingOff,
+    TailscaleOff,
+    ArrivedOffTailnet,
+    UnknownToTailscale,
+    NotMine,
+}
+
+impl Arrival {
+    pub(crate) fn new(local: SocketAddr, caller: SocketAddr) -> Self {
+        Self { local: local.ip().to_canonical(), caller: caller.ip().to_canonical() }
+    }
+
+    fn caller_is_on_tailnet(&self) -> Result<(), Refusal> {
+        in_tailnet_range(self.caller).then_some(()).ok_or(Refusal::CallerNotOnTailnet)
+    }
+
+    fn came_in_on_my_address(&self, tailnet: Tailnet) -> Result<Node, Refusal> {
+        let Tailnet::Running { me, .. } = tailnet else { return Err(Refusal::TailscaleOff) };
+        if me.ips.iter().any(|ip| ip.to_canonical() == self.local) { Ok(me) } else { Err(Refusal::ArrivedOffTailnet) }
+    }
+
+    fn caller_is_my_node(&self, me: &Node, whois: Option<Node>) -> Result<Vouched, Refusal> {
+        let node = whois.ok_or(Refusal::UnknownToTailscale)?;
+        if is_mine(me, &node) { Ok(Vouched(node)) } else { Err(Refusal::NotMine) }
+    }
+}
+
+/// The device of this user's that `host` names, and how to dial it on `port`.
+pub(crate) fn own_device<'a>(me: &Node, peers: &'a [Node], host: &str, port: u16) -> Option<(&'a Node, Route)> {
+    let node = find_peer(peers, host).filter(|node| is_mine(me, node))?;
+    Some((node, route(me, node, port)?))
 }
 
 #[derive(Clone)]
@@ -127,7 +201,7 @@ impl Link {
         }
     }
 
-    pub(crate) async fn is_enabled(&self) -> bool {
+    pub(crate) async fn enabled_off_thread(&self) -> bool {
         let link = self.clone();
         blocking(move || Ok::<_, kura_core::Error>(link.enabled())).await.unwrap_or(false)
     }
@@ -140,24 +214,25 @@ impl Link {
         self.backend.status().await
     }
 
-    pub(crate) async fn vouch(&self, local: SocketAddr, peer: SocketAddr) -> Option<Node> {
-        if !self.backend.is_tailnet_ip(peer.ip()) || !self.is_enabled().await {
-            return None;
+    pub(crate) async fn vouch(&self, arrival: Arrival) -> Result<Vouched, Refusal> {
+        arrival.caller_is_on_tailnet()?;
+        if !self.enabled_off_thread().await {
+            return Err(Refusal::SettingOff);
         }
-        let Tailnet::Running { me, .. } = self.backend.status().await else { return None };
-        let local = local.ip().to_canonical();
-        if !me.ips.iter().any(|ip| ip.to_canonical() == local) {
-            return None;
-        }
-        let node = self.backend.whois(peer.ip().to_canonical()).await?;
-        is_mine(&me, &node).then_some(node)
+        let me = arrival.came_in_on_my_address(self.backend.status().await)?;
+        arrival.caller_is_my_node(&me, self.backend.whois(arrival.caller).await)
     }
 }
 
 struct Cli {
     paths: Vec<PathBuf>,
     timeout: Duration,
-    off: Mutex<Option<(Instant, Tailnet)>>,
+    cached_off: Mutex<Option<(Instant, Tailnet)>>,
+}
+
+enum Unanswered {
+    NotInstalled,
+    DidntAnswer,
 }
 
 impl Default for Cli {
@@ -168,11 +243,12 @@ impl Default for Cli {
 
 impl Cli {
     fn at(paths: Vec<PathBuf>, timeout: Duration) -> Self {
-        Self { paths, timeout, off: Mutex::new(None) }
+        Self { paths, timeout, cached_off: Mutex::new(None) }
     }
 
-    async fn run(&self, args: &[&str]) -> Result<String, bool> {
-        let mut found = false;
+    #[allow(clippy::disallowed_methods)]
+    async fn run(&self, args: &[&str]) -> Result<String, Unanswered> {
+        let mut unanswered = Unanswered::NotInstalled;
         for path in &self.paths {
             if path.is_absolute() && !path.exists() {
                 continue;
@@ -182,21 +258,23 @@ impl Cli {
             command.args(args).env("TAILSCALE_BE_CLI", "1").stdin(Stdio::null()).stderr(Stdio::null());
             command.stdout(Stdio::piped()).kill_on_drop(true);
             let Ok(child) = command.spawn() else { continue };
-            found = true;
+            unanswered = Unanswered::DidntAnswer;
             if let Ok(Ok(output)) = tokio::time::timeout(self.timeout, child.wait_with_output()).await
                 && output.status.success()
             {
                 return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
             }
         }
-        Err(found)
+        Err(unanswered)
     }
 
     async fn ask_status(&self) -> Tailnet {
         match self.run(&["status", "--json"]).await {
             Ok(json) => parse_status(&json),
-            Err(true) => Tailnet::Off { why: "Tailscale didn't answer".to_owned(), installed: true },
-            Err(false) => Tailnet::Off { why: "Tailscale isn't installed".to_owned(), installed: false },
+            Err(Unanswered::DidntAnswer) => Tailnet::Off { why: "Tailscale didn't answer".to_owned(), installed: true },
+            Err(Unanswered::NotInstalled) => {
+                Tailnet::Off { why: "Tailscale isn't installed".to_owned(), installed: false }
+            }
         }
     }
 }
@@ -204,14 +282,14 @@ impl Cli {
 impl Tailscale for Cli {
     fn status(&self) -> BoxFuture<'_, Tailnet> {
         Box::pin(async move {
-            let recent = self.off.lock().expect("no panics while held").clone();
+            let recent = self.cached_off.lock().expect("no panics while held").clone();
             if let Some((at, off)) = recent
-                && at.elapsed() < OFF_FOR
+                && at.elapsed() < OFF_CACHE_TTL
             {
                 return off;
             }
             let state = self.ask_status().await;
-            *self.off.lock().expect("no panics while held") =
+            *self.cached_off.lock().expect("no panics while held") =
                 matches!(state, Tailnet::Off { .. }).then(|| (Instant::now(), state.clone()));
             state
         })
@@ -337,7 +415,16 @@ fn parse_whois(json: &str) -> Option<Node> {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        net::Ipv4Addr,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
     use super::*;
+    use crate::{
+        device::{Blocked, Device, Fingerprint, Trust},
+        tls::Caller,
+    };
 
     #[test]
     fn the_tailnet_ranges_are_only_the_cgnat_block_and_tailscales_ula() {
@@ -408,18 +495,193 @@ mod tests {
             assert_eq!(found(host), None, "{host}");
         }
         let macbook = find_peer(&peers, "douglass-macbook-pro").unwrap();
-        let (remote, local) = route(&me, macbook, 17879).unwrap();
+        let Route { remote, local } = route(&me, macbook, 17879).unwrap();
         assert_eq!(
             (remote.to_string().as_str(), local.to_string().as_str()),
             ("100.103.130.84:17879", "100.122.236.77")
         );
         let v6_only = Node { ips: vec!["fd7a:115c:a1e0::382f:8255".parse().unwrap()], ..macbook.clone() };
-        let (remote, local) = route(&me, &v6_only, 7879).unwrap();
+        let Route { remote, local } = route(&me, &v6_only, 7879).unwrap();
         assert_eq!(
             (remote.to_string().as_str(), local.to_string().as_str()),
             ("[fd7a:115c:a1e0::382f:8255]:7879", "fd7a:115c:a1e0::112f:ec4f")
         );
         assert_eq!(route(&me, &Node { ips: vec![], ..macbook.clone() }, 7879), None);
+    }
+
+    #[test]
+    fn only_a_device_of_mine_that_has_a_route_is_found_to_pair_without_a_code() {
+        let Tailnet::Running { me, peers, .. } = parse_status(STATUS) else { panic!("not running") };
+        let macbook = find_peer(&peers, "douglass-macbook-pro").unwrap().clone();
+        let found = |peers: &[Node], host: &str| {
+            own_device(&me, peers, host, 7879).map(|(node, route)| (node.name.clone(), route.remote.to_string()))
+        };
+        let own = |name: &str, address: &str| Some((name.to_owned(), address.to_owned()));
+        assert_eq!(found(&peers, "DOUGLASS-MACBOOK-PRO"), own("douglass-macbook-pro", "100.103.130.84:7879"));
+        assert_eq!(found(&peers, "100.103.130.84"), own("douglass-macbook-pro", "100.103.130.84:7879"));
+        for host in ["nobody", "192.168.0.5"] {
+            assert_eq!(found(&peers, host), None, "{host}");
+        }
+        let other_user = Node { user: UserId(2), ..macbook.clone() };
+        let tagged = Node { tagged: true, ..macbook.clone() };
+        let no_address = Node { ips: vec![], ..macbook.clone() };
+        for peer in [other_user, tagged, no_address] {
+            assert_eq!(found(&[peer], "douglass-macbook-pro"), None);
+        }
+    }
+
+    struct Scripted {
+        tailnet: Tailnet,
+        whois: Option<Node>,
+        runs: Arc<AtomicUsize>,
+    }
+
+    impl Tailscale for Scripted {
+        fn status(&self) -> BoxFuture<'_, Tailnet> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { self.tailnet.clone() })
+        }
+
+        fn whois(&self, _: IpAddr) -> BoxFuture<'_, Option<Node>> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { self.whois.clone() })
+        }
+    }
+
+    struct Scene {
+        me: Node,
+        caller: Node,
+        local: IpAddr,
+        peer: IpAddr,
+        running: bool,
+        setting: bool,
+        whois_knows_the_caller: bool,
+        blocked: Vec<Blocked>,
+    }
+
+    struct Decision {
+        vouch: Result<Vouched, Refusal>,
+        trust: Option<Trust>,
+        tailscale_runs: usize,
+    }
+
+    fn fp(n: u8) -> Fingerprint {
+        format!("{n:02x}").repeat(32).parse().unwrap()
+    }
+
+    impl Scene {
+        fn all_conditions_met() -> Self {
+            let node = |n: u8, name: &str| Node {
+                id: NodeId(name.into()),
+                user: UserId(1),
+                name: name.into(),
+                ips: vec![Ipv4Addr::new(100, 64, 0, n).into()],
+                tagged: false,
+                online: true,
+            };
+            let (me, caller) = (node(3, "macbook"), node(2, "arsene"));
+            Self {
+                local: me.ips[0],
+                peer: caller.ips[0],
+                me,
+                caller,
+                running: true,
+                setting: true,
+                whois_knows_the_caller: true,
+                blocked: Vec::new(),
+            }
+        }
+
+        fn blocked(&self, fingerprint: Fingerprint, node: Option<NodeId>) -> Blocked {
+            Blocked { fingerprint, node, name: "arsene".into(), at: jiff::Timestamp::now() }
+        }
+
+        async fn decide(&self) -> Decision {
+            let tmp = tempfile::tempdir().unwrap();
+            let device = Device::open(tmp.path()).unwrap();
+            let tailnet = match self.running {
+                true => Tailnet::Running {
+                    me: self.me.clone(),
+                    login: "me@example.com".into(),
+                    peers: vec![self.caller.clone()],
+                },
+                false => Tailnet::Off { why: "Tailscale is turned off".into(), installed: true },
+            };
+            let runs = Arc::new(AtomicUsize::new(0));
+            let backend = Scripted {
+                tailnet,
+                whois: self.whois_knows_the_caller.then(|| self.caller.clone()),
+                runs: runs.clone(),
+            };
+            let link = Link::new(backend, ConfigFile::at(tmp.path().join("config.toml")));
+            link.set_enabled(self.setting).unwrap();
+            for blocked in &self.blocked {
+                device.blocked.add(blocked.clone()).unwrap();
+            }
+            let address = SocketAddr::new(self.peer, 51000);
+            let vouch = link.vouch(Arrival::new(SocketAddr::new(self.local, 7879), address)).await;
+            let caller = Caller { fingerprint: fp(2), address, vouched: vouch.clone().ok() };
+            let trust = device.trust(&caller, link.enabled().into()).unwrap();
+            Decision { vouch, trust, tailscale_runs: runs.load(Ordering::SeqCst) }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_of_mine_is_trusted_over_tailscale_when_all_eight_conditions_hold() {
+        let scene = Scene::all_conditions_met();
+        let decision = scene.decide().await;
+        assert_eq!(decision.vouch, Ok(Vouched(scene.caller.clone())));
+        assert_eq!(decision.trust, Some(Trust::Tailnet(scene.caller.id.clone())));
+        assert_eq!(decision.tailscale_runs, 2);
+
+        let mapped =
+            Scene { local: "::ffff:100.64.0.3".parse().unwrap(), peer: "::ffff:100.64.0.2".parse().unwrap(), ..scene };
+        assert_eq!(mapped.decide().await.trust, Some(Trust::Tailnet(mapped.caller.id.clone())));
+    }
+
+    #[tokio::test]
+    async fn each_of_the_eight_conditions_broken_alone_refuses() {
+        type Break = fn(&mut Scene);
+        let cases: [(&str, Break, Option<Refusal>, usize); 10] = [
+            ("1 sync.tailscale is off", |s| s.setting = false, Some(Refusal::SettingOff), 0),
+            ("2 Tailscale isn't running", |s| s.running = false, Some(Refusal::TailscaleOff), 1),
+            (
+                "3 it came in on an address that isn't this node's",
+                |s| s.local = "192.168.0.5".parse().unwrap(),
+                Some(Refusal::ArrivedOffTailnet),
+                1,
+            ),
+            (
+                "4 the caller isn't on the tailnet",
+                |s| s.peer = "192.168.0.9".parse().unwrap(),
+                Some(Refusal::CallerNotOnTailnet),
+                0,
+            ),
+            ("5 another user's node", |s| s.caller.user = UserId(2), Some(Refusal::NotMine), 2),
+            ("6 a tagged node", |s| s.caller.tagged = true, Some(Refusal::NotMine), 2),
+            ("7 this node itself", |s| s.caller.id = s.me.id.clone(), Some(Refusal::NotMine), 2),
+            (
+                "whois doesn't know the caller",
+                |s| s.whois_knows_the_caller = false,
+                Some(Refusal::UnknownToTailscale),
+                2,
+            ),
+            ("8 its certificate was removed", |s| s.blocked = vec![s.blocked(fp(2), None)], None, 2),
+            (
+                "8 its node was removed, whatever certificate removed it",
+                |s| s.blocked = vec![s.blocked(fp(9), Some(s.caller.id.clone()))],
+                None,
+                2,
+            ),
+        ];
+        for (broken, breakage, refusal, tailscale_runs) in cases {
+            let mut scene = Scene::all_conditions_met();
+            breakage(&mut scene);
+            let decision = scene.decide().await;
+            assert_eq!(decision.trust, None, "{broken}");
+            assert_eq!(decision.vouch.err(), refusal, "{broken}");
+            assert_eq!(decision.tailscale_runs, tailscale_runs, "{broken}");
+        }
     }
 
     #[test]

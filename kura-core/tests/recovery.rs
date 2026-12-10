@@ -50,7 +50,14 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-async fn restore_scenario(b_trims: bool, backlog: usize) -> (Vec<String>, Vec<String>, (bool, usize)) {
+struct Restored {
+    restored_names: Vec<String>,
+    peer_names: Vec<String>,
+    reborn: bool,
+    reasserted: usize,
+}
+
+async fn restore_scenario(b_trims: bool, backlog: usize) -> Restored {
     let tmp = tempfile::tempdir().unwrap();
     let live = tmp.path().join("a");
     let backup = tmp.path().join("backup");
@@ -90,23 +97,30 @@ async fn restore_scenario(b_trims: bool, backlog: usize) -> (Vec<String>, Vec<St
     let report = a.pull_from(&b).await.unwrap();
     b.pull_from(&a).await.unwrap();
     a.pull_from(&b).await.unwrap();
-    (names(&a).await, names(&b).await, (report.reborn, report.reasserted))
+    Restored {
+        restored_names: names(&a).await,
+        peer_names: names(&b).await,
+        reborn: report.reborn,
+        reasserted: report.reasserted,
+    }
 }
 
 #[tokio::test]
 async fn a_restore_against_a_trimmed_peer_keeps_the_later_rename() {
-    let (a, b, reborn) = restore_scenario(true, 0).await;
-    assert_eq!(reborn, (true, 1));
-    assert_eq!(a, ["tabby"]);
-    assert_eq!(b, ["tabby"]);
+    let outcome = restore_scenario(true, 0).await;
+    assert!(outcome.reborn);
+    assert_eq!(outcome.reasserted, 1);
+    assert_eq!(outcome.restored_names, ["tabby"]);
+    assert_eq!(outcome.peer_names, ["tabby"]);
 }
 
 #[tokio::test]
 async fn a_restore_against_a_big_backlog_keeps_the_later_rename() {
-    let (a, b, reborn) = restore_scenario(false, 21).await;
-    assert_eq!(reborn, (true, 0), "nothing written since the restore, nothing to re-send");
-    assert_eq!(a.iter().filter(|n| *n == "tabby").count(), 1);
-    assert_eq!(b.iter().filter(|n| *n == "tabby").count(), 1);
+    let outcome = restore_scenario(false, 21).await;
+    assert!(outcome.reborn);
+    assert_eq!(outcome.reasserted, 0, "nothing written since the restore, nothing to re-send");
+    assert_eq!(outcome.restored_names.iter().filter(|n| *n == "tabby").count(), 1);
+    assert_eq!(outcome.peer_names.iter().filter(|n| *n == "tabby").count(), 1);
 }
 
 struct Stuck<'a>(&'a Library, AtomicUsize);
@@ -130,7 +144,6 @@ async fn a_peer_that_never_completes_is_an_error() {
     let b = open(&tmp.path().join("b")).await;
     add(&b, 1, "cat").await;
     let stuck = Stuck(&b, AtomicUsize::new(0));
-    let _t = std::time::Instant::now();
     let r = a.pull_from(&stuck).await;
     assert!(r.is_err(), "a peer that never completes and never sends ops should be an error, not success");
 }
@@ -173,7 +186,6 @@ async fn two_pulls_recovering_at_once_rebirth_once() {
     std::fs::remove_dir_all(&live).unwrap();
     copy_dir(&tmp.path().join("backup"), &live);
     let a = open(&live).await;
-    let _original = a.sync_status().await.unwrap().replica;
     let _ = a.tag(cat.hash(), &[tag("after-restore")]).await.unwrap();
 
     let hook = Hook { inner: &b, me: &a, fired: AtomicUsize::new(0), r1: Default::default() };
@@ -249,7 +261,6 @@ async fn a_pull_cut_off_halfway_recovers() {
     let r = a.pull_from(&flaky).await;
     assert!(r.is_err());
     assert_every_row_has_its_file(&a).await;
-    let _held = a.sync_status().await.unwrap().ops_held;
     a.pull_from(&b).await.unwrap();
     assert_every_row_has_its_file(&a).await;
     assert_eq!(a.sync_status().await.unwrap().vector, b.sync_status().await.unwrap().vector);
