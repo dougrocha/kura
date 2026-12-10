@@ -4,8 +4,8 @@ use std::path::Path;
 
 use common::copy_dir;
 use kura_core::{
-    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Source, Timestamp,
-    VersionVector,
+    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Op, Peer, PullReply, RawEdit, Source,
+    Timestamp, VersionVector,
 };
 use serde_json::{Value, json};
 
@@ -221,4 +221,127 @@ async fn serving_a_pull_works_while_another_connection_holds_the_write_lock() {
         .expect("serving a pull waited for the write lock");
     assert!(matches!(reply, PullReply::Ops { ref ops, .. } if ops.len() == 1));
     sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_snapshot_that_fails_to_apply_leaves_no_files_behind() {
+    use sqlx::{Connection, SqliteConnection};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = trimmed_with_one_image(tmp.path()).await;
+    let mine = open(&tmp.path().join("mine")).await;
+
+    let db = format!("sqlite://{}", tmp.path().join("mine/data/kura.db").display());
+    let mut conn = SqliteConnection::connect(&db).await.unwrap();
+    sqlx::query("CREATE TRIGGER refuse_images BEFORE INSERT ON images BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+
+    assert!(mine.pull_from(&theirs).await.is_err());
+    assert!(names(&mine).await.is_empty());
+    let found = mine.check().await.unwrap();
+    assert!(found.orphan_files.is_empty(), "{:?}", found.orphan_files);
+}
+
+async fn open_paging(root: &Path, pull_page: usize) -> Library {
+    let limits = Limits { pull_page, ..common::quick() };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
+
+async fn theirs_with(tmp: &Path, images: u8) -> Library {
+    let theirs = open(&tmp.join("theirs")).await;
+    for seed in 0..images {
+        let _ = add(&theirs, seed, &format!("image-{seed}")).await;
+    }
+    theirs
+}
+
+#[tokio::test]
+async fn a_pull_of_many_pages_applies_every_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = theirs_with(tmp.path(), 5).await;
+    let mine = open_paging(&tmp.path().join("mine"), 2).await;
+
+    let report = mine.pull_from(&theirs).await.unwrap();
+    assert_eq!(report.applied, 5);
+    assert_eq!(mine.sync_status().await.unwrap().vector, theirs.sync_status().await.unwrap().vector);
+    assert_eq!(names(&mine).await.len(), 5);
+}
+
+struct Tamper<'a> {
+    inner: &'a Library,
+    ops: fn(&mut Vec<Op<RawEdit>>),
+}
+
+impl Peer for Tamper<'_> {
+    async fn hello(&self) -> kura_core::Result<Hello> {
+        self.inner.hello().await
+    }
+
+    async fn pull(&self, have: &VersionVector, limit: usize) -> kura_core::Result<PullReply> {
+        let mut reply = self.inner.pull(have, limit).await?;
+        if let PullReply::Ops { ops, .. } = &mut reply {
+            (self.ops)(ops);
+        }
+        Ok(reply)
+    }
+
+    async fn file(&self, hash: &ImageHash) -> kura_core::Result<Option<Source>> {
+        self.inner.file(hash).await
+    }
+}
+
+#[tokio::test]
+async fn an_op_that_breaks_the_chain_on_a_later_page_is_refused_and_keeps_the_pages_before_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = theirs_with(tmp.path(), 5).await;
+    let mine = open_paging(&tmp.path().join("mine"), 2).await;
+    let liar = Tamper {
+        inner: &theirs,
+        ops: |ops| {
+            for op in ops.iter_mut().filter(|op| op.seq == 3) {
+                op.prev = op.hash();
+            }
+        },
+    };
+
+    let err = mine.pull_from(&liar).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
+    assert_eq!(mine.sync_status().await.unwrap().ops_held, 2, "the first page was kept, the second refused whole");
+    assert_eq!(names(&mine).await.len(), 2);
+
+    mine.pull_from(&theirs).await.unwrap();
+    assert_eq!(mine.sync_status().await.unwrap().vector, theirs.sync_status().await.unwrap().vector);
+}
+
+#[tokio::test]
+async fn an_op_sent_again_with_other_contents_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = theirs_with(tmp.path(), 2).await;
+    let mine = open_paging(&tmp.path().join("mine"), 2).await;
+    mine.pull_from(&theirs).await.unwrap();
+    let _ = add(&theirs, 9, "third").await;
+
+    let liar = Tamper { inner: &theirs, ops: |ops| ops[0].seq = 1 };
+    let err = mine.pull_from(&liar).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
+    assert_eq!(mine.sync_status().await.unwrap().ops_held, 2);
+}
+
+#[tokio::test]
+async fn an_op_that_skips_ahead_of_the_log_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = theirs_with(tmp.path(), 3).await;
+    let mine = open_paging(&tmp.path().join("mine"), 2).await;
+    let liar = Tamper {
+        inner: &theirs,
+        ops: |ops| {
+            ops.remove(0);
+        },
+    };
+
+    let err = mine.pull_from(&liar).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
+    assert_eq!(mine.sync_status().await.unwrap().ops_held, 0);
 }

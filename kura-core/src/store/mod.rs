@@ -4,7 +4,7 @@ pub(crate) mod upgrade;
 
 use std::{
     path::Path,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicUsize},
 };
 
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
@@ -28,6 +28,7 @@ pub(crate) struct Store {
     notifier: Notifier,
     path: std::path::PathBuf,
     marks: Marks,
+    log_loads: Arc<AtomicUsize>,
 }
 
 pub(crate) struct ChangeBatch {
@@ -160,7 +161,7 @@ impl Store {
             .foreign_keys(true)
             .busy_timeout(std::time::Duration::from_secs(10));
         let pool = SqlitePool::connect_with(options).await.internal("opening database")?;
-        Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf(), marks })
+        Ok(Self { pool, notifier: Notifier::new(), path: db_path.to_path_buf(), marks, log_loads: Arc::default() })
     }
 
     pub(crate) async fn backup_once(&self, suffix: &str, layout: &files::Layout) -> Result<()> {
@@ -185,6 +186,11 @@ impl Store {
         });
         let _ = std::fs::remove_file(&partial);
         linked
+    }
+
+    #[cfg(test)]
+    pub(crate) fn log_loads(&self) -> usize {
+        self.log_loads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn pool(&self) -> &SqlitePool {
@@ -223,7 +229,13 @@ impl Store {
     }
 
     fn wrap(&self, tx: Transaction<'static, Sqlite>) -> Tx {
-        Tx { tx, notifier: self.notifier.clone(), marks: self.marks.clone(), mark_on_commit: None }
+        Tx {
+            tx,
+            notifier: self.notifier.clone(),
+            marks: self.marks.clone(),
+            mark_on_commit: None,
+            log_loads: self.log_loads.clone(),
+        }
     }
 
     pub(crate) async fn changes_after(&self, after: u64, limit: i64) -> Result<ChangeBatch> {
@@ -303,6 +315,7 @@ pub(crate) struct Tx {
     notifier: Notifier,
     marks: Marks,
     mark_on_commit: Option<(ReplicaId, u64)>,
+    log_loads: Arc<AtomicUsize>,
 }
 
 impl Tx {

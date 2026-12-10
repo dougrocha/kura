@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use scuttle_sync::{Clock, Head, LogError, Merge, Op, OpLog, Pull, Received, ReplicaId, Stamp, VersionVector};
 
 use super::{
-    Edit, Hello, PROTOCOL, Peer, PullReply, PullReport, RawEdit, Snapshot, SyncStatus, project::Projected, record,
+    Edit, Hello, PROTOCOL, Peer, PullReply, PullReport, RawEdit, Snapshot, SnapshotCursor, SyncStatus, record,
     sync_error,
 };
 use crate::{
@@ -56,12 +56,60 @@ fn doc_ahead_of_vector(snapshot: &Snapshot) -> Option<&ImageHash> {
     snapshot.docs.iter().find(|(_, doc)| doc.stamps().any(ahead)).map(|(hash, _)| hash)
 }
 
+async fn replica_of(tx: &mut Tx) -> Result<ReplicaRow> {
+    tx.replica().await?.ok_or_else(|| Error::Setup("the library has no replica ID".into()))
+}
+
+async fn snapshot_page(tx: &mut Tx, after: Option<&ImageHash>, limit: usize) -> Result<Snapshot> {
+    let vector = tx.vector().await?;
+    let mut docs = tx.docs_after(after, limit + 1).await?;
+    let more = docs.len() > limit;
+    docs.truncate(limit);
+    let next = docs.last().map(|(hash, _)| hash.clone()).filter(|_| more);
+    Ok(Snapshot { vector, docs, next })
+}
+
+fn vector_has_gone_back(first: &VersionVector, later: &VersionVector) -> bool {
+    first.iter().any(|(origin, head)| later.seq(origin) < head.seq)
+}
+
 async fn load(tx: &mut Tx) -> Result<Loaded> {
-    let replica = tx.replica().await?.ok_or_else(|| Error::Setup("the library has no replica ID".into()))?;
+    let replica = replica_of(tx).await?;
     let parts = tx.load_log(replica).await?;
     let stored = LoadedLogIndex::of(&parts);
     let log = OpLog::from_parts(parts).map_err(sync_error)?;
     Ok(Loaded { replica, stored, log, clock: Clock::resume(replica.clock) })
+}
+
+async fn gather_snapshot(peer: &impl Peer, have: &VersionVector, page: usize, first: Snapshot) -> Result<Snapshot> {
+    let vector = first.vector.clone();
+    let mut docs = Vec::new();
+    let mut current = first;
+    let mut after: Option<ImageHash> = None;
+    for _ in 0..MAX_PAGES {
+        if let Some(hash) = doc_ahead_of_vector(&current) {
+            return Err(Error::Sync(format!("the peer's snapshot has a stamp on {hash} newer than its own edits")));
+        }
+        if (after.is_some() || current.next.is_some()) && current.docs.len() > page {
+            return Err(Error::Sync(format!("the peer sent {} docs when asked for {page}", current.docs.len())));
+        }
+        let next = current.next.take();
+        docs.append(&mut current.docs);
+        let Some(next) = next else { return Ok(Snapshot { vector, docs, next: None }) };
+        if after.as_ref().is_some_and(|after| next <= *after) {
+            return Err(Error::Sync("the peer keeps saying it has more of its snapshot but sends nothing new".into()));
+        }
+        let cursor = SnapshotCursor { after: Some(next.clone()) };
+        after = Some(next);
+        current = match peer.pull_paged(have, page, &cursor).await? {
+            PullReply::Snapshot(snapshot) => snapshot,
+            PullReply::Ops { .. } => return Err(Error::Sync("the peer stopped sending its snapshot".into())),
+        };
+        if vector_has_gone_back(&vector, &current.vector) {
+            return Err(Error::Sync("the peer's snapshot went back in time while it was being sent".into()));
+        }
+    }
+    Err(Error::Sync(format!("the peer was still sending its snapshot after {MAX_PAGES} pages")))
 }
 
 impl Loaded {
@@ -85,19 +133,33 @@ impl Loaded {
 impl Library {
     pub async fn sync_hello(&self) -> Result<Hello> {
         let mut tx = self.store().begin_read().await?;
-        let loaded = load(&mut tx).await?;
-        Ok(Hello { protocol: PROTOCOL, replica: loaded.replica.me, vector: loaded.log.vector() })
+        let replica = replica_of(&mut tx).await?;
+        Ok(Hello { protocol: PROTOCOL, replica: replica.me, vector: tx.vector().await? })
     }
 
     async fn vector(&self) -> Result<VersionVector> {
-        let mut tx = self.store().begin_read().await?;
-        Ok(load(&mut tx).await?.log.vector())
+        self.store().begin_read().await?.vector().await
     }
 
     /// A page of the edits `have` lacks. `limit` is the most to send; without one, a page of
     /// the default size, [`Limits::default`]'s `pull_page`.
     pub async fn sync_pull(&self, have: &VersionVector, limit: Option<usize>) -> Result<PullReply> {
+        self.sync_pull_paged(have, limit, None).await
+    }
+
+    /// [`sync_pull`](Self::sync_pull) for a peer that takes a snapshot a page of `limit` docs
+    /// at a time. Without a `cursor`, a snapshot is sent whole.
+    pub async fn sync_pull_paged(
+        &self,
+        have: &VersionVector,
+        limit: Option<usize>,
+        cursor: Option<&SnapshotCursor>,
+    ) -> Result<PullReply> {
         let mut tx = self.store().begin_read().await?;
+        let limit = limit.unwrap_or(Limits::default().pull_page).clamp(1, MAX_PAGE);
+        if let Some(SnapshotCursor { after: Some(after) }) = cursor {
+            return Ok(PullReply::Snapshot(snapshot_page(&mut tx, Some(after), limit).await?));
+        }
         let loaded = load(&mut tx).await?;
         loaded.log.check_pull(have).map_err(|e| match e {
             LogError::Restored { .. } => Error::HistoryDiverged(
@@ -112,17 +174,20 @@ impl Library {
             )),
             e => sync_error(e),
         })?;
-        Ok(match loaded.log.ops_since(have, limit.unwrap_or(Limits::default().pull_page).clamp(1, MAX_PAGE)) {
+        Ok(match loaded.log.ops_since(have, limit) {
             Pull::Ops { ops, complete } => PullReply::Ops { ops, complete },
-            Pull::Snapshot => PullReply::Snapshot(Snapshot { vector: loaded.log.vector(), docs: tx.all_docs().await? }),
+            Pull::Snapshot if cursor.is_some() => PullReply::Snapshot(snapshot_page(&mut tx, None, limit).await?),
+            Pull::Snapshot => {
+                PullReply::Snapshot(Snapshot { vector: loaded.log.vector(), docs: tx.all_docs().await?, next: None })
+            }
         })
     }
 
     pub async fn sync_status(&self) -> Result<SyncStatus> {
         let mut tx = self.store().begin_read().await?;
-        let loaded = load(&mut tx).await?;
+        let replica = replica_of(&mut tx).await?;
         let peers = tx.peer_vectors().await?.len();
-        Ok(SyncStatus { replica: loaded.replica.me, vector: loaded.log.vector(), ops_held: loaded.log.len(), peers })
+        Ok(SyncStatus { replica: replica.me, vector: tx.vector().await?, ops_held: tx.ops_held().await?, peers })
     }
 
     pub async fn pull_from(&self, peer: &impl Peer) -> Result<PullReport> {
@@ -187,7 +252,7 @@ impl Library {
         let mut complete = false;
         let mut have = self.vector().await?;
         for _ in 0..MAX_PAGES {
-            match peer.pull(&have, page).await? {
+            match peer.pull_paged(&have, page, &SnapshotCursor::default()).await? {
                 PullReply::Ops { ops, complete: last } => {
                     if ops.len() > page {
                         return Err(Error::Sync(format!("the peer sent {} edits when asked for {page}", ops.len())));
@@ -208,7 +273,8 @@ impl Library {
                         return Err(Error::Sync("the peer sent a second snapshot".into()));
                     }
                     report.snapshot = true;
-                    have = self.receive_snapshot(peer, snapshot, &mut report).await?;
+                    let whole = gather_snapshot(peer, &have, page, snapshot).await?;
+                    have = self.receive_snapshot(peer, whole, &mut report).await?;
                 }
             }
         }
@@ -281,26 +347,30 @@ impl Library {
         ops: Vec<Op<RawEdit>>,
         report: &mut PullReport,
     ) -> Result<(Vec<(ImageHash, String)>, VersionVector)> {
-        let mut loaded = load(tx).await?;
-        let mut projected = Projected::default();
+        let replica = replica_of(tx).await?;
+        let mut log = OpLog::from_parts(tx.load_log_around(replica, &ops).await?).map_err(sync_error)?;
+        let mut clock = Clock::resume(replica.clock);
+        let mut dropped = Vec::new();
         for op in ops {
-            loaded.clock.observe(&op.stamp);
-            let (body, stamp) = (op.body.clone(), op.stamp);
-            match loaded.log.receive(op).map_err(sync_error)? {
+            clock.observe(&op.stamp);
+            let held = op.clone();
+            match log.receive(op).map_err(sync_error)? {
                 Received::Duplicate => {}
-                Received::New => match body.parse() {
-                    Some(edit) => {
-                        let p = record::apply(tx, self.layout(), &edit, stamp).await?;
-                        projected.dropped.extend(p.dropped);
-                        report.applied += 1;
+                Received::New => {
+                    tx.insert_op(&held).await?;
+                    match held.body.parse() {
+                        Some(edit) => {
+                            let p = record::apply(tx, self.layout(), &edit, held.stamp).await?;
+                            dropped.extend(p.dropped);
+                            report.applied += 1;
+                        }
+                        None => report.skipped += 1,
                     }
-                    None => report.skipped += 1,
-                },
+                }
             }
         }
-        let vector = loaded.log.vector();
-        loaded.save(tx).await?;
-        Ok((projected.dropped, vector))
+        tx.put_replica(ReplicaRow { clock: clock.last(), ..replica }).await?;
+        Ok((dropped, tx.vector().await?))
     }
 
     async fn receive_snapshot(
@@ -312,9 +382,6 @@ impl Library {
         if let Some((hash, _)) = snapshot.docs.iter().find(|(_, doc)| !doc.is_valid()) {
             return Err(Error::Sync(format!("the peer's snapshot has an invalid doc for {hash}")));
         }
-        if let Some(hash) = doc_ahead_of_vector(&snapshot) {
-            return Err(Error::Sync(format!("the peer's snapshot has a stamp on {hash} newer than its own edits")));
-        }
         let wanted = snapshot
             .docs
             .iter()
@@ -323,28 +390,36 @@ impl Library {
         let staged = self.fetch_files(peer, wanted).await?;
 
         let mut tx = self.store().begin_write().await?;
-        let mut loaded = load(&mut tx).await?;
+        let promoted = self.promote_all(staged, report).await?;
+        let merged = self.merge_snapshot(&mut tx, &snapshot, report).await;
+        self.commit_or_release_files(tx, merged, promoted).await
+    }
+
+    async fn merge_snapshot(
+        &self,
+        tx: &mut Tx,
+        snapshot: &Snapshot,
+        report: &mut PullReport,
+    ) -> Result<(Vec<(ImageHash, String)>, VersionVector)> {
+        let mut loaded = load(tx).await?;
         for origin in loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)? {
             tx.queue_values_after(origin, snapshot.vector.head(origin)).await?;
         }
         for stamp in snapshot.docs.iter().flat_map(|(_, doc)| doc.stamps()) {
             loaded.clock.observe(&stamp);
         }
-        let promoted = self.promote_all(staged, report).await?;
         let mut dropped = Vec::new();
         for (hash, theirs) in &snapshot.docs {
             let mut doc = tx.doc(hash).await?.unwrap_or_default();
             if doc.merge_from(theirs) {
                 tx.put_doc(hash, &doc).await?;
-                dropped.extend(record::project(&mut tx, self.layout(), hash, &doc).await?.dropped);
+                dropped.extend(record::project(tx, self.layout(), hash, &doc).await?.dropped);
                 report.applied += 1;
             }
         }
         let vector = loaded.log.vector();
-        loaded.save(&mut tx).await?;
-        tx.commit().await?;
-        self.tidy(dropped, promoted).await;
-        Ok(vector)
+        loaded.save(tx).await?;
+        Ok((dropped, vector))
     }
 
     async fn fetch_waiting(&self, peer: &impl Peer, report: &mut PullReport) -> Result<()> {
@@ -502,8 +577,8 @@ impl Library {
         for (image, stamps) in queued {
             let stamps: BTreeSet<Stamp> = stamps.difference(&held).copied().collect();
             let Some(doc) = tx.doc(&image).await? else { continue };
-            for edit in doc.reassert(&image, &stamps) {
-                dropped.extend(record::record_local(&mut tx, self.layout(), edit).await?.dropped);
+            for (edit, stamp) in doc.reassert(&image, &stamps, loaded.replica.me) {
+                dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
                 sent += 1;
             }
         }
@@ -578,6 +653,10 @@ impl Peer for Library {
         self.sync_pull(have, Some(limit)).await
     }
 
+    async fn pull_paged(&self, have: &VersionVector, limit: usize, cursor: &SnapshotCursor) -> Result<PullReply> {
+        self.sync_pull_paged(have, Some(limit), Some(cursor)).await
+    }
+
     async fn file(&self, hash: &ImageHash) -> Result<Option<crate::source::Source>> {
         match self.image(hash).await {
             Ok(image) => {
@@ -590,5 +669,49 @@ impl Peer for Library {
             Err(Error::NotFound(_)) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::{
+        library::{Library, LibraryPaths, Limits},
+        model::ImageName,
+        source::Source,
+    };
+
+    fn png(seed: u8) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 2, 7]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    async fn open(root: &Path, pull_page: usize) -> Library {
+        let limits = Limits { flush_pictures: false, pull_page, ..Limits::default() };
+        Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_pull_of_many_pages_loads_the_log_as_often_as_a_pull_of_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let theirs = open(&tmp.path().join("theirs"), 500).await;
+        for seed in 0..7 {
+            let name = ImageName::parse(&format!("image-{seed}")).unwrap();
+            let _ = theirs.add(Source::bytes(png(seed), None), name, &[], None).await.unwrap();
+        }
+        let (one_page, many_pages) =
+            (open(&tmp.path().join("one"), 500).await, open(&tmp.path().join("many"), 2).await);
+
+        one_page.pull_from(&theirs).await.unwrap();
+        many_pages.pull_from(&theirs).await.unwrap();
+
+        let want = theirs.sync_status().await.unwrap().vector;
+        assert_eq!(many_pages.sync_status().await.unwrap().vector, want);
+        assert_eq!(one_page.sync_status().await.unwrap().vector, want);
+        assert_eq!(many_pages.store().log_loads(), one_page.store().log_loads());
     }
 }

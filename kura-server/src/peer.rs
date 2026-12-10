@@ -6,7 +6,9 @@ use std::{
 };
 
 use futures::StreamExt;
-use kura_core::{Error, Hello, ImageHash, InvalidInput, Peer, PullReply, PullRequest, Result, Source, VersionVector};
+use kura_core::{
+    Error, Hello, ImageHash, InvalidInput, Peer, PullReply, PullRequest, Result, SnapshotCursor, Source, VersionVector,
+};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -236,7 +238,12 @@ impl Peer for HttpPeer {
     }
 
     async fn pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
-        let body = PullRequest { have: have.clone(), limit: Some(limit) };
+        let body = PullRequest { have: have.clone(), limit: Some(limit), snapshot_after: None };
+        self.json(self.client.post(self.url("sync/pull")?).json(&body)).await
+    }
+
+    async fn pull_paged(&self, have: &VersionVector, limit: usize, cursor: &SnapshotCursor) -> Result<PullReply> {
+        let body = PullRequest { have: have.clone(), limit: Some(limit), snapshot_after: Some(cursor.clone()) };
         self.json(self.client.post(self.url("sync/pull")?).json(&body)).await
     }
 

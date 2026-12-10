@@ -242,3 +242,24 @@ async fn a_peer_failing_for_another_reason_is_not_taken_as_refusing_the_fork() {
     d.repair_from(&f.b).await.unwrap();
     assert_eq!(d.sync_status().await.unwrap().vector.seq(f.x_id), f.b.sync_status().await.unwrap().vector.seq(f.x_id));
 }
+
+#[tokio::test]
+async fn a_re_sent_value_loses_to_an_edit_made_after_it_on_a_device_that_has_not_synced_since() {
+    let f = forked(false, true).await;
+    let d = open(&f.x_root.with_file_name("d")).await;
+    d.pull_from(&f.b).await.unwrap();
+    let _ = d.rename(f.cat.hash(), name("dolly")).await.unwrap();
+
+    let report = f.c.repair_from(&f.b).await.unwrap();
+    assert_eq!(report.reasserted, 2, "the fork's tag and its rename");
+    d.pull_from(&f.c).await.unwrap();
+    f.c.pull_from(&d).await.unwrap();
+    f.b.pull_from(&f.c).await.unwrap();
+
+    for lib in [&d, &f.c, &f.b] {
+        assert_eq!(
+            view(lib).await,
+            [(f.cat.hash().to_string(), "dolly".to_owned(), vec!["fork".to_owned(), "real".to_owned()])]
+        );
+    }
+}
