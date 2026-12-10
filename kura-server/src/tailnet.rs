@@ -35,6 +35,8 @@ use kura_core::ConfigFile;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
+use crate::error::blocking;
+
 /// How long one `tailscale` command gets.
 const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -166,6 +168,13 @@ impl Link {
         }
     }
 
+    /// [`enabled`](Self::enabled) for async code: the file is read on a blocking
+    /// thread. A read that couldn't run reads as off, as one that can't be parsed does.
+    pub(crate) async fn is_enabled(&self) -> bool {
+        let link = self.clone();
+        blocking(move || Ok::<_, kura_core::Error>(link.enabled())).await.unwrap_or(false)
+    }
+
     pub fn set_enabled(&self, on: bool) -> Result<(), kura_core::ConfigError> {
         self.config.set("sync.tailscale", if on { "true" } else { "false" })
     }
@@ -178,7 +187,7 @@ impl Link {
     /// user's other devices (conditions 1 to 7; the block list is `Device::trust`'s).
     /// `local` and `peer` are the two ends of the connection.
     pub(crate) async fn vouch(&self, local: SocketAddr, peer: SocketAddr) -> Option<Node> {
-        if !self.backend.is_tailnet_ip(peer.ip()) || !self.enabled() {
+        if !self.backend.is_tailnet_ip(peer.ip()) || !self.is_enabled().await {
             return None;
         }
         let Tailnet::Running { me, .. } = self.backend.status().await else { return None };

@@ -544,7 +544,9 @@ async fn require_trusted(
     request: Request,
     next: Next,
 ) -> Response {
-    match ctx.device.trust(&caller, ctx.link.enabled()) {
+    // Trust reads paired.json, blocked.json and the config file.
+    let (device, link, who) = (ctx.device.clone(), ctx.link.clone(), caller.clone());
+    match blocking(move || device.trust(&who, link.enabled())).await {
         Ok(Some(_)) => next.run(request).await,
         // The caller isn't trusted, so its name is unknown: its fingerprint stands in.
         Ok(None) => ApiError::request(
@@ -615,7 +617,9 @@ pub async fn pull_device(
         Ok(Some(nearby)) if Some(&nearby.address) != them.address.as_ref() => {
             let peer = HttpPeer::connect_pinned(&nearby.address, device, them.fingerprint)?;
             let report = pull_peer(library, &peer, repair).await?;
-            device.paired.set_address(them.fingerprint, &nearby.address)?;
+            // It takes the device lock, which another process may hold.
+            let (paired, fingerprint, address) = (device.paired.clone(), them.fingerprint, nearby.address.clone());
+            blocking(move || paired.set_address(fingerprint, &address)).await?;
             Ok((report, nearby.address))
         }
         _ => Err(kept_error),
@@ -661,13 +665,15 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
 /// reached that way; `asked` tries even those backing off.
 async fn round(library: &Library, ctx: &Context, asked: bool) {
     let Context { device, status, discovery, .. } = ctx;
-    let (paired, blocked) = match (device.paired.list(), device.blocked.list()) {
-        (Ok(paired), Ok(blocked)) => (paired, blocked),
-        (Err(e), _) | (_, Err(e)) => {
-            kura_core::warn(format!("can't read the paired devices: {e}"));
-            return;
-        }
-    };
+    let lists = device.clone();
+    let (paired, blocked) =
+        match blocking(move || Ok::<_, kura_core::Error>((lists.paired.list()?, lists.blocked.list()?))).await {
+            Ok(lists) => lists,
+            Err(e) => {
+                kura_core::warn(format!("can't read the paired devices: {e}"));
+                return;
+            }
+        };
     status.keep_only(&paired, &blocked);
     let reached = pull_over_tailnet(library, ctx, &paired, &blocked, asked).await;
     for them in &paired {
@@ -711,7 +717,7 @@ async fn pull_over_tailnet(
 ) -> HashSet<Fingerprint> {
     let Context { device, link, status, .. } = ctx;
     let mut reached = HashSet::new();
-    if !link.enabled() {
+    if !link.is_enabled().await {
         return reached;
     }
     let state = link.status().await;
@@ -885,6 +891,107 @@ mod tests {
         let _theirs = std::os::unix::net::UnixListener::bind(&first.control).unwrap();
         drop(first);
         assert!(device::socket_path(&dir).exists(), "the first removed a socket that wasn't its own");
+    }
+
+    /// Makes reading `file` block, as a slow disk or a held lock would, until a
+    /// thread has seen `ticks` reach 5 (the runtime kept running) or 3 s pass.
+    /// Joining it gives what `ticks` was when the file was let through, which is
+    /// under 5 when the read held up the runtime, or `None` if nothing read the
+    /// file at all.
+    fn hold_reads_until_ticked(
+        file: &std::path::Path,
+        ticks: Arc<AtomicUsize>,
+    ) -> std::thread::JoinHandle<Option<usize>> {
+        use std::{
+            ffi::CString,
+            io::Write,
+            os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+        };
+        let _ = fs::remove_file(file);
+        let path = CString::new(file.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path` is a valid NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let file = file.to_owned();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while ticks.load(Ordering::SeqCst) < 5 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let seen = ticks.load(Ordering::SeqCst);
+            let give_up = Instant::now() + Duration::from_secs(5);
+            loop {
+                // Opening for writing without waiting fails until a reader is waiting to open it.
+                match fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&file) {
+                    Ok(mut fifo) => {
+                        // An empty list is what the reader gets.
+                        fifo.write_all(b"[]").unwrap();
+                        return Some(seen);
+                    }
+                    Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < give_up => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => return None,
+                }
+            }
+        })
+    }
+
+    /// A task that counts every 5 ms for as long as the runtime runs it.
+    fn tick() -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let counting = ticks.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                counting.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        (ticks, task)
+    }
+
+    #[tokio::test]
+    async fn checking_who_a_caller_is_doesnt_hold_up_the_runtime() {
+        use tower::ServiceExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let device = Arc::new(Device::open(&paths.device).unwrap());
+        let library = Library::open(paths).await.unwrap();
+        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+        let ctx = Context::new(device.clone(), Link::real(settings), SyncStatus::default(), None);
+        let stranger = Caller {
+            fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
+            address: "127.0.0.1:1".parse().unwrap(),
+            node: None,
+        };
+        let app = router(ctx).layer(Extension(stranger)).with_state(library);
+
+        let (ticks, ticker) = tick();
+        let at_release = hold_reads_until_ticked(&device.dir.join("paired.json"), ticks);
+        let request = Request::builder().uri("/sync/hello").body(axum::body::Body::empty()).unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        ticker.abort();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let ticked = at_release.join().unwrap().expect("the paired list was never read");
+        assert!(ticked >= 5, "the runtime did nothing else while the paired list was being read");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn checking_the_server_it_connected_to_doesnt_hold_up_the_runtime() {
+        let tmp = tempfile::tempdir().unwrap();
+        let theirs = LibraryPaths::under(tmp.path().join("theirs"));
+        let server = listen_as(&theirs.device, &Library::open(theirs.clone()).await.unwrap()).await.unwrap();
+        let mine = Device::open(&tmp.path().join("mine")).unwrap();
+
+        let (ticks, ticker) = tick();
+        let at_release = hold_reads_until_ticked(&mine.dir.join("blocked.json"), ticks);
+        let pin = tls::Pin::Tailnet(mine.blocked.clone());
+        let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, None).unwrap();
+        // That device doesn't know this one, so it refuses: the connection is what is being timed.
+        // On a worker, as a server's pulls are (the test's own thread isn't one).
+        let _ = tokio::spawn(async move { kura_core::Peer::hello(&peer).await }).await;
+        ticker.abort();
+        let ticked = at_release.join().unwrap().expect("the block list was never read");
+        assert!(ticked >= 5, "the runtime did nothing else while the block list was being read");
     }
 
     #[tokio::test]
