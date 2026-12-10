@@ -42,7 +42,7 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::{
     HttpPeer, SYNC_PORT, control,
-    device::{BlockedDevices, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
+    device::{Device, Fingerprint, PairedDevice, clean_name},
     error::{ApiError, ApiResult, blocking},
     peer::host_and_port,
     tailnet::{self, Link, NodeId, Tailnet},
@@ -163,10 +163,7 @@ pub(crate) struct Confirm {
 pub(crate) struct Pairing(Arc<Inner>);
 
 struct Inner {
-    me: Fingerprint,
-    name: String,
-    paired: PairedDevices,
-    blocked: BlockedDevices,
+    device: Arc<Device>,
     window: Mutex<Option<Window>>,
 }
 
@@ -185,14 +182,8 @@ struct Pending {
 }
 
 impl Pairing {
-    pub(crate) fn new(device: &Device) -> Self {
-        Self(Arc::new(Inner {
-            me: device.key.fingerprint(),
-            name: device.key.name().to_owned(),
-            paired: device.paired.clone(),
-            blocked: device.blocked.clone(),
-            window: Mutex::new(None),
-        }))
+    pub(crate) fn new(device: Arc<Device>) -> Self {
+        Self(Arc::new(Inner { device, window: Mutex::new(None) }))
     }
 
     /// Opens a window with a fresh code, closing any earlier one.
@@ -228,7 +219,7 @@ impl Pairing {
         let key = spake.finish(&message).map_err(|_| refused("bad_pairing", "that isn't a pairing message"))?;
         let port = hello.port.filter(|&p| p != 0);
         open.pending.insert(caller.fingerprint, Pending { name: clean_name(&hello.name), key, port });
-        Ok(Hello { spake: hex::encode(reply), name: self.0.name.clone(), port: None })
+        Ok(Hello { spake: hex::encode(reply), name: self.0.device.key.name().to_owned(), port: None })
     }
 
     fn confirm(&self, caller: &Caller, confirm: &Confirm) -> ApiResult<Confirm> {
@@ -242,7 +233,8 @@ impl Pairing {
         let Some(pending) = open.pending.remove(&caller.fingerprint) else {
             return Err(refused("bad_pairing", "pair again from the start"));
         };
-        let seen = transcript(self.0.me, caller.fingerprint, &self.0.name, &pending.name);
+        let seen =
+            transcript(self.0.device.key.fingerprint(), caller.fingerprint, self.0.device.key.name(), &pending.name);
         if !proves(&pending.key, Side::Client, &seen, &confirm.proof) {
             open.tries_left -= 1;
             if open.tries_left == 0 {
@@ -259,8 +251,8 @@ impl Pairing {
             address: Some(SocketAddr::new(caller.address.ip(), pending.port.unwrap_or(SYNC_PORT)).to_string()),
         };
         // A code is the user's say-so: it brings back a device that was removed.
-        self.0.blocked.lift_certificate(caller.fingerprint)?;
-        self.0.paired.add(device)?;
+        self.0.device.blocked.lift_certificate(caller.fingerprint)?;
+        self.0.device.paired.add(device)?;
         Ok(Confirm { proof: proof(&pending.key, Side::Server, &seen) })
     }
 }
@@ -423,8 +415,8 @@ mod tests {
     #[test]
     fn another_devices_confirm_leaves_a_pairing_alone() {
         let tmp = tempfile::tempdir().unwrap();
-        let server = Device::open(tmp.path()).unwrap();
-        let pairing = Pairing::new(&server);
+        let server = Arc::new(Device::open(tmp.path()).unwrap());
+        let pairing = Pairing::new(server.clone());
         let code = pairing.open();
         let caller = |n: u8| Caller {
             fingerprint: format!("{n:02x}").repeat(32).parse().unwrap(),
