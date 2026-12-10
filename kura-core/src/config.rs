@@ -17,7 +17,7 @@ impl Default for Config {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeyKind {
+enum KeyKind {
     Path,
     Bool,
 }
@@ -25,7 +25,7 @@ pub(crate) enum KeyKind {
 #[derive(Debug, Clone, Copy)]
 pub struct Key {
     pub name: &'static str,
-    pub(crate) kind: KeyKind,
+    kind: KeyKind,
     pub about: &'static str,
 }
 

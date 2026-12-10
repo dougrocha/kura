@@ -136,11 +136,14 @@ pub struct Limits {
     pub max_image_bytes: u64,
     pub keep_ops: u64,
     pub pull_page: usize,
+    /// Whether a picture is flushed to disk before it is recorded, so a crash or power
+    /// cut can't leave a row without its file. Only tests turn this off, for speed.
+    pub flush_pictures: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 500 }
+        Self { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 500, flush_pictures: true }
     }
 }
 
@@ -200,7 +203,7 @@ impl Library {
         }
         let lock = LockGuard::shared(&paths.data.join("kura.lock"))?;
 
-        let layout = Layout::new(paths.pictures);
+        let layout = Layout::new(paths.pictures, limits.flush_pictures);
         layout.create_dirs().await?;
         let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
         let store = Store::open(&paths.data.join("kura.db"), Marks::new(paths.marks)).await?;

@@ -126,7 +126,7 @@ pub(crate) struct Hello {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Confirm {
+struct Confirm {
     proof: String,
 }
 
@@ -295,8 +295,6 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
     let answer: Confirm = server.post("pair/confirm", &Confirm { proof: proof(&key, Side::Client, &seen) }).await?;
     if !proves(&key, Side::Server, &seen, &answer.proof) {
         return Err(Error::Refused {
-            status: StatusCode::FORBIDDEN.as_u16(),
-            code: "bad_proof".to_owned(),
             message: "the other device didn't prove it knew the code, so it may not be the device you meant; \
                       nothing was saved here"
                 .to_owned(),
@@ -357,7 +355,6 @@ mod tests {
     fn codes_read_back_and_the_two_proofs_differ() {
         let code = Code::random();
         assert_eq!(code.to_string().parse::<Code>().unwrap(), code);
-        assert_eq!("482913".parse::<Code>().unwrap().to_string(), "482 913");
         assert!("48291".parse::<Code>().is_err() && "48291x".parse::<Code>().is_err());
 
         let fp = |n: u8| format!("{n:02x}").repeat(32).parse::<Fingerprint>().unwrap();

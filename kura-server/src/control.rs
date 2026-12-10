@@ -93,11 +93,8 @@ pub struct TailscaleView {
 pub enum TailscaleState {
     SignedIn {
         login: String,
-        /// This device's name on the tailnet.
-        name: String,
         /// What another device types to reach this one, such as `arsene:7879`.
         address: String,
-        ips: Vec<String>,
     },
     /// Why this device isn't on Tailscale.
     Off { off: String },
@@ -106,12 +103,9 @@ pub enum TailscaleState {
 async fn tailscale_view(ctx: &Context) -> TailscaleView {
     let enabled = ctx.link.enabled_off_thread().await;
     let state = match ctx.link.status().await {
-        Tailnet::Running { me, login, .. } => TailscaleState::SignedIn {
-            address: format!("{}:{}", me.name, ctx.status.port()),
-            ips: me.ips.iter().map(ToString::to_string).collect(),
-            name: me.name,
-            login,
-        },
+        Tailnet::Running { me, login, .. } => {
+            TailscaleState::SignedIn { address: format!("{}:{}", me.name, ctx.status.port()), login }
+        }
         Tailnet::Off { why, .. } => TailscaleState::Off { off: why },
     };
     TailscaleView { enabled, state }
@@ -127,8 +121,6 @@ async fn this_device(State(ctx): State<Arc<Context>>) -> Json<ThisDevice> {
 pub struct Row {
     #[serde(flatten)]
     pub who: Identity,
-    /// When it was paired with a code. Null for a device only Tailscale vouches for.
-    pub paired_at: Option<Timestamp>,
     pub address: Option<String>,
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
@@ -162,9 +154,9 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     let removed = |fingerprint: Fingerprint, seen: Option<&Seen>| {
         blocked.iter().any(|b| b.fingerprint == fingerprint || seen.is_some_and(|s| b.node.as_ref() == Some(&s.node)))
     };
-    let row = |who, paired_at, address, fingerprint: Fingerprint, trust: Vec<String>, blocked| {
+    let row = |who, address, fingerprint: Fingerprint, trust: Vec<String>, blocked| {
         let status = status.of(fingerprint);
-        Row { who, paired_at, address, last_synced: status.last_synced, last_error: status.last_error, trust, blocked }
+        Row { who, address, last_synced: status.last_synced, last_error: status.last_error, trust, blocked }
     };
 
     let mut rows = Vec::new();
@@ -175,17 +167,17 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
             trust.push("tailnet".to_owned());
         }
         let address = tailnet.map_or(d.address.clone(), |s| Some(s.address.clone()));
-        rows.push(row(Identity::new(&d.name, d.fingerprint), Some(d.paired_at), address, d.fingerprint, trust, false));
+        rows.push(row(Identity::new(&d.name, d.fingerprint), address, d.fingerprint, trust, false));
     }
     for (fingerprint, s) in &seen {
         if paired.iter().any(|d| d.fingerprint == *fingerprint) || removed(*fingerprint, Some(s)) {
             continue;
         }
         let trust = if tailscale { vec!["tailnet".to_owned()] } else { Vec::new() };
-        rows.push(row(Identity::new(&s.name, *fingerprint), None, Some(s.address.clone()), *fingerprint, trust, false));
+        rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), *fingerprint, trust, false));
     }
     for b in blocked {
-        rows.push(row(Identity::new(&b.name, b.fingerprint), None, None, b.fingerprint, Vec::new(), true));
+        rows.push(row(Identity::new(&b.name, b.fingerprint), None, b.fingerprint, Vec::new(), true));
     }
     rows
 }

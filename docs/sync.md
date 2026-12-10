@@ -222,8 +222,8 @@ The shown names depend only on the docs of the images that are visible, not on
 the order edits arrived or on which rows exist. `sync::project` recomputes a
 clash as a whole and moves names aside before setting them, so a watcher sees
 one rename per image. `kura-core/tests/projection.rs` checks the shown names
-against different pull orders, and the random histories in
-`kura-core/tests/sync.rs` check that they converge.
+against different pull orders, and the random history in
+`kura-core/tests/sync.rs` checks that they converge.
 
 ---
 
@@ -567,9 +567,9 @@ synced in both directions, list the same images, names, tags and captions. A
 deleted image doesn't come back.
 
 `kura-core/tests/sync.rs` covers two-way edits, deletes, snapshots after
-trimming, restores caught by a peer and by the mark, and random histories
-over three libraries that edit, rename into clashes, delete and pull in any
-order. `kura-server/tests/sync.rs` checks the TLS transport, pairing and trust
+trimming, restores caught by a peer and by the mark, and a seeded random
+history over three libraries that edit, rename into clashes, delete and pull
+in any order. `kura-server/tests/sync.rs` checks the TLS transport, pairing and trust
 over real connections. The tests found two bugs. A re-projected image counted
 its own suffixed name as taken. And trimming everything a peer had acknowledged
 left a restored device nothing to compare against, which is why `keep_ops`
@@ -581,8 +581,8 @@ tests:
 
 - shown names depended on arrival order;
 - a forked run could be spliced onto the real history;
-- restore recovery re-issued shared edits when the peer had trimmed or had a
-  big backlog, and could run twice at once;
+- restore recovery re-issued shared edits when the peer had trimmed, and could
+  run twice at once;
 - a far-future stamp could wedge the clock;
 - a peer could send unbounded pages, replies or bodies;
 - a copy of a library couldn't sync with its original;

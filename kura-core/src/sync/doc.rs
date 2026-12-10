@@ -319,20 +319,16 @@ mod tests {
     }
 
     #[test]
-    fn edits_round_trip_as_tagged_json() {
-        let edit = Edit::Tag { image: hash(), tag: Tag::parse("cats").unwrap(), present: false };
-        let json = serde_json::to_string(&edit).unwrap();
-        assert!(json.starts_with(r#"{"kind":"tag","#), "{json}");
-        assert_eq!(serde_json::from_str::<Edit>(&json).unwrap(), edit);
-        assert!(serde_json::from_str::<Edit>(r#"{"kind":"sparkle","image":"x"}"#).is_err());
-        assert!(serde_json::from_str::<Edit>(r#"{"kind":"delete","image":"../etc"}"#).is_err());
-    }
-
-    #[test]
-    fn the_stored_doc_has_the_paths_the_sql_reads() {
+    fn the_wire_shape_is_what_peers_and_the_sql_read_and_an_image_is_never_a_path() {
         let json = serde_json::to_value(add("cat", 100, MAC)).unwrap();
         assert_eq!(json.pointer("/name/value"), Some(&serde_json::json!("cat")), "$.name.value: {json}");
         assert_eq!(json.pointer("/present/value"), Some(&serde_json::json!(true)), "$.present.value: {json}");
+
+        let edit = Edit::Tag { image: hash(), tag: Tag::parse("cats").unwrap(), present: false };
+        let wire = serde_json::to_string(&edit).unwrap();
+        assert!(wire.starts_with(r#"{"kind":"tag","#), "{wire}");
+        assert_eq!(serde_json::from_str::<Edit>(&wire).unwrap(), edit);
+        assert!(serde_json::from_str::<Edit>(r#"{"kind":"delete","image":"../etc"}"#).is_err());
     }
 
     #[test]

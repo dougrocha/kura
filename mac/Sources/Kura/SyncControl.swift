@@ -53,9 +53,7 @@ struct ThisDevice: Decodable, Equatable, Sendable {
 struct TailscaleStatus: Decodable, Equatable, Sendable {
     struct Account: Decodable, Equatable, Sendable {
         let login: String
-        let name: String
         let address: String
-        let ips: [String]
     }
 
     enum State: Equatable, Sendable {
@@ -94,7 +92,6 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let name: String
     let fingerprint: String
     let short: String
-    let pairedAt: Date?
     let address: String?
     let lastSynced: Date?
     let lastError: String?

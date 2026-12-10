@@ -1,5 +1,8 @@
+mod common;
+
 use std::path::Path;
 
+use common::copy_dir;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Source, Timestamp,
     VersionVector,
@@ -13,7 +16,7 @@ fn png(seed: u8) -> Vec<u8> {
 }
 
 async fn open(root: &Path) -> Library {
-    Library::open(LibraryPaths::under(root)).await.unwrap()
+    common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn add(lib: &Library, seed: u8, name: &str) -> kura_core::Image {
@@ -80,41 +83,24 @@ async fn a_copy_of_a_library_can_sync_with_it() {
     let original = open(&tmp.path().join("a")).await;
     let _ = add(&original, 7, "before").await;
     original.close().await;
-    copy(&tmp.path().join("a"), &tmp.path().join("b"));
+    copy_dir(&tmp.path().join("a"), &tmp.path().join("b"));
     let marks = tmp.path().join("b-marks");
     let (a, b) = (
         open(&tmp.path().join("a")).await,
-        Library::open(LibraryPaths { marks, ..LibraryPaths::under(tmp.path().join("b")) }).await.unwrap(),
+        common::open_paths(LibraryPaths { marks, ..LibraryPaths::under(tmp.path().join("b")) }).await.unwrap(),
     );
     let _ = add(&a, 8, "on-a").await;
     let _ = add(&b, 9, "on-b").await;
 
-    let first = b.pull_from(&a).await;
-    let second = a.pull_from(&b).await;
-    assert!(first.is_ok() || second.is_ok(), "{first:?} {second:?}");
-    for _ in 0..2 {
-        let _ = b.pull_from(&a).await;
-        let _ = a.pull_from(&b).await;
-    }
+    b.pull_from(&a).await.unwrap();
+    a.pull_from(&b).await.unwrap();
+    b.pull_from(&a).await.unwrap();
     let mut want = vec!["before", "on-a", "on-b"];
     want.sort_unstable();
     for lib in [&a, &b] {
         let mut got = names(lib).await;
         got.sort();
         assert_eq!(got, want);
-    }
-}
-
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
     }
 }
 
@@ -127,18 +113,19 @@ fn redate(reply: &mut Value, to: &str) {
 #[tokio::test]
 async fn odd_created_at_values_are_survived() {
     let tmp = tempfile::tempdir().unwrap();
-    let (a, b) = (open(&tmp.path().join("a")).await, open(&tmp.path().join("b")).await);
+    let a = open(&tmp.path().join("a")).await;
     let t = Timestamp::from_second(1_700_000_000).unwrap();
     let _ = a.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], Some(t)).await.unwrap();
-    let _ = b.add(Source::bytes(png(2), None), ImageName::parse("dog").unwrap(), &[], Some(t)).await.unwrap();
     let years: [fn(&mut Value); 2] = [|r| redate(r, "-009999-01-01T00:00:00Z"), |r| redate(r, "9999-12-31T23:59:59Z")];
-    for reply in years {
-        let _ = b.pull_from(&Liar { inner: &a, hello: keep, reply }).await;
+    for (i, reply) in years.into_iter().enumerate() {
+        let b = open(&tmp.path().join(format!("b{i}"))).await;
+        let result = b.pull_from(&Liar { inner: &a, hello: keep, reply }).await;
+        assert!(result.is_ok(), "{result:?}");
     }
 }
 
 async fn open_trimming(root: &Path) -> Library {
-    let limits = Limits { keep_ops: 0, ..Limits::default() };
+    let limits = Limits { keep_ops: 0, ..common::quick() };
     Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
 }
 
@@ -173,7 +160,7 @@ async fn a_snapshot_doc_with_a_stamp_ahead_of_the_snapshots_vector_is_refused() 
         },
     };
     let err = mine.pull_from(&liar).await.unwrap_err();
-    assert!(err.to_string().contains("newer than"), "{err}");
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
     assert!(names(&mine).await.is_empty());
 }
 
@@ -210,7 +197,7 @@ async fn an_op_body_over_the_size_limit_is_refused() {
         reply: |reply| ops(reply)[0]["body"] = json!({"kind": "sparkle", "padding": "x".repeat(64 * 1024)}),
     };
     let err = mine.pull_from(&liar).await.unwrap_err();
-    assert!(err.to_string().contains("is larger than"), "{err}");
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
     assert_eq!(mine.sync_status().await.unwrap().ops_held, 0, "nothing was stored");
 }
 

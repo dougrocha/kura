@@ -14,19 +14,19 @@ use crate::error::ApiResult;
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ByteRange {
-    pub(crate) start: u64,
-    pub(crate) end: u64,
+struct ByteRange {
+    start: u64,
+    end: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum RangeRequest {
+enum RangeRequest {
     Whole,
     Part(ByteRange),
     Unsatisfiable,
 }
 
-pub(crate) fn parse_range(value: &str, len: u64) -> RangeRequest {
+fn parse_range(value: &str, len: u64) -> RangeRequest {
     let Some(spec) = value.trim().strip_prefix("bytes=") else {
         return RangeRequest::Whole;
     };

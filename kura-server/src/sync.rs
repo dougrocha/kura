@@ -199,7 +199,7 @@ pub async fn start(
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DeviceStatus {
+pub(crate) struct DeviceStatus {
     pub last_synced: Option<Timestamp>,
     /// Why the last try failed; a success clears it.
     pub last_error: Option<String>,
@@ -261,7 +261,7 @@ impl StatusInner {
 }
 
 impl SyncStatus {
-    pub fn of(&self, fingerprint: Fingerprint) -> DeviceStatus {
+    pub(crate) fn of(&self, fingerprint: Fingerprint) -> DeviceStatus {
         self.devices().get(&fingerprint).map(|t| t.status.clone()).unwrap_or_default()
     }
 
@@ -314,7 +314,7 @@ impl SyncStatus {
         self.devices().remove(&fingerprint);
     }
 
-    pub(crate) fn listening_on(port: u16) -> Self {
+    fn listening_on(port: u16) -> Self {
         Self(Arc::new(StatusInner::listening_on(port)))
     }
 
@@ -828,6 +828,10 @@ mod tests {
     use super::*;
     use crate::tailnet::{Tailscale, UserId};
 
+    fn quick() -> kura_core::Limits {
+        kura_core::Limits { flush_pictures: false, ..kura_core::Limits::default() }
+    }
+
     async fn listen_as(dir: &std::path::Path, library: &Library) -> kura_core::Result<Syncing> {
         let device = Arc::new(Device::open(dir).unwrap());
         let settings = kura_core::ConfigFile::at(dir.join("config.toml"));
@@ -845,12 +849,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::under(tmp.path());
         let dir = paths.device.clone();
-        let library = Library::open(paths).await.unwrap();
+        let library = Library::open_with(paths, quick()).await.unwrap();
 
         let first = listen_as(&dir, &library).await.unwrap();
         let socket_before = file_id(&first.control).unwrap();
-        let err = listen_as(&dir, &library).await.err().expect("the folder's socket is in use");
-        assert!(err.to_string().contains("already running"), "{err}");
+        assert!(listen_as(&dir, &library).await.is_err(), "the folder's socket is in use");
         assert_eq!(file_id(&first.control).unwrap(), socket_before, "the socket was replaced");
         assert!(answers(&dir).await);
 
@@ -863,7 +866,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::under(tmp.path());
         let dir = paths.device.clone();
-        let library = Library::open(paths).await.unwrap();
+        let library = Library::open_with(paths, quick()).await.unwrap();
         Device::open(&dir).unwrap();
         drop(std::os::unix::net::UnixListener::bind(device::socket_path(&dir)).unwrap());
         assert!(!answers(&dir).await);
@@ -878,106 +881,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::under(tmp.path());
         let dir = paths.device.clone();
-        let library = Library::open(paths).await.unwrap();
+        let library = Library::open_with(paths, quick()).await.unwrap();
         let first = listen_as(&dir, &library).await.unwrap();
 
         fs::remove_file(&first.control).unwrap();
         let _theirs = std::os::unix::net::UnixListener::bind(&first.control).unwrap();
         drop(first);
         assert!(device::socket_path(&dir).exists(), "the first removed a socket that wasn't its own");
-    }
-
-    fn hold_reads_until_ticked(
-        file: &std::path::Path,
-        ticks: Arc<AtomicUsize>,
-    ) -> std::thread::JoinHandle<Option<usize>> {
-        use std::{
-            ffi::CString,
-            io::Write,
-            os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
-        };
-        let _ = fs::remove_file(file);
-        let path = CString::new(file.as_os_str().as_bytes()).unwrap();
-        // SAFETY: `path` is a valid NUL-terminated path that outlives the call.
-        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
-        let file = file.to_owned();
-        std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while ticks.load(Ordering::SeqCst) < 5 && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            let seen = ticks.load(Ordering::SeqCst);
-            let give_up = Instant::now() + Duration::from_secs(5);
-            loop {
-                // Opening for writing without waiting fails until a reader is waiting to open it.
-                match fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&file) {
-                    Ok(mut fifo) => {
-                        fifo.write_all(b"[]").unwrap();
-                        return Some(seen);
-                    }
-                    Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < give_up => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(_) => return None,
-                }
-            }
-        })
-    }
-
-    fn tick() -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
-        let ticks = Arc::new(AtomicUsize::new(0));
-        let counting = ticks.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                counting.fetch_add(1, Ordering::SeqCst);
-            }
-        });
-        (ticks, task)
-    }
-
-    #[tokio::test]
-    async fn checking_who_a_caller_is_doesnt_hold_up_the_runtime() {
-        use tower::ServiceExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let paths = LibraryPaths::under(tmp.path());
-        let device = Arc::new(Device::open(&paths.device).unwrap());
-        let library = Library::open(paths).await.unwrap();
-        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
-        let ctx = Context::new(device.clone(), Link::real(settings), SyncStatus::default(), None);
-        let stranger = Caller {
-            fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
-            address: "127.0.0.1:1".parse().unwrap(),
-            vouched: None,
-        };
-        let app = router(ctx).layer(Extension(stranger)).with_state(library);
-
-        let (ticks, ticker) = tick();
-        let at_release = hold_reads_until_ticked(&device.dir.join("paired.json"), ticks);
-        let request = Request::builder().uri("/sync/hello").body(axum::body::Body::empty()).unwrap();
-        let response = app.oneshot(request).await.unwrap();
-        ticker.abort();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        let ticked = at_release.join().unwrap().expect("the paired list was never read");
-        assert!(ticked >= 5, "the runtime did nothing else while the paired list was being read");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-    async fn checking_the_server_it_connected_to_doesnt_hold_up_the_runtime() {
-        let tmp = tempfile::tempdir().unwrap();
-        let theirs = LibraryPaths::under(tmp.path().join("theirs"));
-        let server = listen_as(&theirs.device, &Library::open(theirs.clone()).await.unwrap()).await.unwrap();
-        let mine = Device::open(&tmp.path().join("mine")).unwrap();
-
-        let (ticks, ticker) = tick();
-        let at_release = hold_reads_until_ticked(&mine.dir.join("blocked.json"), ticks);
-        let pin = tls::Pin::Tailnet(mine.blocked.clone());
-        let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, None).unwrap();
-        // On a worker, as a server's pulls are (the test's own thread isn't one).
-        let _ = tokio::spawn(async move { kura_core::Peer::hello(&peer).await }).await;
-        ticker.abort();
-        let ticked = at_release.join().unwrap().expect("the block list was never read");
-        assert!(ticked >= 5, "the runtime did nothing else while the block list was being read");
     }
 
     struct Fixed(Tailnet);

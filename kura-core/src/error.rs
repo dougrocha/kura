@@ -44,7 +44,7 @@ pub enum Error {
     /// The other device answered a sync request with a refusal, such as a wrong
     /// pairing code. `message` is its own text for a person.
     #[error("{message}")]
-    Refused { status: u16, code: String, message: String },
+    Refused { message: String },
 
     #[error("the library is open in another process")]
     LibraryInUse,

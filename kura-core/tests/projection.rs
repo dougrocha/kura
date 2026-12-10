@@ -1,3 +1,5 @@
+mod common;
+
 use std::path::Path;
 
 use kura_core::{CaptionEdit, CaptionText, ImageFilter, ImageName, Library, LibraryPaths, Source, Tag, Timestamp};
@@ -13,7 +15,7 @@ fn name(s: &str) -> ImageName {
     ImageName::parse(s).unwrap()
 }
 async fn open(root: &Path) -> Library {
-    Library::open(LibraryPaths::under(root)).await.unwrap()
+    common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 async fn add(lib: &Library, seed: u32, as_name: &str) -> kura_core::Image {
     lib.add(Source::bytes(png(seed), None), name(as_name), &[], None).await.unwrap().into_image()
@@ -29,18 +31,26 @@ async fn shown(lib: &Library) -> Vec<(String, String)> {
     v.sort();
     v
 }
+/// Which of two same-named images lost the plain name once `lib` holds both. Stamps
+/// decide that, and two devices adding at once can come out either way.
+async fn the_loser(lib: &Library, one: &kura_core::Image, other: &kura_core::Image) -> kura_core::Image {
+    let one = lib.image(one.hash()).await.unwrap();
+    if one.name().as_str() == "cat" { lib.image(other.hash()).await.unwrap() } else { one }
+}
+
 #[tokio::test]
 async fn a_typed_suffix_name_settles_in_any_order() {
     let tmp = tempfile::tempdir().unwrap();
     let d1 = open(&tmp.path().join("d1")).await;
     let d2 = open(&tmp.path().join("d2")).await;
     let d3 = open(&tmp.path().join("d3")).await;
-    let h = add(&d1, 1, "cat").await;
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let _w = add(&d2, 2, "cat").await;
-    let hh = h.hash().to_string();
+    let (a, b) = (add(&d1, 1, "cat").await, add(&d2, 2, "cat").await);
+    let scratch = open(&tmp.path().join("scratch")).await;
+    scratch.pull_from(&d1).await.unwrap();
+    scratch.pull_from(&d2).await.unwrap();
+    let loser = the_loser(&scratch, &a, &b).await.hash().to_string();
     for (i, len) in [6usize, 12, 64].into_iter().enumerate() {
-        add(&d3, 3 + i as u32, &format!("cat-{}", &hh[..len])).await;
+        add(&d3, 3 + i as u32, &format!("cat-{}", &loser[..len])).await;
     }
 
     let p = open(&tmp.path().join("p")).await;
@@ -51,9 +61,7 @@ async fn a_typed_suffix_name_settles_in_any_order() {
     for d in [&d3, &d1, &d2] {
         q.pull_from(d).await.unwrap();
     }
-    let (sp, sq) = (shown(&p).await, shown(&q).await);
-    assert_eq!(sp, sq);
-    p.pull_from(&d2).await.unwrap();
+    assert_eq!(shown(&p).await, shown(&q).await);
 }
 
 #[tokio::test]
@@ -61,16 +69,15 @@ async fn renaming_to_the_shown_suffixed_name_sticks() {
     let tmp = tempfile::tempdir().unwrap();
     let d1 = open(&tmp.path().join("d1")).await;
     let d2 = open(&tmp.path().join("d2")).await;
-    let a = add(&d1, 1, "cat").await;
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let b = add(&d2, 2, "cat").await;
+    let (a, b) = (add(&d1, 1, "cat").await, add(&d2, 2, "cat").await);
     d1.pull_from(&d2).await.unwrap();
     d2.pull_from(&d1).await.unwrap();
-    let loser = d1.image(a.hash()).await.unwrap();
-    assert!(d1.rename(a.hash(), name(loser.name().as_str())).await.unwrap().changed);
-    d2.delete(b.hash()).await.unwrap();
+    let loser = the_loser(&d1, &a, &b).await;
+    let winner = if loser.hash() == a.hash() { b } else { a };
+    assert!(d1.rename(loser.hash(), name(loser.name().as_str())).await.unwrap().changed);
+    d2.delete(winner.hash()).await.unwrap();
     d1.pull_from(&d2).await.unwrap();
-    let after = d1.image(a.hash()).await.unwrap();
+    let after = d1.image(loser.hash()).await.unwrap();
     assert_eq!(after.name().as_str(), loser.name().as_str());
 }
 

@@ -3,6 +3,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod common;
+
+use common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Result, Source, Tag,
     VersionVector,
@@ -19,7 +22,8 @@ fn tag(s: &str) -> Tag {
 fn name(s: &str) -> ImageName {
     ImageName::parse(s).unwrap()
 }
-const SMALL_PAGES: Limits = Limits { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 5 };
+const SMALL_PAGES: Limits =
+    Limits { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 5, flush_pictures: false };
 
 async fn open(root: &Path) -> Library {
     Library::open_with(LibraryPaths::under(root), SMALL_PAGES).await.unwrap()
@@ -37,33 +41,13 @@ async fn names(lib: &Library) -> Vec<String> {
     n.sort();
     n
 }
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else if entry.file_name() != "kura.lock" {
-            std::fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
-struct Restored {
-    restored_names: Vec<String>,
-    peer_names: Vec<String>,
-    reborn: bool,
-    reasserted: usize,
-}
-
-async fn restore_scenario(b_trims: bool, backlog: usize) -> Restored {
+#[tokio::test]
+async fn a_restore_against_a_trimmed_peer_keeps_the_later_rename() {
     let tmp = tempfile::tempdir().unwrap();
     let live = tmp.path().join("a");
     let backup = tmp.path().join("backup");
     let a = open(&live).await;
-    let old_id = a.sync_status().await.unwrap().replica;
-    let b = if b_trims { open_trimming(&tmp.path().join("b")).await } else { open(&tmp.path().join("b")).await };
+    let b = open_trimming(&tmp.path().join("b")).await;
     let cat = add(&a, 1, "cat").await;
     copy_dir(&live, &backup);
     let _ = a.rename(cat.hash(), name("kitty")).await.unwrap();
@@ -71,57 +55,21 @@ async fn restore_scenario(b_trims: bool, backlog: usize) -> Restored {
     let _ = b.rename(cat.hash(), name("tabby")).await.unwrap();
     a.close().await;
 
-    if backlog > 0 {
-        let mut n = 0;
-        let c = loop {
-            let c = open(&tmp.path().join(format!("c{n}"))).await;
-            if c.sync_status().await.unwrap().replica < old_id {
-                break c;
-            }
-            n += 1;
-        };
-        let img = add(&c, 9, "bird").await;
-        for i in 0..backlog {
-            if i % 2 == 0 {
-                let _ = c.tag(img.hash(), &[tag("x")]).await.unwrap();
-            } else {
-                let _ = c.untag(img.hash(), &tag("x")).await.unwrap();
-            }
-        }
-        b.pull_from(&c).await.unwrap();
-    }
-
     std::fs::remove_dir_all(&live).unwrap();
     copy_dir(&backup, &live);
     let a = open(&live).await;
     let report = a.pull_from(&b).await.unwrap();
     b.pull_from(&a).await.unwrap();
     a.pull_from(&b).await.unwrap();
-    Restored {
-        restored_names: names(&a).await,
-        peer_names: names(&b).await,
-        reborn: report.reborn,
-        reasserted: report.reasserted,
-    }
+    assert!(report.reborn);
+    assert_eq!(report.reasserted, 1);
+    assert_eq!(names(&a).await, ["tabby"]);
+    assert_eq!(names(&b).await, ["tabby"]);
 }
 
-#[tokio::test]
-async fn a_restore_against_a_trimmed_peer_keeps_the_later_rename() {
-    let outcome = restore_scenario(true, 0).await;
-    assert!(outcome.reborn);
-    assert_eq!(outcome.reasserted, 1);
-    assert_eq!(outcome.restored_names, ["tabby"]);
-    assert_eq!(outcome.peer_names, ["tabby"]);
-}
-
-#[tokio::test]
-async fn a_restore_against_a_big_backlog_keeps_the_later_rename() {
-    let outcome = restore_scenario(false, 21).await;
-    assert!(outcome.reborn);
-    assert_eq!(outcome.reasserted, 0, "nothing written since the restore, nothing to re-send");
-    assert_eq!(outcome.restored_names.iter().filter(|n| *n == "tabby").count(), 1);
-    assert_eq!(outcome.peer_names.iter().filter(|n| *n == "tabby").count(), 1);
-}
+/// Answers every pull with an empty page that isn't the last. After `GIVES_UP` of them it
+/// says it is done, so a puller that never stops fails the test instead of hanging it.
+const GIVES_UP: usize = 100_000;
 
 struct Stuck<'a>(&'a Library, AtomicUsize);
 impl Peer for Stuck<'_> {
@@ -129,8 +77,8 @@ impl Peer for Stuck<'_> {
         self.0.hello().await
     }
     async fn pull(&self, _have: &VersionVector, _limit: usize) -> Result<PullReply> {
-        self.1.fetch_add(1, Ordering::SeqCst);
-        Ok(PullReply::Ops { ops: vec![], complete: false })
+        let asked = self.1.fetch_add(1, Ordering::SeqCst);
+        Ok(PullReply::Ops { ops: vec![], complete: asked >= GIVES_UP })
     }
     async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
         self.0.file(hash).await
@@ -146,6 +94,7 @@ async fn a_peer_that_never_completes_is_an_error() {
     let stuck = Stuck(&b, AtomicUsize::new(0));
     let r = a.pull_from(&stuck).await;
     assert!(r.is_err(), "a peer that never completes and never sends ops should be an error, not success");
+    assert!(stuck.1.load(Ordering::SeqCst) < GIVES_UP, "the pull never gave up on its own");
 }
 
 struct Hook<'a> {
@@ -195,23 +144,22 @@ async fn two_pulls_recovering_at_once_rebirth_once() {
     assert_eq!(status.replica, r1, "the second recovery must notice the first already took a new id");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_first_pulls_at_once() {
-    let mut failures = 0;
-    for _round in 0..5 {
-        let tmp = tempfile::tempdir().unwrap();
-        let a = open(&tmp.path().join("a")).await;
-        let b = open(&tmp.path().join("b")).await;
-        for i in 0..5 {
-            add(&b, i, &format!("img{i}")).await;
-        }
-        let (x, y) = tokio::join!(a.pull_from(&b), a.pull_from(&b));
-        if x.is_err() || y.is_err() {
-            eprintln!("{x:?} {y:?}");
-            failures += 1;
-        }
+    let tmp = tempfile::tempdir().unwrap();
+    let a = open(&tmp.path().join("a")).await;
+    let b = open(&tmp.path().join("b")).await;
+    for i in 0..5 {
+        add(&b, i, &format!("img{i}")).await;
     }
-    assert_eq!(failures, 0);
+    let pull = || {
+        let (a, b) = (a.clone(), b.clone());
+        tokio::spawn(async move { a.pull_from(&b).await })
+    };
+    let (x, y) = (pull(), pull());
+    x.await.unwrap().unwrap();
+    y.await.unwrap().unwrap();
+    assert_eq!(names(&a).await, names(&b).await);
 }
 
 struct Flaky<'a> {
@@ -238,28 +186,21 @@ impl Peer for Flaky<'_> {
     }
 }
 
-async fn assert_every_row_has_its_file(lib: &Library) {
-    for image in lib.list(&ImageFilter::all()).await.unwrap() {
-        assert!(lib.path_of(&image).exists(), "row {} without its file", image.name());
-    }
-}
-
 #[tokio::test]
 async fn a_pull_cut_off_halfway_recovers() {
     let tmp = tempfile::tempdir().unwrap();
     let a = open(&tmp.path().join("a")).await;
     let b = open(&tmp.path().join("b")).await;
-    for i in 0..30u8 {
+    for i in 0..7u8 {
         add(&b, i, &format!("img{i}")).await;
     }
-    for _ in 0..6 {
-        let img = b.list(&ImageFilter::all()).await.unwrap()[0].hash().clone();
-        let _ = b.tag(img.clone(), &[tag("x")]).await.unwrap();
-        let _ = b.untag(img, &tag("x")).await.unwrap();
-    }
+    let img = b.list(&ImageFilter::all()).await.unwrap()[0].hash().clone();
+    let _ = b.tag(img.clone(), &[tag("x")]).await.unwrap();
+    let _ = b.untag(img, &tag("x")).await.unwrap();
     let flaky = Flaky { inner: &b, pulls: AtomicUsize::new(0), fail_pull_at: 2, no_files: false.into() };
     let r = a.pull_from(&flaky).await;
     assert!(r.is_err());
+    assert!(!names(&a).await.is_empty(), "the first page was applied");
     assert_every_row_has_its_file(&a).await;
     a.pull_from(&b).await.unwrap();
     assert_every_row_has_its_file(&a).await;

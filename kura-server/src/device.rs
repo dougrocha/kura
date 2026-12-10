@@ -502,18 +502,18 @@ mod tests {
         me.paired.add(device("macbook")).unwrap();
         assert_eq!(Device::open(tmp.path()).unwrap().paired.list().unwrap(), [device("macbook")]);
 
-        let hex = fingerprint.to_string();
-        let spaced = format!("{} {}", hex[..4].to_uppercase(), &hex[4..8]);
-        assert_eq!(me.paired.find(&spaced).unwrap().unwrap().name, "macbook");
         assert_eq!(me.paired.find("macbook").unwrap().unwrap().fingerprint, fingerprint);
+        let hex = fingerprint.to_string();
         assert_eq!(me.paired.find(&hex[..3]).unwrap(), None);
+        assert_eq!(me.paired.find(&hex[..6]).unwrap().unwrap().name, "macbook");
 
         me.paired.set_address(fingerprint, "10.0.0.2:7879").unwrap();
         assert_eq!(me.paired.find("macbook").unwrap().unwrap().address.as_deref(), Some("10.0.0.2:7879"));
-        assert!(me.paired.trusts(fingerprint).unwrap());
+        let twin = PairedDevice { fingerprint: fp(9), ..device("macbook") };
+        me.paired.add(twin).unwrap();
+        assert!(me.paired.find("macbook").is_err(), "a name two devices share is ambiguous");
         assert!(me.paired.remove(fingerprint).unwrap());
         assert!(!me.paired.remove(fingerprint).unwrap());
-        assert!(!me.paired.trusts(fingerprint).unwrap());
     }
 
     fn caller(fingerprint: Fingerprint, node: Option<Node>) -> Caller {

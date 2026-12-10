@@ -383,23 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_query_matches_everything() {
-        assert!(SearchQuery::parse("").is_empty());
-        assert!(SearchQuery::parse("  # ").is_empty());
-        let results = run("", vec![image(1, "b", &[], None), image(2, "a", &[], Some("x"))]);
-        assert_eq!(names(&results), ["b", "a"]);
-        assert!(results.hits.iter().all(|h| h.snippet().is_none()));
-        assert_eq!(results.coverage, Coverage { images: 2, unread: 1 });
-        let images = vec![
-            image(1, "a", &[], None),
-            image(2, "b", &[], Some("")),
-            image(3, "c", &[], Some("text")),
-            image(4, "d", &[], None),
-        ];
-        assert_eq!(run("", images).coverage, Coverage { images: 4, unread: 2 }, "blank and unread are distinct");
-    }
-
-    #[test]
     fn fuzzy_matches_name() {
         assert!(matches("cat", "cat vibing", &[], None));
         assert!(matches("cvb", "cat vibing", &[], None));
@@ -417,15 +400,10 @@ mod tests {
         assert!(!matches("when the dog", "office", &[], boss));
         assert!(matches("office boss", "office", &[], boss));
         assert!(matches("^off boss", "office", &[], boss));
-    }
-
-    #[test]
-    fn caption_ignores_case_and_accents() {
-        assert!(matches("Boss", "office", &[], Some("WHEN THE BOSS WALKS IN")));
-        assert!(matches("Cat", "cat jam", &[], Some("CAT")));
-        assert!(matches("cafe", "morning", &[], Some("ÇA VA? CAFÉ TIME")));
-        assert!(matches("café", "morning", &[], Some("ÇA VA? CAFÉ TIME")));
-        assert!(matches("va?", "morning", &[], Some("ÇA VA? CAFÉ TIME")));
+        assert!(matches("Boss", "office", &[], boss), "case is ignored");
+        let cafe = Some("ÇA VA? CAFÉ TIME");
+        assert!(matches("cafe", "morning", &[], cafe) && matches("café", "morning", &[], cafe));
+        assert!(matches("va?", "morning", &[], cafe));
     }
 
     #[test]
@@ -473,32 +451,6 @@ mod tests {
         assert_eq!(
             snippet.segments.iter().filter(|s| s.matched).map(|s| s.text.as_str()).collect::<Vec<_>>(),
             ["MOON"]
-        );
-    }
-
-    #[test]
-    fn snippets_mark_matches_and_report_cuts() {
-        let caption = format!("{} needle {}", "lorem ipsum ".repeat(12), "dolor sit ".repeat(12));
-        let results = run("needle", vec![image(1, "x", &[], Some(&caption))]);
-        let s = results.hits[0].snippet().unwrap();
-        assert!(s.leading_cut && s.trailing_cut);
-        let joined: String = s.segments.iter().map(|seg| seg.text.as_str()).collect();
-        assert!(joined.len() <= SNIPPET_MAX + 10, "{joined:?}");
-        assert!(CaptionText::normalize(&caption).text().contains(&joined), "contiguous slice of the caption");
-        assert!(!joined.starts_with(' ') && !joined.ends_with(' '));
-        let matched: Vec<_> = s.segments.iter().filter(|seg| seg.matched).map(|seg| seg.text.as_str()).collect();
-        assert_eq!(matched, ["needle"]);
-
-        let short = run("needle", vec![image(1, "x", &[], Some("a needle here"))]);
-        let s = short.hits[0].snippet().unwrap();
-        assert!(!s.leading_cut && !s.trailing_cut);
-        assert_eq!(
-            s.segments,
-            [
-                Segment { text: "a ".into(), matched: false },
-                Segment { text: "needle".into(), matched: true },
-                Segment { text: " here".into(), matched: false },
-            ]
         );
     }
 

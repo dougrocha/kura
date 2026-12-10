@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Bumped when a change to these shapes would confuse an older peer.
-pub const PROTOCOL: u32 = 1;
+pub(crate) const PROTOCOL: u32 = 1;
 
 /// An edit as it travels and is stored: JSON, kept byte for byte, so a relayed copy
 /// compares equal to the original and a kind this version can't read still passes on.

@@ -1,5 +1,8 @@
+mod common;
+
 use std::path::Path;
 
+use common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
     CaptionEdit, CaptionText, Engine, ImageFilter, ImageName, Library, LibraryPaths, NewName, PullReport, Source, Tag,
 };
@@ -19,11 +22,11 @@ fn name(s: &str) -> ImageName {
 }
 
 async fn open(root: &Path) -> Library {
-    Library::open(LibraryPaths::under(root)).await.unwrap()
+    common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn open_trimming(root: &Path) -> Library {
-    let limits = kura_core::Limits { keep_ops: 0, ..kura_core::Limits::default() };
+    let limits = kura_core::Limits { keep_ops: 0, ..common::quick() };
     Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
 }
 
@@ -201,7 +204,7 @@ async fn a_restore_is_caught_on_open_by_the_mark() {
     let tmp = tempfile::tempdir().unwrap();
     let marks = tmp.path().join("marks");
     let paths = |root: &str| LibraryPaths { marks: marks.clone(), ..LibraryPaths::under(tmp.path().join(root)) };
-    let arsene = Library::open(paths("arsene")).await.unwrap();
+    let arsene = common::open_paths(paths("arsene")).await.unwrap();
     add(&arsene, 1, "cat", &[]).await;
     copy_dir(&tmp.path().join("arsene"), &tmp.path().join("backup"));
     add(&arsene, 2, "dog", &[]).await;
@@ -210,105 +213,90 @@ async fn a_restore_is_caught_on_open_by_the_mark() {
 
     std::fs::remove_dir_all(tmp.path().join("arsene")).unwrap();
     std::fs::rename(tmp.path().join("backup"), tmp.path().join("arsene")).unwrap();
-    let restored = Library::open(paths("arsene")).await.unwrap();
+    let restored = common::open_paths(paths("arsene")).await.unwrap();
     assert_ne!(restored.sync_status().await.unwrap().replica, old_id);
 }
 
 const RENAMES: [&str; 6] = ["cat", "Cat", "CAT", "Ä", "ä", "dog"];
 
-async fn random_edits(seed: u64) -> Result<(), String> {
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut libs = Vec::new();
-        for i in 0..3 {
-            libs.push(open(&tmp.path().join(format!("lib{i}"))).await);
-        }
-        let mut rng = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        let mut next = |n: u64| {
-            rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            (rng >> 33) % n
-        };
-        for _ in 0..40 {
-            let lib = &libs[next(3) as usize];
-            let images = lib.list(&ImageFilter::all()).await.unwrap();
-            let pick = |n: u64| images.get(n as usize % images.len().max(1)).map(|i| i.hash().clone());
-            match next(7) {
-                0 | 1 => {
-                    let seed = u8::try_from(next(8)).unwrap();
-                    let _ = lib.add(Source::bytes(png(seed), None), NewName::FromSource, &[], None).await;
+const SEED: u64 = 2;
+
+async fn random_edits(seed: u64) {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut libs = Vec::new();
+    for i in 0..3 {
+        libs.push(open(&tmp.path().join(format!("lib{i}"))).await);
+    }
+    let mut rng = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    let mut next = |n: u64| {
+        rng = rng.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (rng >> 33) % n
+    };
+    for _ in 0..40 {
+        let lib = &libs[next(3) as usize];
+        let mut images = lib.list(&ImageFilter::all()).await.unwrap();
+        images.sort_by(|a, b| a.hash().cmp(b.hash()));
+        let pick = |n: u64| images.get(n as usize % images.len().max(1)).map(|i| i.hash().clone());
+        match next(7) {
+            0 | 1 => {
+                let seed = u8::try_from(next(8)).unwrap();
+                let _ = lib.add(Source::bytes(png(seed), None), NewName::FromSource, &[], None).await;
+            }
+            2 => {
+                if let Some(h) = pick(next(100)) {
+                    let _ = lib.rename(h, name(RENAMES[next(RENAMES.len() as u64) as usize])).await;
                 }
-                2 => {
-                    if let Some(h) = pick(next(100)) {
-                        let _ = lib.rename(h, name(RENAMES[next(RENAMES.len() as u64) as usize])).await;
-                    }
+            }
+            3 => {
+                if let Some(h) = pick(next(100)) {
+                    let _ = lib.tag(h, &[tag(&format!("t{}", next(3)))]).await.unwrap();
                 }
-                3 => {
-                    if let Some(h) = pick(next(100)) {
-                        let _ = lib.tag(h, &[tag(&format!("t{}", next(3)))]).await.unwrap();
-                    }
+            }
+            4 => {
+                if let Some(h) = pick(next(100)) {
+                    let _ = lib.untag(h, &tag(&format!("t{}", next(3)))).await.unwrap();
                 }
-                4 => {
-                    if let Some(h) = pick(next(100)) {
-                        let _ = lib.untag(h, &tag(&format!("t{}", next(3)))).await.unwrap();
-                    }
+            }
+            5 => {
+                if let Some(h) = pick(next(100)) {
+                    lib.delete(h).await.unwrap();
                 }
-                5 => {
-                    if let Some(h) = pick(next(100)) {
-                        lib.delete(h).await.unwrap();
-                    }
-                }
-                _ => {
-                    let (a, b) = (next(3) as usize, next(3) as usize);
-                    if a != b {
-                        libs[a].pull_from(&libs[b]).await.unwrap();
-                    }
+            }
+            _ => {
+                let (a, b) = (next(3) as usize, next(3) as usize);
+                if a != b {
+                    libs[a].pull_from(&libs[b]).await.unwrap();
                 }
             }
         }
-        for _ in 0..2 {
-            for a in 0..3 {
-                for b in 0..3 {
-                    if a != b {
-                        libs[a].pull_from(&libs[b]).await.unwrap();
-                    }
+    }
+    for _ in 0..2 {
+        for a in 0..3 {
+            for b in 0..3 {
+                if a != b {
+                    libs[a].pull_from(&libs[b]).await.unwrap();
                 }
             }
         }
-        let observer = open(&tmp.path().join("observer")).await;
-        for lib in &libs {
-            observer.pull_from(lib).await.unwrap();
-        }
-        let first = view(&libs[0]).await;
-        for lib in libs[1..].iter().chain([&observer]) {
-            if view(lib).await != first {
-                return Err(format!("seed {seed}"));
-            }
-        }
-        Ok(())
+    }
+    let observer = open(&tmp.path().join("observer")).await;
+    for lib in &libs {
+        observer.pull_from(lib).await.unwrap();
+    }
+    let first = view(&libs[0]).await;
+    assert!(!first.is_empty(), "seed {seed} ended with nothing to compare");
+    for lib in libs[1..].iter().chain([&observer]) {
+        assert_eq!(view(lib).await, first, "seed {seed}");
+    }
+    for lib in libs.iter().chain([&observer]) {
+        assert_every_row_has_its_file(lib).await;
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+/// One seed: the script is the same every run. scuttle-sync runs the random histories.
+#[tokio::test]
 async fn random_edits_on_three_libraries_converge() {
-    let mut seeds = tokio::task::JoinSet::new();
-    for seed in 0..6 {
-        seeds.spawn(random_edits(seed));
-    }
-    let fails: Vec<String> = seeds.join_all().await.into_iter().filter_map(Result::err).collect();
-    assert!(fails.is_empty(), "{} seeds failed, first: {}", fails.len(), fails[0]);
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else if entry.file_name() != "kura.lock" {
-            std::fs::copy(entry.path(), &target).unwrap();
-        }
-    }
+    random_edits(SEED).await;
 }
 
 #[tokio::test]
