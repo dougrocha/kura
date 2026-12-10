@@ -235,12 +235,25 @@ pub struct OpenedWindow {
     /// As shown: `482 913`.
     pub code: String,
     pub seconds: u64,
+    /// The code and where to reach this device, for a QR code; see [`pair_link`].
+    /// Only when this device is on Tailscale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 impl Pairing {
-    pub(crate) fn open_window(&self) -> OpenedWindow {
-        OpenedWindow { code: self.open().to_string(), seconds: WINDOW.as_secs() }
+    pub(crate) fn open_window(&self, reachable_at: Option<SocketAddr>) -> OpenedWindow {
+        let code = self.open();
+        OpenedWindow {
+            code: code.to_string(),
+            seconds: WINDOW.as_secs(),
+            link: reachable_at.map(|address| pair_link(address, code)),
+        }
     }
+}
+
+fn pair_link(address: SocketAddr, code: Code) -> String {
+    format!("kura://pair?address={address}&code={:06}", code.0)
 }
 
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(pairing: Pairing) -> Router<S> {
@@ -349,6 +362,14 @@ mod tests {
 
     fn ok<T>(result: ApiResult<T>) -> T {
         result.unwrap_or_else(|_| panic!("the pairing step was refused"))
+    }
+
+    #[test]
+    fn the_link_carries_the_address_and_the_code_with_its_leading_zeros() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/pair-link.json")).unwrap();
+        let field = |name: &str| fixture[name].as_str().unwrap().to_owned();
+        let link = pair_link(field("address").parse().unwrap(), field("code").parse().unwrap());
+        assert_eq!(link, field("link"));
     }
 
     #[test]

@@ -130,21 +130,21 @@ struct UpdatePill: View {
                         PillButton(title: "Relaunch") { updater.relaunch() }
                             .help("Kura also relaunches by itself the next time you hide it (⌘H)")
                     }
-                    if updater.phase != .relaunching && updater.phase != .upToDate {
+                    if updater.phase != .relaunching {
                         Button { updater.dismiss() } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 22, height: 22)
+                                .frame(width: 24, height: 24)
                                 .background(.quaternary, in: .circle)
                         }
                         .buttonStyle(.plain)
                         .help("Hide")
                     }
                 }
-                .padding(.leading, 7)
-                .padding(.trailing, 5)
-                .padding(.vertical, 5)
+                .padding(.leading, 13)
+                .padding(.trailing, 9)
+                .padding(.vertical, 11)
                 .glassEffect(.regular, in: .capsule)
                 .padding(12)
                 .transition(.opacity.combined(with: .offset(y: 8)))
@@ -195,16 +195,16 @@ private struct StatusIcon: View {
             case .upToDate:
                 Circle().fill(.primary)
                 Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.background)
             default:
                 Circle().fill(.primary)
                 Image(systemName: phase == .waitingForIdle ? "clock" : "arrow.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.background)
             }
         }
-        .frame(width: 18, height: 18)
+        .frame(width: 20, height: 20)
         .transition(.opacity)
     }
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "kura-core", "kura-server"]
+members = [".", "kura-core", "kura-ios", "kura-server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +29,7 @@ image = "0.25.10"
 jiff = { version = "0.2.24", features = ["serde"] }
 miette = { version = "7.6.0", features = ["fancy"] }
 nucleo-matcher = "0.3.1"
+qrcode = { version = "0.15", default-features = false }
 rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 reqwest = { version = "0.13.3", features = ["stream"] }
 rustls = { version = "0.23.40", default-features = false, features = ["aws_lc_rs", "std"] }
@@ -67,6 +68,7 @@ kura-core = { workspace = true }
 kura-server = { workspace = true }
 image = { workspace = true }
 miette = { workspace = true }
+qrcode = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 

@@ -1,5 +1,5 @@
-import AppKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 struct KuraImage: Decodable, Identifiable, Hashable, Sendable {
@@ -271,7 +271,13 @@ struct KuraClient: Sendable {
     }
 
     private static func png(from data: Data) -> Data? {
-        NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+        else { return nil }
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? png as Data : nil
     }
 
     private static func isStored(_ data: Data) -> Bool {

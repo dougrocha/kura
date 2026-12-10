@@ -203,12 +203,15 @@ struct Thumbnail: View {
     let cornerRadius: CGFloat
 
     var body: some View {
-        AsyncImage(url: url) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Color.secondary.opacity(0.15)
-        }
-        .clipShape(.rect(cornerRadius: cornerRadius))
+        Color.clear
+            .overlay {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.secondary.opacity(0.15)
+                }
+            }
+            .clipShape(.rect(cornerRadius: cornerRadius))
     }
 }
 

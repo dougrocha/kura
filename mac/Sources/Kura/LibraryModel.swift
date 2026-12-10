@@ -1,4 +1,7 @@
+#if os(macOS)
 import AppKit
+#endif
+import Foundation
 import Observation
 
 @MainActor
@@ -29,7 +32,11 @@ final class LibraryModel {
     private(set) var serverStartedAt: Date?
     private(set) var sync = SyncStatus.unknown
 
+    #if os(macOS)
     @ObservationIgnored private let server = ServerProcess()
+    #else
+    @ObservationIgnored private let server = EmbeddedServer()
+    #endif
     @ObservationIgnored private var copyGeneration = 0
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var hitOrder: [String]?
@@ -44,6 +51,7 @@ final class LibraryModel {
 
     init() {
         captions.onWrite = { [weak self] image in self?.patch(image, search: false) }
+        #if os(macOS)
         server.onUnexpectedExit = { [weak self] message in
             self?.client = nil
             self?.serverStartedAt = nil
@@ -51,6 +59,7 @@ final class LibraryModel {
             self?.isLive = false
             self?.error = message
         }
+        #endif
     }
 
     var selected: KuraImage? {
@@ -118,7 +127,18 @@ final class LibraryModel {
     }
 
     @discardableResult
-    func copy(_ image: KuraImage? = nil, restoring snapshot: Pasteboard.Snapshot? = nil) async -> Bool {
+    func copy(_ image: KuraImage? = nil) async -> Bool {
+        await copy(image, failed: {})
+    }
+
+    #if os(macOS)
+    @discardableResult
+    func copy(_ image: KuraImage? = nil, restoring snapshot: Pasteboard.Snapshot) async -> Bool {
+        await copy(image) { Pasteboard.restore(snapshot) }
+    }
+    #endif
+
+    private func copy(_ image: KuraImage?, failed: () -> Void) async -> Bool {
         guard let client, let image = image ?? selected else { return false }
         copyGeneration += 1
         let generation = copyGeneration
@@ -130,7 +150,7 @@ final class LibraryModel {
             show("Copied \(image.name)")
             return true
         } catch {
-            if let snapshot { Pasteboard.restore(snapshot) }
+            failed()
             if generation == copyGeneration { show("Couldn't copy: \(error.localizedDescription)") }
             return false
         }
@@ -259,9 +279,13 @@ final class LibraryModel {
     }
 
     func pick(_ image: KuraImage? = nil) async {
+        #if os(macOS)
         if await copy(image), config?.closeAfterCopy ?? true {
             NSApp.hide(nil)
         }
+        #else
+        await copy(image)
+        #endif
     }
 
     private func show(_ message: String) {
@@ -286,7 +310,9 @@ final class LibraryModel {
     }
 
     func shutdown() {
+        #if os(macOS)
         server.stop()
+        #endif
     }
 
     private func connect() async {
@@ -327,7 +353,9 @@ final class LibraryModel {
 
     func restartServer() async {
         guard serverStartedAt != nil || error != nil else { return }
+        #if os(macOS)
         server.stop()
+        #endif
         client = nil
         serverStartedAt = nil
         sync = .unknown

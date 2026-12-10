@@ -73,8 +73,6 @@ KURA_ENV=prod just tui           # browse your real library
 just run add meme.png -t funny   # any kura command
 ```
 
-Syncing between devices is in [docs/sync.md](docs/sync.md).
-
 To install the binary itself: `cargo install --path .`
 
 ### Mac app
@@ -166,8 +164,7 @@ Words are fuzzy matched against the name and tags, with the usual fzf
 operators (`'exact`, `^prefix`, `suffix$`, `!not`). A word that misses the name
 and tags can still match the start of a word in the image's caption (`wal`
 finds "WHEN THE BOSS WALKS IN"), and a caption hit shows the matching words
-after its name. [docs/search.md](docs/search.md) has the full rules and the
-ranking.
+after its name.
 
 Only the Mac app reads text out of images, so images added from the terminal
 are found by caption once the app has read them. The list's footer says how

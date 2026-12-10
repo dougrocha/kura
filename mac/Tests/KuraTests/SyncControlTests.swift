@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 
 @testable import Kura
@@ -19,12 +20,36 @@ struct SyncControlTests {
         #expect(plain == ServerReady(url: url, sync: nil))
     }
 
+    @Test func aControlAddressIsASocketPathOrALoopbackPortWithItsToken() {
+        let socket = ControlEndpoint("/tmp/a b/sync.sock")
+        #expect(socket.endpoint == .unix(path: "/tmp/a b/sync.sock") && socket.token == nil)
+        let loopback = ControlEndpoint("tcp://c0ffee@127.0.0.1:5123")
+        #expect(loopback.endpoint == .hostPort(host: "127.0.0.1", port: 5123) && loopback.token == "c0ffee")
+    }
+
+    @Test func aPairingQRCodeGivesTheAddressAndCodeAndNothingElseIsOne() throws {
+        let fixtureURL = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../fixtures/pair-link.json").standardized
+        let fixture = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: fixtureURL))
+        let text = try #require(fixture["link"])
+        let link = try #require(PairLink(text))
+        #expect(link.address == fixture["address"])
+        #expect(link.code == fixture["code"])
+        for other in [
+            "https://pair?address=100.64.0.7:7879&code=007406", "kura://unpair?address=a:1&code=007406",
+            "kura://pair?address=a:1&code=12345", "kura://pair?address=a:1&code=12345x", "kura://pair?code=007406",
+            "kura://pair?address=a:1&code=١٢٣٤٥٦",
+        ] {
+            #expect(PairLink(other) == nil, "\(other)")
+        }
+    }
+
     @Test func readsTheAnswerFromARealSocket() async throws {
         let path = "/tmp/kura-sync-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
         defer { unlink(path) }
         let server = try UnixServer(path: path, reply: answer("200 OK", "{\"name\":\"mac\",\"fingerprint\":\"ab\",\"short\":\"ab\",\"port\":7879,\"tailscale\":{\"enabled\":false,\"off\":\"not running\"}}"))
         defer { server.close() }
-        let device = try await SyncControl(socket: path).device()
+        let device = try await SyncControl(address: path).device()
         #expect(device.name == "mac" && device.port == 7879)
     }
 

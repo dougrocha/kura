@@ -1,6 +1,6 @@
 # Sync between two devices
 
-Two throwaway instances stand in for two devices. They pair with a 6-digit code over mutual TLS on loopback sync ports, then pull each other's edits. Design and routes: `docs/sync.md`, `kura-server/src/control.rs`.
+Two throwaway instances stand in for two devices. They pair with a 6-digit code over mutual TLS on loopback sync ports, then pull each other's edits. Routes: `kura-server/src/sync.rs` and `kura-server/src/control.rs`.
 
 Preconditions: `$KV up a --sync` (export the `KV_RUN` it prints), `$KV up b --sync`, both `doctor`s exit 0, `E=/tmp/kura-verify/$KV_RUN/sync; mkdir -p $E`, and `A=$(. /tmp/kv-$KV_RUN/a/env; echo $KV_SYNC); B=$(. /tmp/kv-$KV_RUN/b/env; echo $KV_SYNC)`.
 

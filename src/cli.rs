@@ -125,10 +125,11 @@ pub enum SyncAction {
     },
     /// Pair this device with another one, so the two can sync.
     ///
-    /// On the device to pair with, run `kura sync pair` to show a 6-digit code;
-    /// it needs `kura serve --sync` running there. Then, on this one, run
-    /// `kura sync pair <its address>` and type the code. Each code works once,
-    /// for two minutes and three tries.
+    /// On the device to pair with, run `kura sync pair` to show a QR code and a
+    /// 6-digit code; it needs `kura serve --sync` running there. Scan the QR code
+    /// with Kura on your iPhone (Settings › Devices › Add Device), or run
+    /// `kura sync pair <its address>` here and type the code. Each code works
+    /// once, for two minutes and three tries.
     Pair {
         /// The other device's name, as `kura sync devices` shows it nearby, or its address. Leave it out to show a code on this device.
         address: Option<String>,

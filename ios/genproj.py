@@ -1,0 +1,167 @@
+"""Writes ios/Kura.xcodeproj/project.pbxproj. The project is generated, not
+edited in Xcode: add or rename an iOS source file here, then run ios/build.sh."""
+import hashlib, os
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Kura.xcodeproj", "project.pbxproj")
+def oid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
+ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "CopyBurst", "AnimatedImage", "ImageEditor", "AddDeviceView", "TailnetStatus"]
+# The Mac app's files that build for iOS as they are. ServerProcess and
+# Pasteboard are AppKit-only; ios/Sources has iPhone versions with the same API.
+shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "PairingSheet", "AppIconImage"]
+files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
+L = []
+w = L.append
+w("// !$*UTF8*$!\n{\n\tarchiveVersion = 1;\n\tclasses = {\n\t};\n\tobjectVersion = 77;\n\tobjects = {\n")
+w("\n/* Begin PBXBuildFile section */\n")
+for g,n in files:
+    w(f"\t\t{oid('bf'+g+n)} /* {n}.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {oid('fr'+g+n)} /* {n}.swift */; }};\n")
+w(f"\t\t{oid('bficon')} /* AppIcon.icon in Resources */ = {{isa = PBXBuildFile; fileRef = {oid('fricon')} /* AppIcon.icon */; }};\n")
+w("/* End PBXBuildFile section */\n\n/* Begin PBXFileReference section */\n")
+for g,n in files:
+    w(f"\t\t{oid('fr'+g+n)} /* {n}.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {n}.swift; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('fricon')} /* AppIcon.icon */ = {{isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frplist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frheader')} /* kura.h */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kura.h; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frapp')} /* Kura.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kura.app; sourceTree = BUILT_PRODUCTS_DIR; }};\n")
+w("/* End PBXFileReference section */\n\n/* Begin PBXFrameworksBuildPhase section */\n")
+w(f"\t\t{oid('phfw')} /* Frameworks */ = {{\n\t\t\tisa = PBXFrameworksBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n")
+w("/* End PBXFrameworksBuildPhase section */\n\n/* Begin PBXGroup section */\n")
+def group(key, name, children, path=None):
+    p = f"\t\t\tpath = {path};\n" if path else ""
+    nm = f"\t\t\tname = {name};\n" if name and not path else ""
+    ch = "".join(f"\t\t\t\t{c},\n" for c in children)
+    w(f"\t\t{oid(key)} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n{ch}\t\t\t);\n{nm}{p}\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+group('gmain', None, [oid('gios'), oid('gshared'), oid('gres'), oid('grust'), oid('frplist'), oid('gproducts')])
+group('gios', None, [oid('fr'+'ios'+n) for n in ios], path='Sources')
+w(f"\t\t{oid('gshared')} /* Shared with the Mac */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n" + "".join(f"\t\t\t\t{oid('frshared'+n)},\n" for n in shared) + "\t\t\t);\n\t\t\tname = \"Shared with the Mac\";\n\t\t\tpath = ../mac/Sources/Kura;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n")
+w(f"\t\t{oid('gres')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('fricon')},\n\t\t\t);\n\t\t\tname = Resources;\n\t\t\tpath = ../mac/Resources;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+w(f"\t\t{oid('grust')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frheader')},\n\t\t\t);\n\t\t\tname = kura-ios;\n\t\t\tpath = ../kura-ios/include;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+w(f"\t\t{oid('gproducts')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frapp')},\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+w("/* End PBXGroup section */\n\n/* Begin PBXNativeTarget section */\n")
+w(f"""\t\t{oid('target')} /* Kura */ = {{
+\t\t\tisa = PBXNativeTarget;
+\t\t\tbuildConfigurationList = {oid('cltarget')};
+\t\t\tbuildPhases = (
+\t\t\t\t{oid('phrust')},
+\t\t\t\t{oid('phsrc')},
+\t\t\t\t{oid('phfw')},
+\t\t\t\t{oid('phres')},
+\t\t\t);
+\t\t\tbuildRules = (
+\t\t\t);
+\t\t\tdependencies = (
+\t\t\t);
+\t\t\tname = Kura;
+\t\t\tproductName = Kura;
+\t\t\tproductReference = {oid('frapp')};
+\t\t\tproductType = "com.apple.product-type.application";
+\t\t}};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+\t\t{oid('project')} /* Project object */ = {{
+\t\t\tisa = PBXProject;
+\t\t\tattributes = {{
+\t\t\t\tBuildIndependentTargetsInParallel = 1;
+\t\t\t\tLastUpgradeCheck = 2720;
+\t\t\t}};
+\t\t\tbuildConfigurationList = {oid('clproject')};
+\t\t\tdevelopmentRegion = en;
+\t\t\thasScannedForEncodings = 0;
+\t\t\tknownRegions = (
+\t\t\t\ten,
+\t\t\t\tBase,
+\t\t\t);
+\t\t\tmainGroup = {oid('gmain')};
+\t\t\tproductRefGroup = {oid('gproducts')};
+\t\t\tprojectDirPath = "";
+\t\t\tprojectRoot = "";
+\t\t\ttargets = (
+\t\t\t\t{oid('target')},
+\t\t\t);
+\t\t}};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+\t\t{oid('phres')} /* Resources */ = {{
+\t\t\tisa = PBXResourcesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t\t{oid('bficon')},
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t}};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+\t\t{oid('phrust')} /* Build kura-server (Rust) */ = {{
+\t\t\tisa = PBXShellScriptBuildPhase;
+\t\t\talwaysOutOfDate = 1;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+\t\t\t);
+\t\t\tinputPaths = (
+\t\t\t);
+\t\t\tname = "Build kura-server (Rust)";
+\t\t\toutputPaths = (
+\t\t\t);
+\t\t\trunOnlyForDeploymentPostprocessing = 0;
+\t\t\tshellPath = /bin/bash;
+\t\t\tshellScript = "\\"$PROJECT_DIR/rust.sh\\"\\n";
+\t\t\tshowEnvVarsInLog = 0;
+\t\t}};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+\t\t{oid('phsrc')} /* Sources */ = {{
+\t\t\tisa = PBXSourcesBuildPhase;
+\t\t\tbuildActionMask = 2147483647;
+\t\t\tfiles = (
+""")
+for g,n in files: w(f"\t\t\t\t{oid('bf'+g+n)},\n")
+w("\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t};\n/* End PBXSourcesBuildPhase section */\n\n/* Begin XCBuildConfiguration section */\n")
+proj_common = {
+ "ONLY_ACTIVE_ARCH":"YES","ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS":"YES",
+ "CLANG_ANALYZER_NONNULL":"YES","CLANG_ENABLE_OBJC_ARC":"YES","CLANG_ENABLE_OBJC_WEAK":"YES",
+ "CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING":"YES","CLANG_WARN_BOOL_CONVERSION":"YES","CLANG_WARN_COMMA":"YES",
+ "CLANG_WARN_CONSTANT_CONVERSION":"YES","CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS":"YES",
+ "CLANG_WARN_DIRECT_OBJC_ISA_USAGE":"YES_ERROR","CLANG_WARN_DOCUMENTATION_COMMENTS":"YES","CLANG_WARN_EMPTY_BODY":"YES",
+ "CLANG_WARN_ENUM_CONVERSION":"YES","CLANG_WARN_INFINITE_RECURSION":"YES","CLANG_WARN_INT_CONVERSION":"YES",
+ "CLANG_WARN_NON_LITERAL_NULL_CONVERSION":"YES","CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF":"YES",
+ "CLANG_WARN_OBJC_LITERAL_CONVERSION":"YES","CLANG_WARN_OBJC_ROOT_CLASS":"YES_ERROR",
+ "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER":"YES","CLANG_WARN_RANGE_LOOP_ANALYSIS":"YES",
+ "CLANG_WARN_STRICT_PROTOTYPES":"YES","CLANG_WARN_SUSPICIOUS_MOVE":"YES","CLANG_WARN_UNGUARDED_AVAILABILITY":"YES_AGGRESSIVE",
+ "CLANG_WARN_UNREACHABLE_CODE":"YES","CLANG_WARN__DUPLICATE_METHOD_MATCH":"YES","GCC_NO_COMMON_BLOCKS":"YES",
+ "GCC_WARN_64_TO_32_BIT_CONVERSION":"YES","GCC_WARN_ABOUT_RETURN_TYPE":"YES_ERROR","GCC_WARN_UNDECLARED_SELECTOR":"YES",
+ "GCC_WARN_UNINITIALIZED_AUTOS":"YES_AGGRESSIVE","GCC_WARN_UNUSED_FUNCTION":"YES","GCC_WARN_UNUSED_VARIABLE":"YES",
+ "LOCALIZATION_PREFERS_STRING_CATALOGS":"YES","STRING_CATALOG_GENERATE_SYMBOLS":"YES",
+ "ALWAYS_SEARCH_USER_PATHS":"NO","CLANG_ENABLE_MODULES":"YES","ENABLE_USER_SCRIPT_SANDBOXING":"NO",
+ "IPHONEOS_DEPLOYMENT_TARGET":"26.0","SDKROOT":"iphoneos","SWIFT_VERSION":"6.0","ENABLE_STRICT_OBJC_MSGSEND":"YES",
+ "GCC_C_LANGUAGE_STANDARD":"gnu17","CLANG_CXX_LANGUAGE_STANDARD":"\"gnu++20\"",
+}
+def conf(key, name, settings):
+    body = "".join(f"\t\t\t\t{k} = {v};\n" for k,v in sorted(settings.items()))
+    w(f"\t\t{oid(key)} /* {name} */ = {{\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {{\n{body}\t\t\t}};\n\t\t\tname = {name};\n\t\t}};\n")
+conf('pdebug','Debug',{**proj_common,"DEBUG_INFORMATION_FORMAT":"dwarf","SWIFT_OPTIMIZATION_LEVEL":"\"-Onone\"","SWIFT_ACTIVE_COMPILATION_CONDITIONS":"\"DEBUG $(inherited)\"","GCC_OPTIMIZATION_LEVEL":"0","ENABLE_TESTABILITY":"YES"})
+conf('prelease','Release',{**proj_common,"DEBUG_INFORMATION_FORMAT":"\"dwarf-with-dsym\"","SWIFT_COMPILATION_MODE":"wholemodule","VALIDATE_PRODUCT":"YES"})
+tgt = {
+ "PRODUCT_NAME":"Kura","PRODUCT_BUNDLE_IDENTIFIER":"com.dougrocha.kura.phone",
+ "INFOPLIST_FILE":"Info.plist","MARKETING_VERSION":"0.1.0","CURRENT_PROJECT_VERSION":"1",
+ "CODE_SIGN_STYLE":"Automatic","TARGETED_DEVICE_FAMILY":"1","SUPPORTED_PLATFORMS":"\"iphoneos iphonesimulator\"",
+ "ASSETCATALOG_COMPILER_APPICON_NAME":"AppIcon",
+ "\"EXCLUDED_ARCHS[sdk=iphonesimulator*]\"":"x86_64",
+ "SUPPORTS_MACCATALYST":"NO","SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD":"NO","SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD":"NO",
+ "SWIFT_OBJC_BRIDGING_HEADER":"\"$(PROJECT_DIR)/../kura-ios/include/kura.h\"",
+ "\"KURA_RUST_TARGET[sdk=iphoneos*]\"":"\"aarch64-apple-ios\"",
+ "\"KURA_RUST_TARGET[sdk=iphonesimulator*]\"":"\"aarch64-apple-ios-sim\"",
+ "LIBRARY_SEARCH_PATHS":"\"$(PROJECT_DIR)/../target/$(KURA_RUST_TARGET)/release\"",
+ "OTHER_LDFLAGS":"(\n\t\t\t\t\t\"-lkura_ios\",\n\t\t\t\t\t\"-framework\",\n\t\t\t\t\tSecurity,\n\t\t\t\t\t\"-framework\",\n\t\t\t\t\tSystemConfiguration,\n\t\t\t\t)",
+ "LD_RUNPATH_SEARCH_PATHS":"(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"@executable_path/Frameworks\",\n\t\t\t\t)",
+ "ENABLE_PREVIEWS":"NO","DEAD_CODE_STRIPPING":"YES",
+}
+conf('tdebug','Debug',tgt)
+conf('trelease','Release',tgt)
+w("/* End XCBuildConfiguration section */\n\n/* Begin XCConfigurationList section */\n")
+for key,items in [('clproject',['pdebug','prelease']),('cltarget',['tdebug','trelease'])]:
+    w(f"\t\t{oid(key)} = {{\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\t{oid(items[0])},\n\t\t\t\t{oid(items[1])},\n\t\t\t);\n\t\t\tdefaultConfigurationIsVisible = 0;\n\t\t\tdefaultConfigurationName = Release;\n\t\t}};\n")
+w("/* End XCConfigurationList section */\n\t};\n\trootObject = " + oid('project') + " /* Project object */;\n}\n")
+open(out,'w').write("".join(L))
