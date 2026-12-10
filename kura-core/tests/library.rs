@@ -120,6 +120,36 @@ async fn rejects_bad_sources_without_leaving_files() {
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn thumbnails_asked_for_at_once_all_succeed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(tmp.path()).await;
+    let mut big = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1600, 1600, |x, y| image::Rgb([x as u8, y as u8, (x ^ y) as u8]))
+        .write_to(&mut big, image::ImageFormat::Png)
+        .unwrap();
+    let added = lib.add(Source::bytes(big.into_inner(), None), name("big"), &[], None).await.unwrap();
+    let hash = added.image().hash().clone();
+
+    let asks: Vec<_> = (0..16)
+        .map(|_| {
+            let (lib, hash) = (lib.clone(), hash.clone());
+            tokio::spawn(async move { lib.thumbnail(&hash, ThumbSize::Preview).await })
+        })
+        .collect();
+    for ask in asks {
+        let thumb = ask.await.unwrap().unwrap();
+        image::open(thumb.path()).expect("a whole thumbnail");
+    }
+    let dir = lib.thumbnail(&hash, ThumbSize::Preview).await.unwrap().path().parent().unwrap().to_owned();
+    let temps: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("tmp"))
+        .collect();
+    assert!(temps.is_empty(), "{temps:?}");
+}
+
 #[tokio::test]
 async fn thumbnails_keep_transparency() {
     let tmp = tempfile::tempdir().unwrap();
