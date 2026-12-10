@@ -1,5 +1,4 @@
 mod cli;
-mod image_protocol_cache;
 mod live_sync;
 mod tui;
 
@@ -45,7 +44,7 @@ async fn main() -> Result<()> {
 
     match command {
         Commands::Nuke => paths.destroy().await.into_diagnostic()?,
-        Commands::Serve(args) => kura_server::run(paths, args).await.map_err(|e| miette!("{e}"))?,
+        Commands::Serve(args) => kura_server::run(paths, config_file, args).await.map_err(|e| miette!("{e}"))?,
         command => {
             let device = paths.device.clone();
             let lib = Library::open(paths).await.into_diagnostic()?;

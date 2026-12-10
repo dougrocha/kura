@@ -24,6 +24,8 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
-    let config = ConfigFile::locate()?.load()?;
-    kura_server::run(LibraryPaths::resolve(args.library.as_deref(), args.state.as_deref(), &config)?, args.serve).await
+    let config_file = ConfigFile::locate()?;
+    let config = config_file.load()?;
+    let paths = LibraryPaths::resolve(args.library.as_deref(), args.state.as_deref(), &config)?;
+    kura_server::run(paths, config_file, args.serve).await
 }

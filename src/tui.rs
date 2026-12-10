@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use hako::clipboard::clipboard;
 use hako::{
     App, Event, Frame, KeyCode, ScrollList, TextInput, TextInputEvent,
@@ -14,7 +16,7 @@ use kura_core::{
     ThumbSize,
 };
 
-use crate::{image_protocol_cache::ImageProtocolCache, live_sync::SyncNote};
+use crate::live_sync::SyncNote;
 
 pub enum Action {
     Rename { hash: ImageHash, new_name: String },
@@ -120,7 +122,7 @@ impl KuraApp {
             tag_input: None,
             untag_input: None,
             tag_error: None,
-            protocol_cache: ImageProtocolCache::new(),
+            protocol_cache: ImageProtocolCache::default(),
             image_cancellation_token: CancellationToken::new(),
         };
 
@@ -595,6 +597,41 @@ impl App for KuraApp {
         let tags_inner = tags_block.inner(right_chunks[1]);
         frame.render_widget(tags_block, right_chunks[1]);
         frame.render_widget(Paragraph::new(tags_text), tags_inner);
+    }
+}
+
+const MAX_SIZE: usize = 10;
+
+#[derive(Default)]
+struct ImageProtocolCache {
+    map: HashMap<String, StatefulProtocol>,
+    order: Vec<String>,
+}
+
+impl ImageProtocolCache {
+    fn insert(&mut self, hash: String, protocol: StatefulProtocol) {
+        if !self.map.contains_key(&hash) {
+            self.order.push(hash.clone());
+        }
+        self.map.insert(hash, protocol);
+
+        while self.map.len() > MAX_SIZE {
+            let evict = self.order.remove(0);
+            self.map.remove(&evict);
+        }
+    }
+
+    fn take(&mut self, hash: &str) -> Option<StatefulProtocol> {
+        if let Some(protocol) = self.map.remove(hash) {
+            self.order.retain(|h| h != hash);
+            Some(protocol)
+        } else {
+            None
+        }
+    }
+
+    fn contains(&self, hash: &str) -> bool {
+        self.map.contains_key(hash)
     }
 }
 
