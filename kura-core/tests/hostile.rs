@@ -90,6 +90,8 @@ async fn a_copy_of_a_library_can_sync_with_it() {
         common::open_paths(LibraryPaths { marks, ..LibraryPaths::under(tmp.path().join("b")) }).await.unwrap(),
     );
     let _ = add(&a, 8, "on-a").await;
+    let after_a = jiff::Timestamp::now().as_millisecond();
+    while jiff::Timestamp::now().as_millisecond() <= after_a {}
     let _ = add(&b, 9, "on-b").await;
 
     b.pull_from(&a).await.unwrap();
