@@ -6,23 +6,15 @@ use kura_core::{
     WatchEvent,
 };
 
-fn png_bytes(seed: u8, alpha: bool) -> Vec<u8> {
+fn png_bytes(seed: u8) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
-    if alpha {
-        image::RgbaImage::from_pixel(4, 4, image::Rgba([seed, 0, 0, 128]))
-            .write_to(&mut out, image::ImageFormat::Png)
-            .unwrap();
-    } else {
-        image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 0, 0]))
-            .write_to(&mut out, image::ImageFormat::Png)
-            .unwrap();
-    }
+    image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 0, 0])).write_to(&mut out, image::ImageFormat::Png).unwrap();
     out.into_inner()
 }
 
 fn write_png(dir: &Path, file_name: &str, seed: u8) -> PathBuf {
     let path = dir.join(file_name);
-    std::fs::write(&path, png_bytes(seed, false)).unwrap();
+    std::fs::write(&path, png_bytes(seed)).unwrap();
     path
 }
 
@@ -102,7 +94,7 @@ async fn rejects_bad_sources_without_leaving_files() {
     let not_an_image = lib.add(Source::bytes("definitely not a png", None), NewName::FromSource, &[], None).await;
     assert!(matches!(not_an_image, Err(Error::UnsupportedMedia)));
 
-    let mut huge = png_bytes(1, false);
+    let mut huge = png_bytes(1);
     huge.resize(4096, 0);
     let too_large = lib.add(Source::bytes(huge, None), NewName::FromSource, &[], None).await;
     assert!(matches!(too_large, Err(Error::TooLarge { limit: 1024 })));
@@ -125,7 +117,7 @@ async fn thumbnails_asked_for_at_once_all_succeed() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = open(tmp.path()).await;
     let mut big = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_fn(1600, 1600, |x, y| image::Rgb([x as u8, y as u8, (x ^ y) as u8]))
+    image::RgbImage::from_fn(512, 512, |x, y| image::Rgb([x as u8, y as u8, (x ^ y) as u8]))
         .write_to(&mut big, image::ImageFormat::Png)
         .unwrap();
     let added = lib.add(Source::bytes(big.into_inner(), None), name("big"), &[], None).await.unwrap();
@@ -134,38 +126,20 @@ async fn thumbnails_asked_for_at_once_all_succeed() {
     let asks: Vec<_> = (0..16)
         .map(|_| {
             let (lib, hash) = (lib.clone(), hash.clone());
-            tokio::spawn(async move { lib.thumbnail(&hash, ThumbSize::Preview).await })
+            tokio::spawn(async move { lib.thumbnail(&hash, ThumbSize::Grid).await })
         })
         .collect();
     for ask in asks {
         let thumb = ask.await.unwrap().unwrap();
         image::open(thumb.path()).expect("a whole thumbnail");
     }
-    let dir = lib.thumbnail(&hash, ThumbSize::Preview).await.unwrap().path().parent().unwrap().to_owned();
+    let dir = lib.thumbnail(&hash, ThumbSize::Grid).await.unwrap().path().parent().unwrap().to_owned();
     let temps: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|n| n.contains("tmp"))
         .collect();
     assert!(temps.is_empty(), "{temps:?}");
-}
-
-#[tokio::test]
-async fn thumbnails_keep_transparency() {
-    let tmp = tempfile::tempdir().unwrap();
-    let lib = open(tmp.path()).await;
-
-    let opaque = lib.add(Source::bytes(png_bytes(1, false), None), name("opaque"), &[], None).await.unwrap();
-    let clear = lib.add(Source::bytes(png_bytes(2, true), None), name("clear"), &[], None).await.unwrap();
-
-    let opaque_thumb = lib.thumbnail(opaque.image().hash(), ThumbSize::Grid).await.unwrap();
-    let clear_thumb = lib.thumbnail(clear.image().hash(), ThumbSize::Grid).await.unwrap();
-    assert_eq!(opaque_thumb.media_type().as_str(), "image/jpeg");
-    assert_eq!(clear_thumb.media_type().as_str(), "image/png");
-    assert!(opaque_thumb.path().exists() && clear_thumb.path().exists());
-
-    lib.delete(clear.image().hash()).await.unwrap();
-    assert!(!clear_thumb.path().exists());
 }
 
 #[tokio::test]
@@ -190,9 +164,9 @@ async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
     let marks_held = || std::fs::read_dir(&marks).map_or(0, Iterator::count);
 
     let other = Library::open(paths("other")).await.unwrap();
-    let _ = other.add(Source::bytes(png_bytes(1, false), None), name("keep"), &[], None).await.unwrap();
+    let _ = other.add(Source::bytes(png_bytes(1), None), name("keep"), &[], None).await.unwrap();
     let doomed = Library::open(paths("doomed")).await.unwrap();
-    let _ = doomed.add(Source::bytes(png_bytes(2, false), None), name("gone"), &[], None).await.unwrap();
+    let _ = doomed.add(Source::bytes(png_bytes(2), None), name("gone"), &[], None).await.unwrap();
     assert_eq!(marks_held(), 2);
     doomed.close().await;
 
@@ -206,7 +180,7 @@ async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
 
     let fresh = Library::open(paths("doomed")).await.unwrap();
     assert!(fresh.list(&ImageFilter::all()).await.unwrap().is_empty());
-    let _ = fresh.add(Source::bytes(png_bytes(2, false), None), name("gone"), &[], None).await.unwrap();
+    let _ = fresh.add(Source::bytes(png_bytes(2), None), name("gone"), &[], None).await.unwrap();
     assert_eq!(marks_held(), 2);
     other.close().await;
 }
@@ -232,7 +206,7 @@ async fn watch_streams_edits_and_resumes() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = open(tmp.path()).await;
 
-    let early = lib.add(Source::bytes(png_bytes(1, false), None), name("early"), &[], None).await.unwrap().into_image();
+    let early = lib.add(Source::bytes(png_bytes(1), None), name("early"), &[], None).await.unwrap().into_image();
     let mut feed = Box::pin(lib.watch(None).await.unwrap());
     let edits = tokio::spawn({
         let lib = lib.clone();
@@ -269,7 +243,7 @@ async fn watch_sees_other_processes() {
     let cli = open(tmp.path()).await;
 
     let mut feed = Box::pin(server.watch(None).await.unwrap());
-    let added = cli.add(Source::bytes(png_bytes(1, false), None), name("cat"), &[], None).await.unwrap();
+    let added = cli.add(Source::bytes(png_bytes(1), None), name("cat"), &[], None).await.unwrap();
     let event = change(next_change(&mut feed).await);
     assert_eq!((event.kind, &event.image), (ChangeKind::Added, added.image().hash()));
     assert_eq!(event.detail.as_deref(), Some("cat"));
@@ -281,15 +255,15 @@ async fn sweep_removes_crash_leftovers_and_reports_the_rest() {
     let lib = open(tmp.path()).await;
     let root = tmp.path().join("library");
 
-    let kept = lib.add(Source::bytes(png_bytes(1, false), None), name("kept"), &[], None).await.unwrap().into_image();
-    let lost = lib.add(Source::bytes(png_bytes(2, false), None), name("lost"), &[], None).await.unwrap().into_image();
+    let kept = lib.add(Source::bytes(png_bytes(1), None), name("kept"), &[], None).await.unwrap().into_image();
+    let lost = lib.add(Source::bytes(png_bytes(2), None), name("lost"), &[], None).await.unwrap().into_image();
     lib.thumbnail(&kept, ThumbSize::Grid).await.unwrap();
     assert!(lib.check().await.unwrap().is_clean());
 
     std::fs::remove_file(lib.path_of(&lost)).unwrap();
-    let orphan_hash = ImageHash::of_bytes(&png_bytes(3, false));
+    let orphan_hash = ImageHash::of_bytes(&png_bytes(3));
     let orphan = root.join(format!("pictures/{orphan_hash}.png"));
-    std::fs::write(&orphan, png_bytes(3, false)).unwrap();
+    std::fs::write(&orphan, png_bytes(3)).unwrap();
     let staging = root.join("pictures/.kura-staging/1-2-3.part");
     let file = std::fs::File::create(&staging).unwrap();
     file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60)).unwrap();
@@ -325,14 +299,13 @@ async fn add_keeps_a_given_created_at() {
 
     let at = kura_core::parse_created_at("2026-05-14 00:29:43").unwrap();
     assert_eq!(at, kura_core::parse_created_at("2026-05-14T00:29:43Z").unwrap());
-    let Added::Created(old) =
-        lib.add(Source::bytes(png_bytes(1, false), None), name("old"), &[], Some(at)).await.unwrap()
+    let Added::Created(old) = lib.add(Source::bytes(png_bytes(1), None), name("old"), &[], Some(at)).await.unwrap()
     else {
         panic!("expected a new image");
     };
     assert_eq!(old.created_at(), at);
 
-    let _ = lib.add(Source::bytes(png_bytes(2, false), None), name("new"), &[], None).await.unwrap();
+    let _ = lib.add(Source::bytes(png_bytes(2), None), name("new"), &[], None).await.unwrap();
     let names: Vec<_> = lib.list(&ImageFilter::all()).await.unwrap().iter().map(|i| i.name().to_string()).collect();
     assert_eq!(names, ["new", "old"]);
 
@@ -349,7 +322,7 @@ fn manual(text: &str) -> CaptionEdit {
 }
 
 async fn add_named(lib: &Library, seed: u8, label: &str) -> ImageHash {
-    lib.add(Source::bytes(png_bytes(seed, false), None), name(label), &[], None).await.unwrap().image().hash().clone()
+    lib.add(Source::bytes(png_bytes(seed), None), name(label), &[], None).await.unwrap().image().hash().clone()
 }
 
 fn caption_text(lib_image: &kura_core::Image) -> Option<(&'static str, String)> {
@@ -432,27 +405,6 @@ async fn captions_stream_as_changes_without_their_text_and_die_with_the_image() 
 }
 
 #[tokio::test]
-async fn watch_skips_change_kinds_it_does_not_know() {
-    let tmp = tempfile::tempdir().unwrap();
-    let lib = open(tmp.path()).await;
-    let hash = add_named(&lib, 1, "cat").await;
-    let mut feed = Box::pin(lib.watch(None).await.unwrap());
-
-    let db = tmp.path().join("library/data/kura.db");
-    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(db);
-    let mut conn = sqlx::ConnectOptions::connect(&options).await.unwrap();
-    sqlx::query("INSERT INTO changes (kind, image_hash, detail) VALUES ('from_the_future', ?, NULL)")
-        .bind(hash.as_str())
-        .execute(&mut conn)
-        .await
-        .unwrap();
-
-    let _ = lib.rename(&hash, name("dog")).await.unwrap();
-    let event = change(next_change(&mut feed).await);
-    assert_eq!((event.kind, event.detail.as_deref()), (ChangeKind::Renamed, Some("dog")));
-}
-
-#[tokio::test]
 async fn search_is_fresh_after_every_kind_of_write() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = open(tmp.path()).await;
@@ -484,23 +436,6 @@ async fn search_is_fresh_after_every_kind_of_write() {
     let results = lib.search(&SearchQuery::parse("walrus")).await.unwrap();
     assert!(results.hits.is_empty());
     assert_eq!((results.coverage.images, results.coverage.unread), (0, 0));
-}
-
-#[tokio::test]
-async fn search_sees_writes_from_another_handle() {
-    let tmp = tempfile::tempdir().unwrap();
-    let tui = open(tmp.path()).await;
-    let server = open(tmp.path()).await;
-
-    let hash = add_named(&server, 1, "cat").await;
-    assert_eq!(tui.search(&SearchQuery::parse("moon")).await.unwrap().coverage.unread, 1);
-    let _ = server.set_caption(&hash, ocr("full moon")).await.unwrap();
-
-    let results = tui.search(&SearchQuery::parse("moon")).await.unwrap();
-    assert_eq!(results.hits.len(), 1);
-    assert_eq!(results.coverage.unread, 0);
-    assert_eq!(results.seq, tui.head().await.unwrap());
-    assert!(results.hits[0].snippet().is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

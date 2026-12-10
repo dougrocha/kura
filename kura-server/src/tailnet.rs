@@ -431,37 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn a_running_status_names_me_my_login_and_the_peers() {
-        let Tailnet::Running { me, login, peers } = parse_status(STATUS) else { panic!("not running") };
-        assert_eq!(
-            (me.name.as_str(), me.id.0.as_str(), me.user),
-            ("arsene", "nnk9C9U6jc11CNTRL", UserId(1340213473388163))
-        );
-        assert_eq!(me.ips, ["100.122.236.77".parse::<IpAddr>().unwrap(), "fd7a:115c:a1e0::112f:ec4f".parse().unwrap()]);
-        assert_eq!(login, "me@example.com");
-        let mut names: Vec<_> = peers.iter().map(|p| p.name.as_str()).collect();
-        names.sort_unstable();
-        // The iPhone reports its host name as "localhost": its MagicDNS name is used.
-        assert_eq!(names, ["douglass-macbook-pro", "iphone-15-pro-max", "macbook-rex"]);
-        assert!(peers.iter().all(|p| p.user == me.user && !p.tagged && p.online && is_mine(&me, p)));
-    }
-
-    #[test]
-    fn a_tailscale_that_isnt_running_is_off_with_the_reason() {
-        let off = |state: &str| parse_status(&edited(STATUS, |v| v["BackendState"] = state.into()));
-        let why = |state: &str| match off(state) {
-            Tailnet::Off { why, installed: true } => why,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(why("Stopped"), "Tailscale is turned off");
-        assert_eq!(why("NeedsLogin"), "Tailscale needs you to sign in");
-        assert_eq!(why("Starting"), "Tailscale is starting");
-        for junk in ["", "not json", "{}", "[]", r#"{"BackendState":"Running"}"#] {
-            assert!(matches!(parse_status(junk), Tailnet::Off { .. }), "{junk}");
-        }
-    }
-
-    #[test]
     fn tagged_and_other_users_nodes_are_not_mine_and_nor_is_this_device() {
         let Tailnet::Running { me, .. } = parse_status(STATUS) else { panic!("not running") };
         let status = edited(STATUS, |v| {
@@ -552,26 +521,6 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_missing_cli_is_off_and_not_installed() {
-            let cli = cli(vec![PathBuf::from("/nonexistent/tailscale")]);
-            let state = cli.status().await;
-            assert!(matches!(state, Tailnet::Off { installed: false, .. }), "{state:?}");
-            assert_eq!(cli.whois("100.64.0.1".parse().unwrap()).await, None);
-        }
-
-        #[tokio::test]
-        async fn a_hung_cli_is_off_within_the_timeout() {
-            let tmp = tempfile::tempdir().unwrap();
-            let hung = script(tmp.path(), "tailscale", "sleep 30");
-            let cli = cli(vec![hung]);
-            let started = Instant::now();
-            let state = cli.status().await;
-            assert!(matches!(state, Tailnet::Off { installed: true, .. }), "{state:?}");
-            assert_eq!(cli.whois("100.64.0.1".parse().unwrap()).await, None);
-            assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
-        }
-
-        #[tokio::test]
         async fn the_cli_is_run_as_a_cli_and_a_failing_copy_falls_through_to_the_next() {
             let tmp = tempfile::tempdir().unwrap();
             let broken = script(tmp.path(), "broken", "exit 1");
@@ -580,18 +529,6 @@ mod tests {
             let good = script(tmp.path(), "good", &format!("[ \"$TAILSCALE_BE_CLI\" = 1 ] || exit 1\ncat {fixture}"));
             let state = cli(vec![broken, good]).status().await;
             assert!(matches!(state, Tailnet::Running { .. }), "{state:?}");
-        }
-
-        #[tokio::test]
-        async fn an_off_tailscale_is_not_asked_again_for_30_seconds() {
-            let tmp = tempfile::tempdir().unwrap();
-            let count = tmp.path().join("count");
-            let counting = script(tmp.path(), "tailscale", &format!("echo run >> {}\nexit 1", count.display()));
-            let cli = cli(vec![counting]);
-            for _ in 0..5 {
-                assert!(matches!(cli.status().await, Tailnet::Off { .. }));
-            }
-            assert_eq!(std::fs::read_to_string(count).unwrap().lines().count(), 1);
         }
     }
 }

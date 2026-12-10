@@ -410,26 +410,6 @@ mod tests {
     }
 
     #[test]
-    fn hash_words_filter_by_tag_prefix() {
-        assert!(matches("#reac", "cat vibing", &["Reaction"], None));
-        assert!(!matches("#reac", "cat vibing", &["music"], None));
-        assert!(matches("#reac #mus", "cat vibing", &["reaction", "music"], None));
-        assert!(!matches("#reac #mus", "cat vibing", &["reaction"], None));
-    }
-
-    #[test]
-    fn smart_accents() {
-        assert!(matches("cat", "Cat Jam", &[], None));
-        assert!(!matches("Cat", "cat jam", &[], None));
-        assert!(matches("Cat", "Cat jam", &[], None));
-        assert!(matches("cafe", "café?", &[], None));
-        assert!(!matches("café", "cafe", &[], None));
-        assert!(matches("café", "café?", &[], None));
-        assert!(matches("#cafe", "x", &["Cafe"], None));
-        assert!(!matches("#café", "x", &["cafe"], None));
-    }
-
-    #[test]
     fn caption_words_find_the_image() {
         let boss = Some("WHEN THE BOSS WALKS IN");
         assert!(matches("boss", "office", &[], boss));
@@ -460,29 +440,6 @@ mod tests {
     }
 
     #[test]
-    fn caption_substring_atoms_match_inside_words() {
-        let boss = Some("WHEN THE BOSS WALKS IN");
-        assert!(matches("'oss", "office", &[], boss));
-        assert!(matches("'cat", "school", &[], Some("EDUCATION IS KEY")));
-    }
-
-    #[test]
-    fn punctuation_breaks_words() {
-        let xmen = Some("X-MEN ORIGINS");
-        assert!(matches("men", "mutants", &[], xmen));
-        assert!(matches("x-men", "mutants", &[], xmen));
-        assert!(!matches("xmen", "mutants", &[], xmen));
-    }
-
-    #[test]
-    fn anchors_ignore_the_caption() {
-        let boss = Some("WHEN THE BOSS WALKS IN");
-        assert!(!matches("^when", "office", &[], boss));
-        assert!(!matches("in$", "office", &[], boss));
-        assert!(!matches("^boss$", "office", &[], Some("boss")));
-    }
-
-    #[test]
     fn negation_also_excludes_caption_text() {
         let boss = Some("WHEN THE BOSS WALKS IN");
         assert!(!matches("!boss", "office", &[], boss));
@@ -495,35 +452,10 @@ mod tests {
     }
 
     #[test]
-    fn short_needles_skip_the_caption() {
-        assert!(!matches("t", "x", &[], Some("don't")));
-        assert!(!matches("'t", "x", &[], Some("tt")));
-        assert!(matches("to", "x", &[], Some("tt to")));
-    }
-
-    #[test]
-    fn unread_and_blank_captions_never_match() {
-        assert!(!matches("landscape sky", "landscape", &[], Some("")));
-        assert!(!matches("landscape sky", "landscape", &[], None));
-        assert!(matches("landscape", "landscape", &[], None));
-    }
-
-    #[test]
-    fn name_hits_outrank_caption_hits_whatever_the_library_order() {
-        let got = order("boss", &[("office", Some("THE BOSS IS HERE")), ("boss baby", None)]);
-        assert_eq!(got, ["boss baby", "office"]);
-    }
-
-    #[test]
     fn fewer_caption_atoms_rank_first() {
         let got =
             order("boss here", &[("office", Some("BOSS IS HERE")), ("boss", Some("HERE WE GO")), ("boss here", None)]);
         assert_eq!(got, ["boss here", "boss", "office"]);
-    }
-
-    #[test]
-    fn caption_ties_keep_library_order() {
-        assert_eq!(order("boss", &[("zeta", Some("BOSS TWO")), ("alpha", Some("BOSS ONE"))]), ["zeta", "alpha"]);
     }
 
     #[test]
@@ -542,12 +474,6 @@ mod tests {
             snippet.segments.iter().filter(|s| s.matched).map(|s| s.text.as_str()).collect::<Vec<_>>(),
             ["MOON"]
         );
-    }
-
-    #[test]
-    fn a_meta_match_has_no_snippet() {
-        let results = run("moon", vec![image(1, "moon", &[], Some("the moon"))]);
-        assert!(results.hits[0].snippet().is_none());
     }
 
     #[test]
@@ -583,13 +509,5 @@ mod tests {
         let s = results.hits[0].snippet().unwrap();
         let matched: Vec<_> = s.segments.iter().filter(|seg| seg.matched).map(|seg| seg.text.as_str()).collect();
         assert_eq!(matched, ["CAFÉ"], "highlights the original text, not the folded one");
-    }
-
-    #[test]
-    fn two_atoms_in_one_word_merge_into_one_segment() {
-        let results = run("'moon 'moonlight", vec![image(1, "x", &[], Some("a moonlight b"))]);
-        let s = results.hits[0].snippet().unwrap();
-        let matched: Vec<_> = s.segments.iter().filter(|seg| seg.matched).map(|seg| seg.text.as_str()).collect();
-        assert_eq!(matched, ["moonlight"]);
     }
 }

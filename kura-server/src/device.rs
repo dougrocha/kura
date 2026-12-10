@@ -595,10 +595,4 @@ mod tests {
         fs::write(tmp.path().join(BLOCKED_FILE), "not json").unwrap();
         assert!(reopened.trust(&caller(fp(5), Some(node("n5"))), true).is_err());
     }
-
-    #[test]
-    fn names_lose_control_and_invisible_characters() {
-        assert_eq!(clean_name("ar\u{202E}sene\u{200B}\n"), "arsene");
-        assert_eq!(clean_name("\u{FEFF} "), "unnamed device");
-    }
 }

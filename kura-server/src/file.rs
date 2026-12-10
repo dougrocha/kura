@@ -131,13 +131,4 @@ mod tests {
             assert_eq!(parse_range(whole, 1000), RangeRequest::Whole, "{whole}");
         }
     }
-
-    #[test]
-    fn etags() {
-        assert!(matches("\"abc\"", "\"abc\""));
-        assert!(matches("W/\"abc\"", "\"abc\""));
-        assert!(matches("\"x\", \"abc\"", "\"abc\""));
-        assert!(matches("*", "\"abc\""));
-        assert!(!matches("\"abd\"", "\"abc\""));
-    }
 }

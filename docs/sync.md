@@ -229,8 +229,9 @@ others:
 The shown names depend only on the docs of the images that are visible, not on
 the order edits arrived or on which rows exist. `sync::project` recomputes a
 clash as a whole and moves names aside before setting them, so a watcher sees
-one rename per image. `kura-core/tests/projection.rs` checks this against
-random histories and pull orders.
+one rename per image. `kura-core/tests/projection.rs` checks the shown names
+against different pull orders, and the random histories in
+`kura-core/tests/sync.rs` check that they converge.
 
 ---
 
@@ -613,13 +614,14 @@ would shadow it.
 synced in both directions, list the same images, names, tags and captions. A
 deleted image doesn't come back.
 
-`kura-core/tests/sync.rs` covers two-way edits, deletes, name clashes,
-snapshots after trimming, restores caught by a peer and by the mark, libraries
-from before sync, and 12 random histories over three libraries.
-`kura-server/tests/sync.rs` runs the same flow over real HTTP. The tests found
-two bugs. A re-projected image counted its own suffixed name as taken. And
-trimming everything a peer had acknowledged left a restored device nothing to
-compare against, which is why `keep_ops` exists.
+`kura-core/tests/sync.rs` covers two-way edits, deletes, snapshots after
+trimming, restores caught by a peer and by the mark, and six random histories
+over three libraries that edit, rename into clashes, delete and pull in any
+order. `kura-server/tests/sync.rs` checks the TLS transport, pairing and trust
+over real connections. The tests found two bugs. A re-projected image counted
+its own suffixed name as taken. And trimming everything a peer had acknowledged
+left a restored device nothing to compare against, which is why `keep_ops`
+exists.
 
 A review by five agents found more, now fixed and tested in
 `kura-core/tests/{projection,recovery,hostile}.rs` and scuttle-sync's unit

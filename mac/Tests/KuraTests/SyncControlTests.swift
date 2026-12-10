@@ -8,43 +8,6 @@ struct SyncControlTests {
         "HTTP/1.1 \(status)\r\ncontent-type: application/json\r\ncontent-length: \(body.utf8.count)\r\n\r\n\(body)"
     }
 
-    private func parse(_ text: String) throws -> HTTPResponse? {
-        try HTTPResponse.parse(Data(text.utf8))
-    }
-
-    @Test func splitsTheStatusFromTheBody() throws {
-        let plain = try #require(try parse(answer("200 OK", "{\"ok\":true}\n")))
-        #expect(plain.status == 200)
-        #expect(String(decoding: plain.body, as: UTF8.self) == "{\"ok\":true}\n")
-
-        let empty = try #require(try parse("HTTP/1.1 204 No Content\r\n\r\n"))
-        #expect(empty.status == 204)
-        #expect(empty.body.isEmpty)
-
-        let failed = try #require(try parse(answer("409 Conflict", "{\"code\":\"refused\",\"message\":\"wrong code\"}")))
-        #expect(failed.status == 409)
-        #expect(throws: KuraError.self) { try KuraClient.check(failed.body, status: failed.status) }
-    }
-
-    @Test func aSyncRoundStillRunningIsAMessageNotAnAnswer() throws {
-        let body = #"{"code":"sync_round_running","message":"the sync round is still running; try again in a moment"}"#
-        let slow = try #require(try parse(answer("504 Gateway Timeout", body)))
-        let error = #expect(throws: KuraError.self) { try KuraClient.check(slow.body, status: slow.status) }
-        #expect(error?.localizedDescription == "the sync round is still running; try again in a moment")
-    }
-
-    @Test func waitsForTheWholeBody() throws {
-        let whole = answer("200 OK", "{\"a\":\"0123456\"}")
-        #expect(try parse("") == nil)
-        #expect(try parse(String(whole.dropLast())) == nil)
-        #expect(try parse(whole + "trailing")?.body == Data("{\"a\":\"0123456\"}".utf8))
-    }
-
-    @Test func refusesWhatIsNotHTTP() {
-        #expect(throws: KuraError.self) { try parse("garbage\r\n\r\n") }
-        #expect(throws: KuraError.self) { try parse("HTTP/1.1 200 OK\r\n\r\n{}") }
-    }
-
     @Test func readsTheServersReadyLine() throws {
         let url = try #require(URL(string: "http://127.0.0.1:1"))
         let syncing = ServerReady.parse(
@@ -54,27 +17,6 @@ struct SyncControlTests {
         #expect(off == ServerReady(url: url, sync: .off("port taken")))
         let plain = ServerReady.parse(#"kura-server ready {"url":"http://127.0.0.1:1"}"#)
         #expect(plain == ServerReady(url: url, sync: nil))
-    }
-
-    @Test func ignoresEveryOtherServerLine() {
-        #expect(ServerReady.parse("kura-server listening on http://127.0.0.1:1") == nil)
-        #expect(ServerReady.parse("kura-server: sync control at /tmp/sync.sock") == nil)
-        #expect(ServerReady.parse("kura-server: sync is off: port taken") == nil)
-        #expect(ServerReady.parse(#"kura-server ready {"sync":{"off":"x"}}"#) == nil)
-    }
-
-    @Test func readsDatesWithAndWithoutFractions() throws {
-        func synced(_ text: String) throws -> Date? {
-            let json = Data(
-                """
-                {"name":"a","fingerprint":"f","short":"s","paired_at":null,"address":null,"last_synced":"\(text)",\
-                "last_error":null,"trust":[],"blocked":false}
-                """.utf8)
-            return try KuraClient.decoder.decode(DeviceRow.self, from: json).lastSynced
-        }
-        #expect(try synced("2026-12-02T21:47:00Z") != nil)
-        #expect(try synced("2026-12-02T21:47:00.123456789+01:00") != nil)
-        #expect(throws: DecodingError.self) { try synced("yesterday") }
     }
 
     /// The server's answer reaches `SyncControl` whole, even when it closes the

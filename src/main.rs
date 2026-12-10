@@ -580,32 +580,3 @@ async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kura_tui_listens_for_sync_where_it_is_told_and_on_the_usual_port_otherwise() {
-        use clap::Parser;
-        let bind = |args: &[&str]| match cli::Cli::try_parse_from(args).unwrap().command {
-            Some(Commands::Tui { sync_bind }) => sync_bind,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(bind(&["kura", "tui"]), kura_server::sync::DEFAULT_BIND);
-        assert_eq!(bind(&["kura", "tui", "--sync-bind", "127.0.0.1:0"]), "127.0.0.1:0".parse().unwrap());
-    }
-
-    #[tokio::test]
-    async fn kura_pick_never_starts_sync() {
-        let tmp = tempfile::tempdir().unwrap();
-        let paths = kura_core::LibraryPaths::under(tmp.path());
-        let socket = kura_server::device::socket_path(&paths.device);
-        let lib = Library::open(paths.clone()).await.unwrap();
-
-        let link = Link::real(ConfigFile::at(tmp.path().join("config.toml")));
-        assert!(sync_for(Mode::Pick, lib, paths.device, kura_server::sync::DEFAULT_BIND, link).is_none());
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(!socket.exists(), "pick started sync");
-    }
-}

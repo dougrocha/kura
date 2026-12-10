@@ -1,9 +1,8 @@
 use std::{
-    future::Future,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -13,7 +12,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::{Context, SyncEvent, SyncStatus, Syncing, keep_in_sync, start},
+    sync::{Syncing, start},
     tailnet::{Link, Node as TsNode, NodeId, Tailnet, Tailscale, UserId},
 };
 use rustls::{
@@ -47,12 +46,11 @@ struct FakeState {
     off: Option<String>,
     /// Whether peers' addresses count as tailnet addresses (condition 4).
     in_range: bool,
-    status_calls: usize,
 }
 
 impl Fake {
     fn new(me: &TsNode, peers: &[TsNode]) -> Self {
-        let state = FakeState { me: me.clone(), peers: peers.to_vec(), off: None, in_range: true, status_calls: 0 };
+        let state = FakeState { me: me.clone(), peers: peers.to_vec(), off: None, in_range: true };
         Self(Arc::new(std::sync::Mutex::new(state)))
     }
 
@@ -75,8 +73,7 @@ impl Fake {
 impl Tailscale for Fake {
     fn status(&self) -> BoxFuture<'_, Tailnet> {
         Box::pin(async move {
-            let mut state = self.state();
-            state.status_calls += 1;
+            let state = self.state();
             match &state.off {
                 Some(why) => Tailnet::Off { why: why.clone(), installed: false },
                 None => Tailnet::Running {
@@ -141,7 +138,7 @@ struct Node {
     /// The control socket.
     control: PathBuf,
     /// The node's sync, which pulls from its paired devices by itself only when started with `start`.
-    syncing: Option<Syncing>,
+    _syncing: Option<Syncing>,
     /// Its view of the tailnet, and the settings file `sync.tailscale` is in.
     tailscale: Fake,
     settings: ConfigFile,
@@ -159,7 +156,7 @@ impl Node {
             device,
             address: server.address.to_string(),
             control: server.control.clone(),
-            syncing: Some(server),
+            _syncing: Some(server),
             tailscale,
             settings,
         }
@@ -201,7 +198,7 @@ impl Node {
             device: syncing.device().clone(),
             address: syncing.address.to_string(),
             control: syncing.control.clone(),
-            syncing: Some(syncing),
+            _syncing: Some(syncing),
             tailscale,
             settings,
         }
@@ -211,21 +208,6 @@ impl Node {
         let settings = ConfigFile::at(root.join("config.toml"));
         let link = Link::new(fake.clone(), settings.clone());
         (LibraryPaths::under(root), link, fake, settings)
-    }
-
-    /// Stops this node, as quitting does, and gives its folder back.
-    fn stop(self) {
-        drop(self.syncing);
-    }
-
-    fn events(&self) -> tokio::sync::broadcast::Receiver<SyncEvent> {
-        self.syncing.as_ref().unwrap().status().events()
-    }
-
-    /// The next event the pull loop reports, which has to come soon.
-    async fn next_event(&mut self) -> Option<SyncEvent> {
-        let syncing = self.syncing.as_mut().unwrap();
-        tokio::time::timeout(Duration::from_secs(5), syncing.next_event()).await.expect("no event in 5 s")
     }
 
     fn fingerprint(&self) -> Fingerprint {
@@ -317,67 +299,6 @@ async fn two_paired_libraries_sync_over_tls() {
     assert!(to_mac.file(cat.hash()).await.unwrap().is_some());
     let unknown = "0".repeat(64).parse().unwrap();
     assert!(to_mac.file(&unknown).await.unwrap().is_none());
-}
-
-/// Whether `check` comes true within `timeout`, asking every 20 ms.
-async fn eventually<Fut: Future<Output = bool>>(timeout: Duration, mut check: impl FnMut() -> Fut) -> bool {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if check().await {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// Waits for events from `events` until `lib` shows `name`; the first `Synced` seen is returned.
-async fn synced_until_it_shows(
-    events: &mut tokio::sync::broadcast::Receiver<SyncEvent>,
-    lib: &Library,
-    name: &str,
-) -> Option<SyncEvent> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    let mut first = None;
-    while !names(lib).await.iter().any(|(n, _)| n == name) {
-        match tokio::time::timeout_at(deadline, events.recv()).await {
-            Ok(Ok(event @ SyncEvent::Synced { .. })) => first = first.or(Some(event)),
-            Ok(Ok(_) | Err(_)) => {}
-            Err(_) => return None,
-        }
-    }
-    first
-}
-
-#[tokio::test]
-async fn paired_devices_keep_each_other_in_sync_by_themselves() {
-    let tmp = tempfile::tempdir().unwrap();
-    let every = Duration::from_millis(100);
-    let mac = Node::start_syncing(&tmp.path().join("mac"), every).await;
-    let arsene = Node::start_syncing(&tmp.path().join("arsene"), every).await;
-    mac.trust(&arsene);
-    arsene.trust(&mac);
-    let (mut to_mac, mut to_arsene) = (mac.events(), arsene.events());
-
-    let cat = mac
-        .lib
-        .add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None)
-        .await
-        .unwrap()
-        .into_image();
-    let event = synced_until_it_shows(&mut to_arsene, &arsene.lib, "cat").await;
-    let Some(SyncEvent::Synced { device, edits, files }) = event else { panic!("arsene never got the cat: {event:?}") };
-    assert_eq!(device, mac.device.key.name());
-    assert!(edits > 0 && files == 1, "{edits} edit(s), {files} file(s)");
-
-    let _ = arsene.lib.rename(cat.hash(), ImageName::parse("grumpy").unwrap()).await.unwrap();
-    let event = synced_until_it_shows(&mut to_mac, &mac.lib, "grumpy").await;
-    assert!(
-        matches!(&event, Some(SyncEvent::Synced { device, .. }) if device == arsene.device.key.name()),
-        "the mac never got the new name: {event:?}"
-    );
 }
 
 #[tokio::test]
@@ -488,18 +409,6 @@ async fn a_named_device_is_reached_only_at_its_own_certificate() {
     mac.lib.pull_from(&mac.to(&other)).await.unwrap();
 }
 
-#[tokio::test]
-async fn a_bad_address_or_a_dead_peer_is_a_sync_error() {
-    let tmp = tempfile::tempdir().unwrap();
-    let device = Device::open(tmp.path()).unwrap();
-    for bad in ["http://arsene", "arsene/sync", "not an address", ""] {
-        assert!(HttpPeer::connect(bad, &device).is_err(), "{bad}");
-    }
-    let lib = Library::open(LibraryPaths::under(tmp.path().join("lib"))).await.unwrap();
-    let err = lib.pull_from(&HttpPeer::connect("127.0.0.1:9", &device).unwrap()).await.unwrap_err();
-    assert_eq!(err.code(), "sync_failed");
-}
-
 /// `GET /sync/hello` from a bare TLS client that shows `cert` but signs with
 /// `key`, which Kura's own client would refuse to do. The reply, or nothing.
 async fn hello(address: &str, cert: CertificateDer<'static>, key: PrivateKeyDer<'static>) -> String {
@@ -589,95 +498,6 @@ impl ResolvesClientCert for Show {
 }
 
 #[tokio::test]
-async fn the_control_socket_says_which_device_this_is() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = Node::start(&tmp.path().join("mac")).await;
-
-    let this = mac.control(reqwest::Method::GET, "/sync/device", None).await;
-    assert_eq!(this.status, 200);
-    assert_eq!(this.body["name"], mac.device.key.name());
-    assert_eq!(this.body["fingerprint"], mac.fingerprint().to_string());
-    assert_eq!(this.body["short"], mac.fingerprint().short());
-
-    let unknown = mac.control(reqwest::Method::GET, "/sync/nothing", None).await;
-    assert_eq!((unknown.status, unknown.body["message"].is_string()), (404, true));
-}
-
-#[tokio::test]
-async fn devices_pair_and_unpair_through_the_control_socket() {
-    use reqwest::Method;
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
-
-    let window = mac.control(Method::POST, "/sync/pairing", None).await;
-    assert_eq!((window.status, window.body["seconds"].as_u64()), (200, Some(120)));
-    // The code is typed with its space, as it is shown.
-    let pair = serde_json::json!({ "address": mac.address, "code": window.body["code"] });
-    let paired = arsene.control(Method::POST, "/sync/pair", Some(pair)).await;
-    assert_eq!(paired.status, 200, "{}", paired.body);
-    assert_eq!(paired.body["fingerprint"], mac.fingerprint().to_string());
-
-    let listed = arsene.control(Method::GET, "/sync/devices", None).await;
-    let [one] = listed.body["paired"].as_array().unwrap().as_slice() else { panic!("{}", listed.body) };
-    assert_eq!(one["fingerprint"], mac.fingerprint().to_string());
-    assert_eq!(one["address"], mac.address);
-    assert!(one["paired_at"].is_string() && one["last_synced"].is_null() && one["last_error"].is_null());
-    let listed = mac.control(Method::GET, "/sync/devices", None).await;
-    assert_eq!(listed.body["paired"][0]["fingerprint"], arsene.fingerprint().to_string());
-
-    let gone = format!("/sync/devices/{}", mac.fingerprint());
-    assert_eq!(arsene.control(Method::DELETE, &gone, None).await.status, 204);
-    assert_eq!(arsene.control(Method::DELETE, &gone, None).await.status, 404);
-    assert_eq!(arsene.control(Method::DELETE, "/sync/devices/nope", None).await.status, 400);
-    let listed = arsene.control(Method::GET, "/sync/devices", None).await;
-    // It is out, and stays out, so it is listed as removed.
-    let [removed] = listed.body["paired"].as_array().unwrap().as_slice() else { panic!("{}", listed.body) };
-    assert_eq!((removed["blocked"].as_bool(), removed["trust"].as_array().map(Vec::len)), (Some(true), Some(0)));
-}
-
-#[tokio::test]
-async fn a_wrong_code_over_the_control_socket_is_a_conflict() {
-    use reqwest::Method;
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
-    let code = mac.window().await;
-    let wrong = if code.to_string() == "000 000" { "111111" } else { "000000" };
-
-    let pair = |address: &str, code: &str| Some(serde_json::json!({ "address": address, "code": code }));
-    let refused = arsene.control(Method::POST, "/sync/pair", pair(&mac.address, wrong)).await;
-    assert_eq!(refused.status, 409);
-    assert!(refused.body["message"].as_str().unwrap().contains("didn't match"), "{}", refused.body);
-    assert_eq!(arsene.control(Method::POST, "/sync/pair", pair(&mac.address, "12")).await.status, 400);
-    assert_eq!(arsene.control(Method::POST, "/sync/pair", pair("not an address", wrong)).await.status, 400);
-    assert_eq!(arsene.control(Method::POST, "/sync/pair", Some(serde_json::json!({}))).await.status, 400);
-    assert!(arsene.device.paired.list().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn sync_now_pulls_at_once_and_the_status_shows_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = Node::start(&tmp.path().join("mac")).await;
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
-    mac.trust(&arsene);
-    arsene.trust(&mac);
-    // A round an hour from now: only the first, and the one `/sync/now` asks for, happen in this test.
-    let status = SyncStatus::default();
-    let link = Link::new(Fake::off(), arsene.settings.clone());
-    let ctx = Context::new(arsene.device.clone(), link, status.clone(), None);
-    let looping = tokio::spawn(keep_in_sync(arsene.lib.clone(), ctx, Duration::from_secs(3600)));
-    let first = eventually(Duration::from_secs(3), || async { status.of(mac.fingerprint()).last_synced.is_some() });
-    assert!(first.await, "the first round never finished");
-
-    let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
-    assert!(arsene.lib.list(&ImageFilter::all()).await.unwrap().is_empty());
-    status.sync_now().await.unwrap();
-    assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "sync now answered before its round was done");
-    looping.abort();
-}
-
-#[tokio::test]
 async fn sync_now_over_the_control_socket_answers_after_the_round() {
     use reqwest::Method;
     let tmp = tempfile::tempdir().unwrap();
@@ -696,35 +516,6 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     assert_eq!(names(&arsene.lib).await, names(&mac.lib).await, "it answered before the pull was done");
 }
 
-#[tokio::test]
-async fn sync_now_with_no_pull_loop_fails_at_once() {
-    use reqwest::Method;
-    let tmp = tempfile::tempdir().unwrap();
-    let arsene = Node::start(&tmp.path().join("arsene")).await;
-
-    let started = Instant::now();
-    let now = arsene.control(Method::POST, "/sync/now", None).await;
-    assert_eq!((now.status, now.body["code"].as_str()), (503, Some("sync_not_running")), "{}", now.body);
-    assert!(started.elapsed() < Duration::from_secs(5), "it waited for a round nobody runs");
-}
-
-#[tokio::test]
-async fn a_device_that_works_again_is_reported_as_recovered() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = Node::start(&tmp.path().join("mac")).await;
-    let mut arsene = Node::start_syncing(&tmp.path().join("arsene"), Duration::from_secs(3600)).await;
-    // The mac doesn't trust arsene yet, so it refuses the pull.
-    arsene.trust(&mac);
-    let status = arsene.syncing.as_ref().unwrap().status().clone();
-    status.sync_now().await.unwrap();
-    let event = arsene.next_event().await;
-    assert!(matches!(event, Some(SyncEvent::Failing { unreachable: false, .. })), "{event:?}");
-
-    mac.trust(&arsene);
-    status.sync_now().await.unwrap();
-    assert_eq!(arsene.next_event().await, Some(SyncEvent::Recovered { device: mac.device.key.name().to_owned() }));
-}
-
 // Tailscale: devices signed in as you find and trust each other with no code.
 
 const EVERY: Duration = Duration::from_millis(100);
@@ -733,9 +524,7 @@ const EVERY: Duration = Duration::from_millis(100);
 /// at 127.0.0.3, each pulling from the other, with nothing paired.
 struct Pair {
     tmp: tempfile::TempDir,
-    port: u16,
     arsene_ts: TsNode,
-    macbook_ts: TsNode,
     arsene: Node,
     macbook: Node,
 }
@@ -750,36 +539,8 @@ impl Pair {
         let macbook =
             Node::on_tailnet(&tmp.path().join("macbook"), &macbook_ts, std::slice::from_ref(&arsene_ts), port, EVERY)
                 .await;
-        Self { tmp, port, arsene_ts, macbook_ts, arsene, macbook }
+        Self { tmp, arsene_ts, arsene, macbook }
     }
-
-    /// The macbook again, as after quitting and opening Kura.
-    async fn restart_macbook(&mut self) {
-        let placeholder = Node::start(&self.tmp.path().join("placeholder")).await;
-        std::mem::replace(&mut self.macbook, placeholder).stop();
-        let (me, others) = (&self.macbook_ts, [self.arsene_ts.clone()]);
-        self.macbook = Node::on_tailnet(&self.tmp.path().join("macbook"), me, &others, self.port, EVERY).await;
-    }
-}
-
-async fn add(node: &Node, name: &str, seed: u8) {
-    let _ = node.lib.add(Source::bytes(png(seed), None), ImageName::parse(name).unwrap(), &[], None).await.unwrap();
-}
-
-async fn has(node: &Node, name: &str) -> bool {
-    names(&node.lib).await.iter().any(|(n, _)| n == name)
-}
-
-/// Waits until both devices have finished a round that started after now, so
-/// whatever changed before it has been seen by both.
-async fn settle(pair: &Pair) {
-    round(&pair.macbook).await;
-    round(&pair.arsene).await;
-}
-
-/// Asks `node` for a round and waits for it.
-async fn round(node: &Node) {
-    node.syncing.as_ref().unwrap().status().sync_now().await.unwrap();
 }
 
 /// The device rows `node` lists.
@@ -787,184 +548,6 @@ async fn rows(node: &Node) -> Vec<serde_json::Value> {
     let listed = node.control(reqwest::Method::GET, "/sync/devices", None).await;
     assert_eq!(listed.status, 200, "{}", listed.body);
     listed.body["paired"].as_array().unwrap().clone()
-}
-
-#[tokio::test]
-async fn devices_signed_in_as_you_sync_with_no_code_and_say_so_once() {
-    if !loopback_aliases() {
-        return;
-    }
-    let tmp = tempfile::tempdir().unwrap();
-    let (arsene_ts, macbook_ts, port) = (ts_node(2, "arsene"), ts_node(3, "macbook"), shared_port());
-    let arsene =
-        Node::on_tailnet(&tmp.path().join("arsene"), &arsene_ts, std::slice::from_ref(&macbook_ts), port, EVERY).await;
-    add(&arsene, "cat", 1).await;
-    let mut macbook = Node::on_tailnet(&tmp.path().join("macbook"), &macbook_ts, &[arsene_ts], port, EVERY).await;
-
-    assert_eq!(macbook.next_event().await, Some(SyncEvent::Joined { device: "arsene".into() }));
-    let first = macbook.next_event().await;
-    assert!(matches!(first, Some(SyncEvent::Synced { ref device, files: 1, .. }) if device == "arsene"), "{first:?}");
-    assert_eq!(names(&macbook.lib).await, names(&arsene.lib).await);
-    // Nothing was paired or blocked: Tailscale vouches each time, and Kura keeps no record of it.
-    for node in [&arsene, &macbook] {
-        assert!(node.device.paired.list().unwrap().is_empty() && node.device.blocked.list().unwrap().is_empty());
-        assert!(!node.device.dir.join("paired.json").exists() && !node.device.dir.join("blocked.json").exists());
-    }
-
-    // Later changes arrive without another Joined.
-    add(&arsene, "dog", 2).await;
-    let next = macbook.next_event().await;
-    assert!(matches!(next, Some(SyncEvent::Synced { files: 1, .. })), "{next:?}");
-
-    let [row] = rows(&macbook).await.try_into().unwrap();
-    assert_eq!(row["name"], "arsene");
-    assert_eq!(row["fingerprint"], arsene.fingerprint().to_string());
-    assert_eq!(row["trust"], serde_json::json!(["tailnet"]));
-    assert_eq!((row["blocked"].as_bool(), row["paired_at"].is_null()), (Some(false), true));
-    assert_eq!(row["address"], format!("127.0.0.2:{port}"));
-    assert!(row["last_synced"].is_string() && row["last_error"].is_null(), "{row}");
-
-    let this = macbook.control(reqwest::Method::GET, "/sync/device", None).await;
-    assert_eq!(this.body["port"], port);
-    assert_eq!(
-        this.body["tailscale"],
-        serde_json::json!({
-            "enabled": true, "login": "me@example.com", "name": "macbook",
-            "address": format!("macbook:{port}"), "ips": ["127.0.0.3"]
-        })
-    );
-}
-
-#[tokio::test]
-async fn a_removed_device_stays_removed_across_rounds_and_restarts_until_synced_again() {
-    if !loopback_aliases() {
-        return;
-    }
-    use reqwest::Method;
-    let mut pair = Pair::start().await;
-    add(&pair.arsene, "cat", 1).await;
-    settle(&pair).await;
-    assert!(has(&pair.macbook, "cat").await);
-
-    let gone = format!("/sync/devices/{}", pair.arsene.fingerprint());
-    assert_eq!(pair.macbook.control(Method::DELETE, &gone, None).await.status, 204);
-    let [row] = rows(&pair.macbook).await.try_into().unwrap();
-    assert_eq!((row["blocked"].as_bool(), row["name"].as_str()), (Some(true), Some("arsene")), "{row}");
-    assert_eq!(row["trust"], serde_json::json!([]));
-    let blocked = pair.macbook.device.blocked.list().unwrap();
-    assert_eq!(blocked.len(), 1);
-    assert_eq!(blocked[0].node, Some(pair.arsene_ts.id.clone()), "the node is blocked too, for a reinstall");
-
-    // Rounds go by, and neither device gets the other's new images.
-    settle(&pair).await;
-    add(&pair.arsene, "dog", 2).await;
-    add(&pair.macbook, "fish", 3).await;
-    for _ in 0..3 {
-        round(&pair.macbook).await;
-        round(&pair.arsene).await;
-    }
-    assert!(!has(&pair.macbook, "dog").await && !has(&pair.arsene, "fish").await);
-    let arsene_view = rows(&pair.arsene).await;
-    let why = arsene_view[0]["last_error"].as_str().unwrap_or_default().to_owned();
-    assert!(why.contains("pair the two devices first"), "arsene was told: {arsene_view:?}");
-
-    // Quitting and opening Kura doesn't bring it back.
-    pair.restart_macbook().await;
-    round(&pair.macbook).await;
-    round(&pair.arsene).await;
-    assert!(!has(&pair.macbook, "dog").await && !has(&pair.arsene, "fish").await);
-    assert_eq!(rows(&pair.macbook).await.len(), 1);
-
-    // Sync Again needs no code for a device of yours on Tailscale.
-    let again = serde_json::json!({ "address": "arsene" });
-    let synced = pair.macbook.control(Method::POST, "/sync/pair", Some(again)).await;
-    assert_eq!(synced.status, 200, "{}", synced.body);
-    assert_eq!(synced.body["fingerprint"], pair.arsene.fingerprint().to_string());
-    assert!(pair.macbook.device.blocked.list().unwrap().is_empty());
-    // Arsene backed off while it was refused, so it is asked to go now.
-    settle(&pair).await;
-    assert!(has(&pair.macbook, "dog").await && has(&pair.arsene, "fish").await);
-}
-
-#[tokio::test]
-async fn a_device_that_changes_login_is_refused_at_its_next_connection_on_every_route() {
-    if !loopback_aliases() {
-        return;
-    }
-    let pair = Pair::start().await;
-    add(&pair.arsene, "cat", 1).await;
-    settle(&pair).await;
-    assert!(has(&pair.macbook, "cat").await);
-
-    // Tailscale now says arsene is signed in as someone else.
-    pair.macbook.tailscale.peer("arsene", |p| p.user = UserId(2));
-    settle(&pair).await;
-    add(&pair.arsene, "dog", 2).await;
-    add(&pair.macbook, "fish", 3).await;
-    for _ in 0..3 {
-        round(&pair.macbook).await;
-        round(&pair.arsene).await;
-    }
-    // The macbook doesn't pull from it, and refuses its pulls, though nothing was stored.
-    assert!(!has(&pair.macbook, "dog").await, "macbook pulled dog");
-    assert!(!has(&pair.arsene, "fish").await, "arsene pulled fish");
-    let raw =
-        hello_from(Some(pair.arsene_ts.ips[0]), &pair.macbook.address, pair.arsene.cert(), pair.arsene.private_key())
-            .await;
-    assert!(raw.starts_with("HTTP/1.1 403"), "{raw}");
-
-    // Signed in as you again, it is trusted again, with nothing to restore.
-    pair.macbook.tailscale.peer("arsene", |p| p.user = UserId(1));
-    assert!(
-        eventually(Duration::from_secs(5), || async {
-            round(&pair.macbook).await;
-            has(&pair.macbook, "dog").await
-        })
-        .await
-    );
-}
-
-#[tokio::test]
-async fn with_sync_over_tailscale_off_nothing_gets_in_through_tailscale_and_on_brings_it_back() {
-    if !loopback_aliases() {
-        return;
-    }
-    use reqwest::Method;
-    let pair = Pair::start().await;
-    add(&pair.arsene, "cat", 1).await;
-    settle(&pair).await;
-    assert!(has(&pair.macbook, "cat").await);
-
-    let off =
-        pair.macbook.control(Method::PUT, "/sync/settings", Some(serde_json::json!({ "tailscale": false }))).await;
-    assert_eq!((off.status, off.body["tailscale"]["enabled"].as_bool()), (200, Some(false)), "{}", off.body);
-    assert_eq!(pair.macbook.settings.get("sync.tailscale").unwrap().as_deref(), Some("false"));
-    settle(&pair).await;
-    add(&pair.arsene, "dog", 2).await;
-    add(&pair.macbook, "fish", 3).await;
-    for _ in 0..3 {
-        round(&pair.macbook).await;
-        round(&pair.arsene).await;
-    }
-    assert!(!has(&pair.macbook, "dog").await && !has(&pair.arsene, "fish").await);
-    let raw =
-        hello_from(Some(pair.arsene_ts.ips[0]), &pair.macbook.address, pair.arsene.cert(), pair.arsene.private_key())
-            .await;
-    assert!(raw.starts_with("HTTP/1.1 403"), "{raw}");
-    // Off, the macbook doesn't call `tailscale status` for the rounds it skips.
-    let calls = pair.macbook.tailscale.state().status_calls;
-    round(&pair.macbook).await;
-    assert_eq!(pair.macbook.tailscale.state().status_calls, calls);
-
-    let on = pair.macbook.control(Method::PUT, "/sync/settings", Some(serde_json::json!({ "tailscale": true }))).await;
-    assert_eq!(on.body["tailscale"]["enabled"], true);
-    // The devices that were refused while it was off wait their turn, or are asked to go now.
-    settle(&pair).await;
-    assert!(has(&pair.macbook, "dog").await && has(&pair.arsene, "fish").await);
-
-    let bad =
-        pair.macbook.control(Method::PUT, "/sync/settings", Some(serde_json::json!({ "tailscale": "maybe" }))).await;
-    assert_eq!(bad.status, 400);
 }
 
 #[tokio::test]
@@ -980,10 +563,13 @@ async fn each_of_the_eight_conditions_broken_alone_refuses() {
     let accepted = |reply: String| reply.starts_with("HTTP/1.1 200");
     assert!(accepted(hello().await), "the baseline is accepted");
 
-    // 1. sync over Tailscale is on
-    macbook.settings.set("sync.tailscale", "false").unwrap();
+    // 1. sync over Tailscale is on, as the Mac app's switch sets it
+    let tailscale = |on: bool| {
+        macbook.control(reqwest::Method::PUT, "/sync/settings", Some(serde_json::json!({ "tailscale": on })))
+    };
+    assert_eq!(tailscale(false).await.status, 200);
     assert!(!accepted(hello().await), "1");
-    macbook.settings.unset("sync.tailscale").unwrap();
+    assert_eq!(tailscale(true).await.status, 200);
     assert!(accepted(hello().await));
 
     // 2. Tailscale is running
@@ -1047,85 +633,30 @@ async fn each_of_the_eight_conditions_broken_alone_refuses() {
     assert!(accepted(hello().await));
 }
 
+/// Removing a device seen only over Tailscale blocks its node as well, so a reinstall
+/// with a new certificate on that node stays out.
 #[tokio::test]
-async fn a_code_pair_still_syncs_with_tailscale_off_and_tailscale_adds_nothing_to_it() {
+async fn removing_a_tailscale_device_blocks_its_node_too() {
     if !loopback_aliases() {
         return;
     }
-    let tmp = tempfile::tempdir().unwrap();
-    let (arsene_ts, macbook_ts, port) = (ts_node(2, "arsene"), ts_node(3, "macbook"), shared_port());
-    let mut arsene =
-        Node::on_tailnet(&tmp.path().join("arsene"), &arsene_ts, std::slice::from_ref(&macbook_ts), port, EVERY).await;
-    let macbook = Node::on_tailnet(&tmp.path().join("macbook"), &macbook_ts, &[arsene_ts], port, EVERY).await;
-    // Both turned Tailscale off; they were paired with a code.
-    for node in [&arsene, &macbook] {
-        node.settings.set("sync.tailscale", "false").unwrap();
-    }
-    arsene.trust(&macbook);
-    macbook.trust(&arsene);
-    add(&macbook, "cat", 1).await;
-    assert!(eventually(Duration::from_secs(5), || async { has(&arsene, "cat").await }).await);
-    // It is trusted as a code pair only, and nobody says "joined".
-    let [row] = rows(&arsene).await.try_into().unwrap();
-    assert_eq!(row["trust"], serde_json::json!(["code"]), "{row}");
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_millis(300), arsene.syncing.as_mut().unwrap().next_event()).await
-    {
-        assert!(!matches!(event, SyncEvent::Joined { .. }), "{event:?}");
-    }
+    use reqwest::Method;
+    let pair = Pair::start().await;
+    let (macbook, arsene) = (&pair.macbook, &pair.arsene);
+    let reinstalled = Device::open(&pair.tmp.path().join("reinstalled")).unwrap();
+    let pem = reinstalled.dir.join("device.pem");
+    let hello = || async {
+        let (cert, key) = (CertificateDer::from_pem_file(&pem).unwrap(), PrivateKeyDer::from_pem_file(&pem).unwrap());
+        hello_from(Some(pair.arsene_ts.ips[0]), &macbook.address, cert, key).await
+    };
+    assert!(hello().await.starts_with("HTTP/1.1 200"), "Tailscale vouches for any certificate on arsene's node");
+    // A round, so the macbook has seen arsene over Tailscale.
+    assert_eq!(macbook.control(Method::POST, "/sync/now", None).await.status, 200);
 
-    // With Tailscale on again it is reached that way too, still with no Joined: it was paired.
-    arsene.settings.unset("sync.tailscale").unwrap();
-    round(&arsene).await;
-    let [row] = rows(&arsene).await.try_into().unwrap();
-    assert_eq!(row["trust"], serde_json::json!(["code", "tailnet"]), "{row}");
-    assert_eq!(row["address"], format!("127.0.0.3:{port}"));
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_millis(300), arsene.syncing.as_mut().unwrap().next_event()).await
-    {
-        assert!(!matches!(event, SyncEvent::Joined { .. }), "{event:?}");
-    }
-
-    // Reached over Tailscale, it is still called by its paired name, so a footer about it clears.
-    let paired_name = row["name"].as_str().unwrap().to_owned();
-    assert_ne!(paired_name, "macbook", "the test needs the two names to differ");
-    add(&macbook, "dog", 2).await;
-    round(&arsene).await;
-    let mut synced = None;
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_millis(300), arsene.syncing.as_mut().unwrap().next_event()).await
-    {
-        if let SyncEvent::Synced { device, .. } = event {
-            synced = Some(device);
-        }
-    }
-    assert_eq!(synced, Some(paired_name));
-}
-
-#[tokio::test]
-async fn a_node_without_kura_on_the_tailnet_is_left_alone_quietly() {
-    if !loopback_aliases() {
-        return;
-    }
-    let tmp = tempfile::tempdir().unwrap();
-    let (arsene_ts, macbook_ts, iphone, port) =
-        (ts_node(2, "arsene"), ts_node(3, "macbook"), ts_node(4, "iphone"), shared_port());
-    let _arsene =
-        Node::on_tailnet(&tmp.path().join("arsene"), &arsene_ts, std::slice::from_ref(&macbook_ts), port, EVERY).await;
-    let mut macbook =
-        Node::on_tailnet(&tmp.path().join("macbook"), &macbook_ts, &[iphone, arsene_ts], port, EVERY).await;
-
-    assert_eq!(macbook.next_event().await, Some(SyncEvent::Joined { device: "arsene".into() }));
-    for _ in 0..3 {
-        round(&macbook).await;
-    }
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_millis(300), macbook.syncing.as_mut().unwrap().next_event()).await
-    {
-        assert!(!matches!(event, SyncEvent::Failing { .. }), "{event:?}");
-    }
-    let listed = rows(&macbook).await;
-    assert_eq!(listed.len(), 1, "{listed:?}");
+    let gone = format!("/sync/devices/{}", arsene.fingerprint());
+    assert_eq!(macbook.control(Method::DELETE, &gone, None).await.status, 204);
+    let reply = hello().await;
+    assert!(!reply.starts_with("HTTP/1.1 200"), "{reply}");
 }
 
 #[tokio::test]

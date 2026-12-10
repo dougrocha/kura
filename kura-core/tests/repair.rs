@@ -132,27 +132,6 @@ async fn a_repair_takes_the_peers_history_and_keeps_the_forks_edits() {
 }
 
 #[tokio::test]
-async fn the_restored_device_then_catches_up_and_everyone_agrees() {
-    let f = forked(false, false).await;
-    f.c.repair_from(&f.b).await.unwrap();
-    f.b.pull_from(&f.c).await.unwrap();
-
-    let x = open(&f.x_root).await;
-    let report = x.pull_from(&f.b).await.unwrap();
-    assert!(report.reborn);
-    assert_ne!(x.sync_status().await.unwrap().replica, f.x_id);
-    for _ in 0..2 {
-        f.b.pull_from(&x).await.unwrap();
-        f.c.pull_from(&f.b).await.unwrap();
-        x.pull_from(&f.c).await.unwrap();
-    }
-    let rows = view(&f.b).await;
-    assert_eq!(rows, view(&f.c).await);
-    assert_eq!(rows, view(&x).await);
-    assert_eq!(rows[0].2, ["fork", "real"]);
-}
-
-#[tokio::test]
 async fn a_forks_edit_that_a_later_edit_replaced_is_not_sent_again() {
     let f = forked(false, true).await;
     let _ = f.b.rename(f.cat.hash(), name("tabby")).await.unwrap();

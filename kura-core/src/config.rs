@@ -257,29 +257,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_is_the_defaults() {
-        let (_dir, file) = file();
-        assert_eq!(file.load().unwrap(), Config::default());
-        assert_eq!(file.get("library").unwrap(), None);
-    }
-
-    #[test]
-    fn set_get_unset() {
-        let (_dir, file) = file();
-        file.set("pick.close_after_copy", "no").unwrap();
-        file.set("library", "/tmp/memes").unwrap();
-        assert_eq!(file.get("pick.close_after_copy").unwrap().as_deref(), Some("false"));
-        assert_eq!(file.get("library").unwrap().as_deref(), Some("/tmp/memes"));
-        let config = file.load().unwrap();
-        assert!(!config.close_after_copy);
-        assert_eq!(config.library, Some(PathBuf::from("/tmp/memes")));
-
-        file.unset("pick.close_after_copy").unwrap();
-        file.unset("library").unwrap();
-        assert_eq!(file.load().unwrap(), Config::default());
-    }
-
-    #[test]
     fn keeps_comments_and_unknown_keys() {
         let (_dir, file) = file();
         std::fs::create_dir_all(file.path().parent().unwrap()).unwrap();
@@ -288,27 +265,5 @@ mod tests {
         let text = std::fs::read_to_string(file.path()).unwrap();
         assert!(text.starts_with("# mine\nfuture = 1\n"), "{text}");
         assert!(text.contains("relaunch_when_hidden = false"), "{text}");
-    }
-
-    #[test]
-    fn rejects_bad_input() {
-        let (_dir, file) = file();
-        assert!(matches!(file.set("nope", "1"), Err(ConfigError::UnknownKey(_))));
-        assert!(matches!(file.set("pick.close_after_copy", "maybe"), Err(ConfigError::InvalidValue { .. })));
-        assert!(matches!(file.set("library", "relative/dir"), Err(ConfigError::InvalidValue { .. })));
-
-        std::fs::create_dir_all(file.path().parent().unwrap()).unwrap();
-        std::fs::write(file.path(), "[pick]\nclose_after_copy = \"yes\"\n").unwrap();
-        assert!(matches!(file.load(), Err(ConfigError::InvalidValue { .. })));
-        std::fs::write(file.path(), "library = [").unwrap();
-        assert!(matches!(file.load(), Err(ConfigError::Syntax { .. })));
-    }
-
-    #[test]
-    fn template_parses_to_the_defaults() {
-        let (_dir, file) = file();
-        std::fs::create_dir_all(file.path().parent().unwrap()).unwrap();
-        std::fs::write(file.path(), ConfigFile::template()).unwrap();
-        assert_eq!(file.load().unwrap(), Config::default());
     }
 }

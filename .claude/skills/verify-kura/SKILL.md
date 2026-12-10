@@ -66,7 +66,7 @@ The per-feature recipes, with real commands and expected output, are in `feature
 | Sync between two devices | `features/sync.md` |
 | Terminal UI | `features/tui.md` |
 
-The SwiftUI Mac app (`mac/`) only runs on the user's Mac. It starts its own `kura serve` from the `kura` binary in the app bundle. Its unit tests run there with `just mac-test`, which builds `kura` and runs `swift test --package-path mac`. This skill does not drive it. From this Linux box, reach a Mac command through whatever Rex helper the session has (a small script that runs a shell command on the user's Mac through the `rex` CLI and returns its output), and report anything you could not run as unverified.
+The SwiftUI Mac app (`mac/`) only runs on the user's Mac. It starts its own `kura serve` from the `kura` binary in the app bundle. Its unit tests run there with `just mac-test`, which runs `swift test --package-path mac`. This skill does not drive it. From this Linux box, reach a Mac command through whatever Rex helper the session has (a small script that runs a shell command on the user's Mac through the `rex` CLI and returns its output), and report anything you could not run as unverified.
 
 ## Evidence
 

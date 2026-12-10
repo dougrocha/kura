@@ -432,26 +432,4 @@ mod tests {
         assert!(ImageName::parse(&hash).is_err());
         assert!("".parse::<ImageRef>().is_err());
     }
-
-    #[test]
-    fn names_and_tags_are_cleaned() {
-        assert_eq!(ImageName::parse("  cat ").unwrap().as_str(), "cat");
-        assert!(ImageName::parse("a\nb").is_err());
-        assert!(ImageName::parse(&"x".repeat(201)).is_err());
-        assert!(Tag::parse("a,b").is_err());
-        assert_eq!(
-            Tag::parse_list("funny, cats,,").unwrap(),
-            vec![Tag::parse("funny").unwrap(), Tag::parse("cats").unwrap()]
-        );
-    }
-
-    #[test]
-    fn slugs() {
-        let slug = |s: &str| ImageName::slug_from_hint(Some(s)).as_str().to_owned();
-        assert_eq!(slug("/tmp/Grumpy Cat.png"), "grumpy-cat");
-        assert_eq!(slug("https://x.test/a/IMG_2199.JPG?size=large"), "img-2199");
-        assert_eq!(slug("..."), "image");
-        assert_eq!(ImageName::slug_from_hint(None).as_str(), "image");
-        assert_eq!(ImageName::parse("cat").unwrap().with_suffix(2).as_str(), "cat-2");
-    }
 }

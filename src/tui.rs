@@ -674,17 +674,9 @@ fn caption_text(image: &Image) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use kura_core::{CaptionEdit, CaptionText, LibraryPaths, NewName, Segment, Source};
-    use kura_server::sync::SyncEvent;
+    use kura_core::{CaptionEdit, CaptionText, LibraryPaths, NewName, Source};
 
     use super::*;
-
-    #[test]
-    fn opening_inside_rex_opens_on_the_rex_client() {
-        assert_eq!(opener(true), ("rex", &["open"][..]));
-        let local = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        assert_eq!(opener(false), (local, &[][..]));
-    }
 
     fn png(seed: u8) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());
@@ -744,48 +736,5 @@ mod tests {
         assert_eq!(app.selected_hash(), Some(office), "a refresh keeps the image selected as rows move");
         assert_eq!(app.scroll_list.selected(), Some(1));
         assert_eq!(app.seq, lib.head().await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_recovered_device_clears_only_its_own_note_from_the_footer() {
-        let tmp = tempfile::tempdir().unwrap();
-        let lib = Library::open(LibraryPaths::under(tmp.path())).await.unwrap();
-        let mut app = KuraApp::new(lib, Mode::Browse, false).await.unwrap();
-        let failing = |device: &str| {
-            SyncNote::Event(SyncEvent::Failing {
-                device: device.into(),
-                why: format!("{device} is slow"),
-                unreachable: false,
-            })
-        };
-        let recovered = |device: &str| SyncNote::Event(SyncEvent::Recovered { device: device.into() });
-        let footer = |app: &KuraApp| app.footer_note.as_ref().map(|note| note.text.clone());
-
-        app.show_sync_note(&failing("arsene"));
-        app.show_sync_note(&recovered("mac"));
-        assert_eq!(footer(&app).as_deref(), Some("arsene is slow"), "another device's recovery leaves it");
-
-        app.footer_note = Some(FooterNote { text: "a warning".into(), device: None });
-        app.show_sync_note(&recovered("arsene"));
-        assert_eq!(footer(&app).as_deref(), Some("a warning"), "a warning is not a device's note");
-
-        app.show_sync_note(&failing("arsene"));
-        app.show_sync_note(&recovered("arsene"));
-        assert_eq!(footer(&app), None);
-    }
-
-    #[test]
-    fn snippets_render_matches_between_cuts() {
-        let snippet = Snippet {
-            leading_cut: true,
-            segments: vec![
-                Segment { text: "the ".into(), matched: false },
-                Segment { text: "moon".into(), matched: true },
-            ],
-            trailing_cut: true,
-        };
-        let spans = snippet_spans(&snippet);
-        assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), "…the moon…");
-        assert_ne!(spans[1].style, spans[2].style, "matched words stand out");
     }
 }

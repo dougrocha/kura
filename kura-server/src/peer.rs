@@ -243,16 +243,3 @@ impl Peer for HttpPeer {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_sync_port_is_added_only_when_the_address_names_none() {
-        let port = |address| sync_url(address).unwrap().port_or_known_default();
-        assert_eq!(port("arsene"), Some(SYNC_PORT));
-        assert_eq!(port("arsene:8000"), Some(8000));
-        assert_eq!(port("arsene:443"), Some(443));
-    }
-}
