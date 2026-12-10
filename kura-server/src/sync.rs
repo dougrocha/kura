@@ -22,6 +22,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures::{StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
 use kura_core::{Hello, ImageHash, Library, PullReply, PullReport, PullRequest};
 use tokio::{
@@ -49,6 +50,8 @@ pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPEC
 pub const DEFAULT_EVERY: Duration = Duration::from_secs(60);
 
 const FIND_TIMEOUT: Duration = Duration::from_secs(3);
+/// How many of the user's Tailscale devices one round pulls from at a time.
+const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 /// The longest [`SyncStatus::sync_now`] waits for its round.
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
@@ -733,16 +736,31 @@ async fn pull_over_tailnet(
     let name = |fingerprint: Fingerprint, node: &Node| {
         paired.iter().find(|d| d.fingerprint == fingerprint).map_or(node.name.clone(), |d| d.name.clone())
     };
-    for node in peers.iter().filter(|n| n.online && tailnet::is_mine(&me, n) && !removed(n)) {
-        if !asked && !status.node_due(&node.id, Instant::now()) {
-            continue;
+    let mut targets = Vec::new();
+    for node in &peers {
+        let wanted = node.online && tailnet::is_mine(&me, node) && !removed(node);
+        if wanted
+            && (asked || status.node_due(&node.id, Instant::now()))
+            && let Some((remote, local)) = tailnet::route(&me, node, status.port())
+        {
+            targets.push((node, remote.to_string(), local));
         }
-        let Some((remote, local)) = tailnet::route(&me, node, status.port()) else { continue };
-        let address = remote.to_string();
-        let pulled = match HttpPeer::build(&address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
-            Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
-            Err(e) => (Err(e), None),
-        };
+    }
+    // Pulled at once: one that never answers holds up its pull for the connect
+    // timeout, and a round that waited for each in turn would outlast what
+    // `sync_now` waits for. What each pull found is noted here, one at a time.
+    let mut waiting = targets.into_iter();
+    let mut pulls = FuturesUnordered::new();
+    loop {
+        while pulls.len() < PULLS_AT_ONCE
+            && let Some((node, address, local)) = waiting.next()
+        {
+            pulls.push(async move {
+                let pulled = pull_node(library, device, &address, local).await;
+                (node, address, pulled)
+            });
+        }
+        let Some((node, address, pulled)) = pulls.next().await else { break };
         match pulled {
             (Ok(report), Some(fingerprint)) => {
                 status.node_reached(&node.id);
@@ -768,6 +786,20 @@ async fn pull_over_tailnet(
         }
     }
     reached
+}
+
+/// Pulls from the Tailscale node at `address`, leaving from `local`; with the
+/// certificate it showed, if it got that far.
+async fn pull_node(
+    library: &Library,
+    device: &Device,
+    address: &str,
+    local: IpAddr,
+) -> (kura_core::Result<PullReport>, Option<Fingerprint>) {
+    match HttpPeer::build(address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
+        Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
+        Err(e) => (Err(e), None),
+    }
 }
 
 /// What went wrong, for a person: a sync error without the "sync failed: " all of them start with.
@@ -813,6 +845,7 @@ mod tests {
     use kura_core::LibraryPaths;
 
     use super::*;
+    use crate::tailnet::{Tailscale, UserId};
 
     /// A library and device in `root`, paired with a second device that nothing listens for.
     async fn node_with_dead_peer(root: &std::path::Path) -> (Library, Arc<Device>, Fingerprint) {
@@ -992,6 +1025,109 @@ mod tests {
         ticker.abort();
         let ticked = at_release.join().unwrap().expect("the block list was never read");
         assert!(ticked >= 5, "the runtime did nothing else while the block list was being read");
+    }
+
+    /// Tailscale as a fixed tailnet: this device, and `others` signed in as the same user.
+    struct Fixed(Tailnet);
+
+    impl Tailscale for Fixed {
+        fn status(&self) -> futures::future::BoxFuture<'_, Tailnet> {
+            Box::pin(async { self.0.clone() })
+        }
+
+        fn whois(&self, _: IpAddr) -> futures::future::BoxFuture<'_, Option<Node>> {
+            Box::pin(async { None })
+        }
+    }
+
+    /// `127.0.0.1` as this device and `127.0.0.2` and up as the user's other devices.
+    fn loopback_tailnet(others: u8) -> Tailnet {
+        let node = |n: u8| Node {
+            id: NodeId(format!("node{n}")),
+            user: UserId(1),
+            name: format!("device{n}"),
+            ips: vec![Ipv4Addr::new(127, 0, 0, n).into()],
+            tagged: false,
+            online: true,
+        };
+        Tailnet::Running { me: node(1), login: "me@example.com".into(), peers: (2..2 + others).map(node).collect() }
+    }
+
+    /// Nodes of a tailnet on loopback that accept a connection and say nothing,
+    /// like a device that is asleep: each pull holds for the connect timeout.
+    /// Returns the port they listen on and how many have been connected to.
+    async fn silent_nodes(others: u8) -> (u16, Arc<AtomicUsize>) {
+        let connected = Arc::new(AtomicUsize::new(0));
+        let first = TcpListener::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).await.unwrap();
+        let port = first.local_addr().unwrap().port();
+        let mut listeners = vec![first];
+        for n in 3..2 + others {
+            listeners.push(TcpListener::bind((Ipv4Addr::new(127, 0, 0, n), port)).await.unwrap());
+        }
+        for listener in listeners {
+            let connected = connected.clone();
+            tokio::spawn(async move {
+                let mut held = Vec::new();
+                while let Ok((stream, _)) = listener.accept().await {
+                    connected.fetch_add(1, Ordering::SeqCst);
+                    held.push(stream);
+                }
+            });
+        }
+        (port, connected)
+    }
+
+    async fn round_over(
+        root: &std::path::Path,
+        tailnet: Tailnet,
+        port: u16,
+    ) -> (Arc<Context>, Library, impl Future<Output = HashSet<Fingerprint>> + Send + 'static) {
+        let paths = LibraryPaths::under(root);
+        let device = Arc::new(Device::open(&paths.device).unwrap());
+        let library = Library::open(paths).await.unwrap();
+        let settings = kura_core::ConfigFile::at(root.join("config.toml"));
+        let link = Link::new(Fixed(tailnet), settings);
+        let ctx = Context::new(device, link, SyncStatus::listening_on(port), None);
+        let (lib, context) = (library.clone(), ctx.clone());
+        (ctx, library, async move { pull_over_tailnet(&lib, &context, &[], &[], true).await })
+    }
+
+    #[tokio::test]
+    async fn the_devices_on_tailscale_are_pulled_from_at_once_not_one_after_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (port, connected) = silent_nodes(3).await;
+        let (_ctx, _library, round) = round_over(tmp.path(), loopback_tailnet(3), port).await;
+        let round = tokio::spawn(round);
+
+        // One after another, the second connects 5 s after the first, when the first gives up.
+        let all = async {
+            while connected.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+        };
+        let together = tokio::time::timeout(Duration::from_secs(2), all).await;
+        round.abort();
+        assert!(together.is_ok(), "only {} of 3 devices were tried within 2 s", connected.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn each_device_on_tailscale_that_fails_backs_off_on_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Nothing listens at these addresses, so each refuses at once.
+        let tailnet = loopback_tailnet(3);
+        let port = {
+            let spare = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            spare.local_addr().unwrap().port()
+        };
+        let (ctx, _library, round) = round_over(tmp.path(), tailnet, port).await;
+        assert!(round.await.is_empty());
+
+        let now = Instant::now();
+        for n in 2..5 {
+            let node = NodeId(format!("node{n}"));
+            assert!(!ctx.status.node_due(&node, now), "node{n} wasn't backed off");
+        }
+        assert!(ctx.status.node_due(&NodeId("node9".into()), now));
     }
 
     #[tokio::test]
