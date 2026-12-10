@@ -179,7 +179,8 @@ impl Tx {
             }
         }
 
-        let new_bases: BTreeMap<ReplicaId, Head> = after.runs.iter().filter_map(|r| Some((r.origin, r.base?))).collect();
+        let new_bases: BTreeMap<ReplicaId, Head> =
+            after.runs.iter().filter_map(|r| Some((r.origin, r.base?))).collect();
         for origin in before.bases.keys().filter(|origin| !new_bases.contains_key(origin)) {
             let origin = origin.to_string();
             sqlx::query!("DELETE FROM sync_runs WHERE origin = ?", origin)

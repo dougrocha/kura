@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use scuttle_sync::{
-    Clock, Head, LogError, Merge, Op, OpLog, Pull, Received, ReplicaId, Stamp, VersionVector,
-};
+use scuttle_sync::{Clock, Head, LogError, Merge, Op, OpLog, Pull, Received, ReplicaId, Stamp, VersionVector};
 
 use super::{
     Edit, Hello, PROTOCOL, Peer, PullReply, PullReport, RawEdit, Snapshot, SyncStatus, project::Projected, record,
