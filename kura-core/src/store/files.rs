@@ -35,10 +35,6 @@ impl Layout {
             .map_err(|e| Error::Setup(format!("can't create {}: {e}", self.staging.display())))
     }
 
-    pub(crate) fn pictures_file(&self, file_name: &std::ffi::OsStr) -> PathBuf {
-        self.pictures.join(file_name)
-    }
-
     pub(crate) fn image_path(&self, hash: &ImageHash, extension: &str) -> PathBuf {
         self.pictures.join(format!("{hash}.{extension}"))
     }

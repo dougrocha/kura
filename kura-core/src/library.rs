@@ -208,7 +208,7 @@ impl Library {
         layout.create_dirs().await?;
         let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
         let store = Store::open(&paths.data.join("kura.db"), Marks::new(paths.marks)).await?;
-        upgrade::run(&store, &layout).await?;
+        upgrade::run(&store).await?;
         drop(upgrading);
         upgrade::check_restored(&store).await?;
         layout.clear_stale_staging(STALE_STAGING).await?;
