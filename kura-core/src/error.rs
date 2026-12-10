@@ -158,7 +158,7 @@ impl std::error::Error for Internal {
     }
 }
 
-pub(crate) fn internal(context: &'static str, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+pub fn internal(context: &'static str, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
     Error::Internal(Internal { context, source: source.into() })
 }
 

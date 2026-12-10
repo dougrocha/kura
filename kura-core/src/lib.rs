@@ -16,7 +16,7 @@ mod warn;
 pub use caption::{CaptionEdit, CaptionSource, CaptionText, Engine, Outcome, Reading};
 pub use changes::{Change, ChangeKind, ChangeSeq, WatchEvent};
 pub use config::{Config, ConfigError, ConfigFile, KEYS, Key};
-pub use error::{Error, ErrorKind, FetchFailure, InvalidInput, Result};
+pub use error::{Error, ErrorKind, FetchFailure, InvalidInput, Result, internal};
 pub use health::Health;
 pub use library::{ImageFile, Library, LibraryPaths, Limits};
 pub use model::{
