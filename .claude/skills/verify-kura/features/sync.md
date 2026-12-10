@@ -5,7 +5,7 @@ Preconditions: `$KV up a --sync` (export the `KV_RUN` it prints), `$KV up b --sy
 - **Seed each side differently.** `$KV png $E/one.png one; $KV png $E/two.png two; $KV cli a add $E/one.png -n alpha -t cat; $KV cli b add $E/two.png -n beta -t dog`.
 - **Open a window on a.** `CODE=$($KV ctl a POST /sync/pairing | jq -r .code)`. The body is `{"code":"665 993","seconds":120}`.
 - **b types it.** `$KV cli b sync pair "$A" --code "$CODE"` prints `Paired with <host name> (xxxx xxxx xxxx).`
-- **Pairing is mutual.** `$KV ctl a GET /sync/devices | jq .`, and the same on b, each list one device with `"trust":["code"]`, `"blocked":false`, `"last_synced":null` and the other's `KV_SYNC` as `address`. `$KV doctor a` still exits 0.
+- **Pairing is mutual.** `$KV ctl a GET /sync/devices | jq .`, and the same on b, each list one device with `"trust":["code"]`, `"last_synced":null` and the other's `KV_SYNC` as `address`. `$KV doctor a` still exits 0.
 - **b pulls a.** `$KV cli b sync pull "$A"` prints `Pulled from <A>: 1 edit(s) applied, 1 file(s) fetched`, and `$KV cli b list` shows `alpha  [cat]` and `beta  [dog]`.
 - **a pulls b.** `$KV cli a sync pull "$B"`, same output, and a lists both.
 - **Converged.** `for n in a b; do . /tmp/kv-$KV_RUN/$n/env; curl -s $KV_URL/images | jq -S '[.[]|{hash,name,tags}]|sort_by(.hash)' > $E/$n-images.json; done; cmp $E/a-images.json $E/b-images.json && echo identical` prints `identical`. `$KV cli a sync status` and the same on b list both origins `up to #1` and end with `2 edit(s) kept to pass on, 1 device(s) known`.

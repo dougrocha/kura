@@ -96,12 +96,11 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let lastSynced: Date?
     let lastError: String?
     let trust: [Trust]
-    let blocked: Bool
 
     var id: String { fingerprint }
     var viaTailscale: Bool { trust.contains(.tailnet) }
     var viaCode: Bool { trust.contains(.code) }
-    var isSyncing: Bool { !blocked && !trust.isEmpty }
+    var isSyncing: Bool { !trust.isEmpty }
     var isFailing: Bool { isSyncing && lastError != nil }
 
     @MainActor private static let relative: RelativeDateTimeFormatter = {
