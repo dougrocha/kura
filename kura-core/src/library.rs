@@ -8,6 +8,7 @@ use scuttle_sync::ReplicaId;
 
 use futures::Stream;
 use jiff::Timestamp;
+use tokio::sync::watch;
 
 use crate::{
     caption::{CaptionEdit, CaptionSource},
@@ -419,6 +420,10 @@ impl Library {
         since: Option<ChangeSeq>,
     ) -> Result<impl Stream<Item = Result<WatchEvent>> + Send + 'static + use<>> {
         changes::watch(self.inner.store.clone(), since).await
+    }
+
+    pub fn local_edits(&self) -> watch::Receiver<u64> {
+        self.inner.store.notifier().subscribe_local()
     }
 
     pub async fn check(&self) -> Result<Health> {

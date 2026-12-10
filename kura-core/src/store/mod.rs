@@ -461,6 +461,7 @@ impl Tx {
         self.tx.commit().await.internal("committing")?;
         if let Some((replica, seq)) = self.mark_on_commit {
             self.marks.raise(replica, seq);
+            self.notifier.notify_local();
         }
         self.notifier.notify();
         Ok(())
