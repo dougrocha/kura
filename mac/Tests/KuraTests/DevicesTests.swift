@@ -31,11 +31,11 @@ struct DevicesTests {
             [DeviceRow].self,
             """
             [{"name":"pi","fingerprint":"a","short":"a","address":"pi.local:7879",
-              "last_synced":"2026-12-02T21:50:00Z","last_error":null,"trust":["code"],"blocked":false},
+              "last_synced":"2026-12-02T21:50:00Z","last_error":null,"trust":["code"]},
              {"name":"server","fingerprint":"b","short":"b","address":"100.1.1.1:7879",
-              "last_synced":null,"last_error":"timed out","trust":["code","tailnet"],"blocked":false},
+              "last_synced":null,"last_error":"timed out","trust":["code","tailnet"]},
              {"name":"old","fingerprint":"c","short":"c","address":null,
-              "last_synced":null,"last_error":null,"trust":[],"blocked":true}]
+              "last_synced":null,"last_error":null,"trust":[]}]
             """)
         #expect(rows.map(\.viaCode) == [true, true, false])
         #expect(rows.map(\.viaTailscale) == [false, true, false])

@@ -127,14 +127,12 @@ pub struct Row {
     /// Why it is trusted: `"code"` (paired), `"tailnet"` (Tailscale vouches, and
     /// `sync.tailscale` is on). Empty when it isn't trusted.
     pub trust: Vec<String>,
-    /// It was removed and isn't syncing. It can be brought back.
-    pub blocked: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Rows {
     /// Every device: those paired with a code, in `paired.json` order; then those
-    /// only Tailscale vouches for, that this process has reached; then the removed ones.
+    /// only Tailscale vouches for, that this process has reached.
     pub paired: Vec<Row>,
 }
 
@@ -146,17 +144,17 @@ async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
 
 /// Every device `status` knows, for `GET /sync/devices` and `kura sync devices`:
 /// those in `paired`, in order; then those only Tailscale vouches for that `status`
-/// has seen reached; then those in `blocked`. With a fresh [`SyncStatus`], as for
-/// a device with no server running, that is just the paired and the removed.
+/// has seen reached, unless `blocked` keeps them out. With a fresh [`SyncStatus`],
+/// as for a device with no server running, that is just the paired.
 pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, tailscale: bool) -> Vec<Row> {
     let mut seen = status.seen_over_tailnet();
     seen.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.0.cmp(&b.0)));
     let removed = |fingerprint: Fingerprint, seen: Option<&Seen>| {
         blocked.iter().any(|b| b.fingerprint == fingerprint || seen.is_some_and(|s| b.node.as_ref() == Some(&s.node)))
     };
-    let row = |who, address, fingerprint: Fingerprint, trust: Vec<String>, blocked| {
+    let row = |who, address, fingerprint: Fingerprint, trust: Vec<String>| {
         let status = status.of(fingerprint);
-        Row { who, address, last_synced: status.last_synced, last_error: status.last_error, trust, blocked }
+        Row { who, address, last_synced: status.last_synced, last_error: status.last_error, trust }
     };
 
     let mut rows = Vec::new();
@@ -167,17 +165,14 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
             trust.push("tailnet".to_owned());
         }
         let address = tailnet.map_or(d.address.clone(), |s| Some(s.address.clone()));
-        rows.push(row(Identity::new(&d.name, d.fingerprint), address, d.fingerprint, trust, false));
+        rows.push(row(Identity::new(&d.name, d.fingerprint), address, d.fingerprint, trust));
     }
     for (fingerprint, s) in &seen {
         if paired.iter().any(|d| d.fingerprint == *fingerprint) || removed(*fingerprint, Some(s)) {
             continue;
         }
         let trust = if tailscale { vec!["tailnet".to_owned()] } else { Vec::new() };
-        rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), *fingerprint, trust, false));
-    }
-    for b in blocked {
-        rows.push(row(Identity::new(&b.name, b.fingerprint), None, b.fingerprint, Vec::new(), true));
+        rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), *fingerprint, trust));
     }
     rows
 }
@@ -355,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn a_device_is_listed_with_how_it_is_trusted_and_a_removed_one_is_listed_as_blocked() {
+    fn a_device_is_listed_with_how_it_is_trusted_and_a_removed_one_is_not_listed() {
         let status = SyncStatus::default();
         let seen = |n: u8| Seen {
             node: NodeId(format!("node{n}")),
@@ -379,24 +374,13 @@ mod tests {
         };
         let listed = |tailscale| {
             let rows = rows(&paired, std::slice::from_ref(&removed_node), &status, tailscale);
-            rows.into_iter().map(|row| (row.who.name, row.trust, row.blocked)).collect::<Vec<_>>()
+            rows.into_iter().map(|row| (row.who.name, row.trust)).collect::<Vec<_>>()
         };
         let strings = |trust: &[&str]| trust.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(
             listed(true),
-            [
-                ("paired".to_owned(), strings(&["code", "tailnet"]), false),
-                ("tailnet2".to_owned(), strings(&["tailnet"]), false),
-                ("removed".to_owned(), strings(&[]), true),
-            ]
+            [("paired".to_owned(), strings(&["code", "tailnet"])), ("tailnet2".to_owned(), strings(&["tailnet"])),]
         );
-        assert_eq!(
-            listed(false),
-            [
-                ("paired".to_owned(), strings(&["code"]), false),
-                ("tailnet2".to_owned(), strings(&[]), false),
-                ("removed".to_owned(), strings(&[]), true),
-            ]
-        );
+        assert_eq!(listed(false), [("paired".to_owned(), strings(&["code"])), ("tailnet2".to_owned(), strings(&[])),]);
     }
 }

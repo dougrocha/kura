@@ -373,9 +373,6 @@ async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile)
 }
 
 fn describe(row: &Row) -> String {
-    if row.blocked {
-        return format!("removed, not syncing (`kura sync pair {}` brings it back)", row.who.name);
-    }
     let trust = match (row.trust.iter().any(|t| t == "tailnet"), row.trust.iter().any(|t| t == "code")) {
         (true, true) => "Tailscale, code",
         (true, false) => "Tailscale",
@@ -401,8 +398,7 @@ fn ago(at: &jiff::Timestamp) -> String {
 }
 
 fn pick(rows: &[Row], which: &str) -> kura_core::Result<(String, Fingerprint)> {
-    let live = rows.iter().filter(|r| !r.blocked);
-    match name_match(live, which, |r| (&r.who.name, r.who.fingerprint))? {
+    match name_match(rows.iter(), which, |r| (&r.who.name, r.who.fingerprint))? {
         Some(row) => Ok((row.who.name.clone(), row.who.fingerprint)),
         None => Err(kura_core::Error::Sync(format!("no device is called '{which}'"))),
     }

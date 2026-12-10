@@ -328,6 +328,14 @@ impl SyncStatus {
         self.0.poked.notify_one();
     }
 
+    /// A device this one can't sync with has just reached it, so try it again now
+    /// rather than at its next retry.
+    pub(crate) fn heard_from(&self, fingerprint: Fingerprint) {
+        if self.devices().get(&fingerprint).is_some_and(|t| t.backoff.failures > 0) {
+            self.poked_by(fingerprint);
+        }
+    }
+
     fn asked_round_started(&self) {
         self.0.rounds.send_modify(|r| r.asked_started += 1);
     }
@@ -605,7 +613,10 @@ async fn require_trusted(
 ) -> Response {
     let (device, link, who) = (ctx.device.clone(), ctx.link.clone(), caller.clone());
     match blocking(move || device.trust(&who, link.enabled().into())).await {
-        Ok(Some(_)) => next.run(request).await,
+        Ok(Some(_)) => {
+            ctx.status.heard_from(caller.fingerprint);
+            next.run(request).await
+        }
         Ok(None) => ApiError::request(
             StatusCode::FORBIDDEN,
             "not_paired",
@@ -1242,6 +1253,25 @@ mod tests {
         };
         assert_eq!(wanted(&|node| node.id != backing_off), ["device9 100.64.0.9:7879"]);
         assert_eq!(wanted(&|_| true), ["device8 100.64.0.8:7879", "device9 100.64.0.9:7879"]);
+    }
+
+    #[test]
+    fn a_failing_device_that_reaches_this_one_is_tried_again_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let failing = Device::open(&tmp.path().join("failing")).unwrap().key.fingerprint();
+        let fine = Device::open(&tmp.path().join("fine")).unwrap().key.fingerprint();
+        let status = SyncStatus::default();
+        let now = crate::clock::now();
+        status.failed(failing, "isn't paired", now);
+        status.synced(fine);
+        assert!(!status.due(failing, now));
+
+        status.heard_from(failing);
+        status.heard_from(fine);
+
+        assert!(status.due(failing, now), "it is retried now, not in a minute");
+        assert!(status.0.poked.notified().now_or_never().is_some(), "the pull loop is woken once");
+        assert!(status.0.poked.notified().now_or_never().is_none(), "a device that syncs fine doesn't wake it");
     }
 
     #[test]
