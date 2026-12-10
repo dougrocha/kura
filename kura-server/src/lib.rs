@@ -50,7 +50,7 @@ mod routes;
 pub mod sync;
 pub mod tailnet;
 mod tls;
-pub mod wire;
+mod wire;
 
 pub use peer::{HttpPeer, SYNC_PORT};
 

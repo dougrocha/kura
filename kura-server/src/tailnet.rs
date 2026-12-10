@@ -101,7 +101,7 @@ pub trait Tailscale: Send + Sync + 'static {
 }
 
 /// 100.64.0.0/10 and fd7a:115c:a1e0::/48, where Tailscale assigns addresses.
-pub fn in_tailnet_range(ip: IpAddr) -> bool {
+fn in_tailnet_range(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v4) => v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 0x40,
         IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
@@ -109,13 +109,13 @@ pub fn in_tailnet_range(ip: IpAddr) -> bool {
 }
 
 /// Whether `node` is another of the devices `me` belongs to (conditions 5 to 7).
-pub fn is_mine(me: &Node, node: &Node) -> bool {
+pub(crate) fn is_mine(me: &Node, node: &Node) -> bool {
     node.user == me.user && !node.tagged && node.id != me.id
 }
 
 /// Where to dial `node` from `me`, on `port`, and the address of `me` to leave from.
 /// IPv4 when both have one.
-pub fn route(me: &Node, node: &Node, port: u16) -> Option<(SocketAddr, IpAddr)> {
+pub(crate) fn route(me: &Node, node: &Node, port: u16) -> Option<(SocketAddr, IpAddr)> {
     let mut theirs: Vec<IpAddr> = node.ips.clone();
     theirs.sort_by_key(IpAddr::is_ipv6);
     theirs.iter().find_map(|them| {
@@ -126,7 +126,7 @@ pub fn route(me: &Node, node: &Node, port: u16) -> Option<(SocketAddr, IpAddr)> 
 
 /// The peer of `me` that `host` names: its name, its MagicDNS name with or
 /// without a domain, or one of its addresses. The case is ignored.
-pub fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
+pub(crate) fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');
     let ip: Option<IpAddr> = host.parse().ok();
     peers.iter().find(|node| match ip {
@@ -192,7 +192,7 @@ impl Link {
 }
 
 /// Runs the `tailscale` command.
-pub struct Cli {
+struct Cli {
     /// Tried in order, then `tailscale` on the search path.
     paths: Vec<PathBuf>,
     timeout: Duration,
@@ -321,7 +321,7 @@ impl StatusNode {
 }
 
 /// What `tailscale status --json` says. Anything but a running Tailscale is `Off`.
-pub fn parse_status(json: &str) -> Tailnet {
+fn parse_status(json: &str) -> Tailnet {
     let off = |why: &str| Tailnet::Off { why: why.to_owned(), installed: true };
     let Ok(status) = serde_json::from_str::<StatusJson>(json) else {
         return off("Tailscale's status isn't something Kura understands");
@@ -364,7 +364,7 @@ struct WhoisNode {
 }
 
 /// The node `tailscale whois --json` names, or `None` for anything else.
-pub fn parse_whois(json: &str) -> Option<Node> {
+fn parse_whois(json: &str) -> Option<Node> {
     let node = serde_json::from_str::<WhoisJson>(json).ok()?.node;
     let dns = node.dns.trim_end_matches('.').split('.').next().unwrap_or_default().to_owned();
     let name = if dns.is_empty() { node.computed } else { dns };
