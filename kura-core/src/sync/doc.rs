@@ -312,6 +312,17 @@ mod tests {
         assert!(serde_json::from_str::<Edit>(r#"{"kind":"delete","image":"../etc"}"#).is_err());
     }
 
+    /// `store/sync.rs` finds docs with SQL `json_extract` paths into the stored JSON
+    /// (`$.name.value`, `$.present.value`), which sqlx can't check against this struct. A
+    /// renamed field, or a change to how `Lww` serializes, must fail here instead of
+    /// leaving name clashes and missing files undetected.
+    #[test]
+    fn the_stored_doc_has_the_paths_the_sql_reads() {
+        let json = serde_json::to_value(add("cat", 100, MAC)).unwrap();
+        assert_eq!(json.pointer("/name/value"), Some(&serde_json::json!("cat")), "$.name.value: {json}");
+        assert_eq!(json.pointer("/present/value"), Some(&serde_json::json!(true)), "$.present.value: {json}");
+    }
+
     #[test]
     fn unnormalized_captions_are_invalid() {
         let caption = |text: &str, engine: Option<&str>| Edit::Caption {
