@@ -38,9 +38,9 @@ struct SettingsView: View {
 
         var keywords: String {
             switch self {
-            case .library: "kura images synced restart address server folder version tailscale"
+            case .library: "kura images synced restart address server folder version"
             case .general: "updates version check install relaunch copy close hide return double-click library folder finder"
-            case .devices: "sync pair add device code qr remove iphone mac"
+            case .devices: "sync pair add device code qr remove iphone mac tailscale"
             }
         }
     }
@@ -57,7 +57,7 @@ struct SettingsView: View {
         NavigationSplitView {
             List(selection: $pane) {
                 if panes.contains(.library) {
-                    LibrarySummaryRow().tag(Pane.library)
+                    LibrarySummaryRow(compact: true).tag(Pane.library)
                 }
                 Section {
                     ForEach(panes.filter { $0 != .library }) { pane in

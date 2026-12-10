@@ -23,6 +23,8 @@
         <key>UIApplicationSupportsMultipleScenes</key>
         <false/>
     </dict>
+    <key>KuraAppGroup</key>
+    <string>$(KURA_APP_GROUP)</string>
     <key>NSCameraUsageDescription</key>
     <string>Kura scans the QR code another device shows to pair with it.</string>
     <key>NSLocalNetworkUsageDescription</key>

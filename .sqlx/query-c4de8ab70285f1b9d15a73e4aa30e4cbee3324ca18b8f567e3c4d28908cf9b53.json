@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(\n                   (SELECT MAX(seq) FROM sync_ops WHERE origin = replica.id),\n                   (SELECT base_seq FROM sync_runs WHERE origin = replica.id),\n                   0\n               ) AS \"seq!: i64\"\n               FROM sync_replica AS replica",
+  "describe": {
+    "columns": [
+      {
+        "name": "seq!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c4de8ab70285f1b9d15a73e4aa30e4cbee3324ca18b8f567e3c4d28908cf9b53"
+}

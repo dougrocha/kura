@@ -157,7 +157,7 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
             Err(e) => {
                 // Out of file descriptors and the like: wait instead of spinning.
                 kura_core::warn(format!("sync accept failed: {e}"));
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                crate::clock::sleep(Duration::from_secs(1)).await;
                 continue;
             }
         };

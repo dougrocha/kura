@@ -13,7 +13,9 @@ the Rust library. It's an iPhone-only app: the Mac app lives in `mac/`.
 
 1. Open `ios/Kura.xcodeproj` in Xcode. In Xcode's Settings, Accounts, add your Apple ID.
 2. Select the Kura target, Signing & Capabilities, and pick your "(Personal Team)"
-   as Team. If Xcode says the bundle ID is taken, change it to anything unique.
+   as Team. If Xcode says the bundle ID is taken, run `KURA_BUNDLE_ID=com.you.kura ios/build.sh`
+   (or `just ios-phone`) with any unique ID: the project is generated, and the
+   Share extension (`.share`) and App Group (`group.` plus the ID) follow it.
 3. On the phone, turn on Settings → Privacy & Security → Developer Mode (it restarts).
 4. Plug the phone in, pick it as the run destination, and press ⌘R.
 5. The first time, the phone won't open the app until you trust yourself:
@@ -21,6 +23,15 @@ the Rust library. It's an iPhone-only app: the Mac app lives in `mac/`.
 
 A free install stops opening after 7 days: plug in and run `just ios-phone`
 (or press ⌘R in Xcode). Your library stays.
+
+## Share to Kura
+
+Share › Kura in Photos, Safari, Files and others adds the images. The extension
+copies them into the App Group's `Inbox` and closes; Kura imports and deletes
+them the next time it opens or becomes active. Free Apple IDs can use App Groups
+for development. A simulator build made with `CODE_SIGNING_ALLOWED=NO` has no
+App Group, so sharing does nothing there; sign it ad hoc with
+`CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual`.
 
 ## Syncing with a Linux machine
 

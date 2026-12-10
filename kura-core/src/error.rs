@@ -86,6 +86,13 @@ impl Error {
         }
     }
 
+    pub fn sync_reason(&self) -> Option<&str> {
+        match self {
+            Self::Sync(why) | Self::HistoryDiverged(why) | Self::Unreachable(why) => Some(why),
+            _ => None,
+        }
+    }
+
     pub fn is_unreachable(&self) -> bool {
         matches!(self, Self::Unreachable(_))
     }

@@ -49,6 +49,7 @@ const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
 const EDIT_BURST: Duration = Duration::from_millis(500);
+const OTHER_PROCESS_EDITS_CHECKED_EVERY: Duration = Duration::from_secs(1);
 const POKES_COALESCED_FOR: Duration = Duration::from_secs(1);
 
 pub struct Context {
@@ -707,7 +708,7 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
                 biased;
                 () = ctx.status.0.now.notified() => true,
                 () = ctx.status.0.poked.notified() => {
-                    tokio::time::sleep(POKES_COALESCED_FOR).await;
+                    crate::clock::sleep(POKES_COALESCED_FOR).await;
                     ctx.status.0.poked.notified().now_or_never();
                     false
                 }
@@ -726,9 +727,22 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
 
 async fn poke_when_edited(library: Library, ctx: Arc<Context>) {
     let mut edits = library.local_edits();
-    while edits.changed().await.is_ok() {
-        tokio::time::sleep(EDIT_BURST).await;
+    let mut seen = library.local_head().await.ok();
+    let mut look = tokio::time::interval(OTHER_PROCESS_EDITS_CHECKED_EVERY);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            changed = edits.changed() => if changed.is_err() { return },
+            _ = look.tick() => {
+                match library.local_head().await {
+                    Ok(head) if Some(head) != seen => {}
+                    _ => continue,
+                }
+            }
+        }
+        crate::clock::sleep(EDIT_BURST).await;
         edits.mark_unchanged();
+        seen = library.local_head().await.ok();
         poke_peers(&ctx).await;
     }
 }
@@ -789,7 +803,7 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
     status.keep_only(&paired, &blocked);
     let reached = pull_over_tailnet(library, ctx, &paired, &blocked, asked).await;
     for them in &paired {
-        if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, Instant::now()) {
+        if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, crate::clock::now()) {
             continue;
         }
         match pull_device(library, device, discovery.as_ref(), them, false).await {
@@ -810,8 +824,8 @@ fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, repo
 }
 
 fn report_failed(status: &SyncStatus, name: &str, fingerprint: Fingerprint, error: &kura_core::Error) {
-    let why = reason(error);
-    if status.failed(fingerprint, &why, Instant::now()) == Failure::First {
+    let why = error.sync_reason().map_or_else(|| error.to_string(), str::to_owned);
+    if status.failed(fingerprint, &why, crate::clock::now()) == Failure::First {
         let (device, unreachable) = (name.to_owned(), error.is_unreachable());
         status.tell(SyncEvent::Failing { device, why, unreachable });
     }
@@ -889,8 +903,9 @@ async fn pull_over_tailnet_with<Fut: Future<Output = Result<Reached, Failed>>>(
     let name = |fingerprint: Fingerprint, node: &Node| {
         paired.iter().find(|d| d.fingerprint == fingerprint).map_or(node.name.clone(), |d| d.name.clone())
     };
-    let targets =
-        pull_targets(&me, &peers, blocked, status.port(), |node| asked || status.node_due(&node.id, Instant::now()));
+    let targets = pull_targets(&me, &peers, blocked, status.port(), |node| {
+        asked || status.node_due(&node.id, crate::clock::now())
+    });
     let mut waiting = targets.into_iter();
     let mut pulls = FuturesUnordered::new();
     loop {
@@ -913,7 +928,7 @@ async fn pull_over_tailnet_with<Fut: Future<Output = Result<Reached, Failed>>>(
                 report_pulled(status, &name(fingerprint, node), fingerprint, &report);
             }
             Err(Failed { error, fingerprint }) => {
-                status.node_failed(&node.id, Instant::now());
+                status.node_failed(&node.id, crate::clock::now());
                 if let Some(fingerprint) =
                     fingerprint.filter(|f| status.seen_over_tailnet().iter().any(|(s, _)| s == f))
                 {
@@ -923,15 +938,6 @@ async fn pull_over_tailnet_with<Fut: Future<Output = Result<Reached, Failed>>>(
         }
     }
     reached
-}
-
-fn reason(error: &kura_core::Error) -> String {
-    match error {
-        kura_core::Error::Sync(why) | kura_core::Error::HistoryDiverged(why) | kura_core::Error::Unreachable(why) => {
-            why.clone()
-        }
-        other => other.to_string(),
-    }
 }
 
 #[derive(Default)]
@@ -1188,7 +1194,7 @@ mod tests {
         let reached = pull_over_tailnet_with(&ctx, &[], &[], true, |_| async { Err(unreachable()) }).await;
         assert!(reached.is_empty());
 
-        let now = Instant::now();
+        let now = crate::clock::now();
         for n in 2..5 {
             assert!(!ctx.status.node_due(&node(n).id, now), "node{n} wasn't backed off");
         }
@@ -1248,7 +1254,7 @@ mod tests {
         let minutes = |failures| wait_after(failures).as_secs() / 60;
         assert_eq!((1..=7).map(minutes).collect::<Vec<_>>(), [1, 2, 4, 8, 15, 15, 15]);
 
-        let now = Instant::now();
+        let now = crate::clock::now();
         let mut backoff = Backoff::default();
         assert!(backoff.due(now));
         assert_eq!(backoff.record_failure(now), Failure::First, "the first failure is the one to report");

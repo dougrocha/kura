@@ -290,7 +290,7 @@ impl Tailscale for Cli {
             }
             let state = self.ask_status().await;
             *self.cached_off.lock().expect("no panics while held") =
-                matches!(state, Tailnet::Off { .. }).then(|| (Instant::now(), state.clone()));
+                matches!(state, Tailnet::Off { .. }).then(|| (crate::clock::now(), state.clone()));
             state
         })
     }

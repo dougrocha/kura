@@ -4,8 +4,10 @@ import AppKit
 #endif
 
 /// The top Settings row: the app, its image count, and when it last synced.
+/// Compact, for the Mac sidebar, it says only when it last synced.
 struct LibrarySummaryRow: View {
     @Environment(LibraryModel.self) private var library
+    var compact = false
     #if os(macOS)
     var iconSize: CGFloat = 36
     #else
@@ -58,7 +60,8 @@ struct LibrarySummaryRow: View {
         default: "\(count.formatted()) images"
         }
         guard let lastSynced else { return images }
-        return "\(images) · \(DeviceRow.synced(lastSynced, now: now))"
+        let synced = DeviceRow.synced(lastSynced, now: now)
+        return compact ? synced : "\(images) · \(synced)"
     }
 }
 
@@ -89,6 +92,7 @@ struct LibraryDetail: View {
             }
 
             Section {
+                #if os(macOS)
                 if let folder = library.config?.libraryFolder {
                     LabeledContent("Folder") {
                         HStack {
@@ -96,7 +100,6 @@ struct LibraryDetail: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .textSelection(.enabled)
-                            #if os(macOS)
                             Button {
                                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
                             } label: {
@@ -105,10 +108,10 @@ struct LibraryDetail: View {
                             .buttonStyle(.borderless)
                             .help("Show in Finder")
                             .accessibilityLabel("Show in Finder")
-                            #endif
                         }
                     }
                 }
+                #endif
                 if let client = library.client {
                     LabeledContent("Address") {
                         HStack {
@@ -119,12 +122,6 @@ struct LibraryDetail: View {
                 }
                 LabeledContent("Version", value: Self.version)
             }
-
-            #if os(macOS)
-            if let socket = library.syncSocket {
-                TailscaleSection(control: SyncControl(address: socket)).id(socket)
-            }
-            #endif
         }
         .formStyle(.grouped)
     }
@@ -168,9 +165,15 @@ extension LibraryModel {
 }
 
 struct SettingsIcon: View {
+    #if os(macOS)
+    static let side: CGFloat = 22
+    #else
+    static let side: CGFloat = 30
+    #endif
+
     let symbol: String
     let color: Color
-    var size: CGFloat = 22
+    var size: CGFloat = SettingsIcon.side
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
@@ -181,5 +184,42 @@ struct SettingsIcon: View {
                     .foregroundStyle(.white)
             }
             .frame(width: size, height: size)
+    }
+}
+
+/// The width of the leading icon column in Devices rows, so every icon and title lines up.
+enum RowIcon {
+    #if os(macOS)
+    static let side: CGFloat = 28
+    #else
+    static let side: CGFloat = 30
+    #endif
+}
+
+/// A Devices row's icon, title and optional subtitle, laid out the same on both apps.
+struct RowLabel<Icon: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    var prominent = false
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        HStack(spacing: 12) {
+            icon.frame(width: RowIcon.side)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(prominent ? .headline : .body)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

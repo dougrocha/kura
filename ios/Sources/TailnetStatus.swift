@@ -1,11 +1,10 @@
 import Darwin
 import SwiftUI
 
-/// The phone's Tailscale status for the Settings list: an address when on a tailnet, else a way into the Tailscale app.
+/// The phone's Tailscale status, at the end of Devices: its address when on a tailnet, else a way into the Tailscale app.
 struct TailnetStatusSection: View {
-    @Environment(\.scenePhase) private var scenePhase
+    let address: String?
     @Environment(\.openURL) private var openURL
-    @State private var address: String?
     @State private var copies = 0
 
     var body: some View {
@@ -18,7 +17,7 @@ struct TailnetStatusSection: View {
                     LabeledContent {
                         Text(address).monospacedDigit().copyBurst(copies)
                     } label: {
-                        Label { Text("On Tailscale") } icon: { SettingsIcon(symbol: "network", color: .blue, size: 30) }
+                        RowLabel(title: "On Tailscale") { TailscaleIcon(size: RowIcon.side) }
                     }
                 }
                 .tint(.primary)
@@ -28,9 +27,9 @@ struct TailnetStatusSection: View {
                 }
             } else {
                 LabeledContent {
-                    Button("Open Tailscale", action: openTailscale)
+                    Button("Open Tailscale", action: openTailscale).buttonStyle(.borderless)
                 } label: {
-                    Label { Text("Not on Tailscale") } icon: { SettingsIcon(symbol: "network", color: .gray, size: 30) }
+                    RowLabel(title: "Not on Tailscale") { TailscaleIcon(size: RowIcon.side) }
                 }
             }
             NavigationLink {
@@ -39,18 +38,12 @@ struct TailnetStatusSection: View {
                 LabeledContent {
                     Text("Soon")
                 } label: {
-                    Label { Text("Sign in with Tailscale") } icon: { SettingsIcon(symbol: "person.badge.key.fill", color: .gray, size: 30) }
+                    RowLabel(title: "Sign in with Tailscale") {
+                        SettingsIcon(symbol: "person.badge.key.fill", color: .gray, size: RowIcon.side)
+                    }
                 }
             }
         }
-        .task { refresh() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refresh() }
-        }
-    }
-
-    private func refresh() {
-        address = Tailnet.address(in: Tailnet.interfaceAddresses())
     }
 
     private func openTailscale() {
@@ -63,7 +56,11 @@ struct TailnetStatusSection: View {
 private struct TailscaleSignInSoon: View {
     var body: some View {
         ContentUnavailableView {
-            Label("Coming soon", systemImage: "person.badge.key")
+            Label {
+                Text("Coming Soon")
+            } icon: {
+                TailscaleIcon(size: 56)
+            }
         } description: {
             Text("Kura will sign in to Tailscale itself. Pair by QR today.")
         }
@@ -73,6 +70,10 @@ private struct TailscaleSignInSoon: View {
 }
 
 enum Tailnet {
+    static func current() -> String? {
+        address(in: interfaceAddresses())
+    }
+
     /// The first Tailscale address among `addresses`: an IPv4 in 100.64.0.0/10 on a VPN tunnel (utun).
     /// Carriers hand out the same range on cellular (pdp_ip), so the interface matters, not just the address.
     static func address(in addresses: [(interface: String, ipv4: UInt32)]) -> String? {

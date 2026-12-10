@@ -1,41 +1,78 @@
 """Writes ios/Kura.xcodeproj/project.pbxproj. The project is generated, not
 edited in Xcode: add or rename an iOS source file here, then run ios/build.sh."""
-import hashlib, os
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Kura.xcodeproj", "project.pbxproj")
+import hashlib, os, plistlib
+here = os.path.dirname(os.path.abspath(__file__))
+out = os.path.join(here, "Kura.xcodeproj", "project.pbxproj")
+app_id = os.environ.get("KURA_BUNDLE_ID", "com.dougrocha.kura.phone")
+ext_id = app_id + ".share"
+group_id = "group." + app_id
 def oid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
-ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "CopyBurst", "AnimatedImage", "ImageEditor", "AddDeviceView", "TailnetStatus"]
+ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "CopyBurst", "AnimatedImage", "ImageEditor", "AddDeviceView", "TailnetStatus", "ShareInbox", "InboxImport"]
 # The Mac app's files that build for iOS as they are. ServerProcess and
 # Pasteboard are AppKit-only; ios/Sources has iPhone versions with the same API.
 shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "PairingSheet", "AppIconImage"]
 files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
+# The Share extension is a plain UIKit target: it copies shared images into the
+# app group's Inbox and the app imports them (ios/Sources/InboxImport.swift).
+ext_files = [("ios","ShareInbox"), ("share","ShareViewController")]
+def write_plist(path, data):
+    with open(path, "wb") as f: plistlib.dump(data, f)
+entitlements = {"com.apple.security.application-groups": [group_id]}
+os.makedirs(os.path.join(here, "ShareExtension"), exist_ok=True)
+write_plist(os.path.join(here, "Kura.entitlements"), entitlements)
+write_plist(os.path.join(here, "ShareExtension", "ShareExtension.entitlements"), entitlements)
+write_plist(os.path.join(here, "ShareExtension", "Info.plist"), {
+    "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)", "CFBundleName": "Kura", "CFBundleDisplayName": "Kura",
+    "CFBundleExecutable": "$(EXECUTABLE_NAME)", "CFBundlePackageType": "XPC!",
+    "CFBundleShortVersionString": "$(MARKETING_VERSION)", "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
+    "KuraAppGroup": "$(KURA_APP_GROUP)",
+    "NSExtension": {
+        "NSExtensionPointIdentifier": "com.apple.share-services",
+        "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).ShareViewController",
+        "NSExtensionAttributes": {"NSExtensionActivationRule": {"NSExtensionActivationSupportsImageWithMaxCount": 20}},
+    },
+})
 L = []
 w = L.append
 w("// !$*UTF8*$!\n{\n\tarchiveVersion = 1;\n\tclasses = {\n\t};\n\tobjectVersion = 77;\n\tobjects = {\n")
 w("\n/* Begin PBXBuildFile section */\n")
 for g,n in files:
     w(f"\t\t{oid('bf'+g+n)} /* {n}.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {oid('fr'+g+n)} /* {n}.swift */; }};\n")
+for g,n in ext_files:
+    w(f"\t\t{oid('bfext'+g+n)} /* {n}.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {oid('fr'+g+n)} /* {n}.swift */; }};\n")
+w(f"\t\t{oid('bfembed')} /* ShareExtension.appex in Embed Foundation Extensions */ = {{isa = PBXBuildFile; fileRef = {oid('frappex')} /* ShareExtension.appex */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};\n")
 w(f"\t\t{oid('bficon')} /* AppIcon.icon in Resources */ = {{isa = PBXBuildFile; fileRef = {oid('fricon')} /* AppIcon.icon */; }};\n")
-w("/* End PBXBuildFile section */\n\n/* Begin PBXFileReference section */\n")
-for g,n in files:
+w("/* End PBXBuildFile section */\n\n/* Begin PBXContainerItemProxy section */\n")
+w(f"\t\t{oid('proxy')} /* PBXContainerItemProxy */ = {{\n\t\t\tisa = PBXContainerItemProxy;\n\t\t\tcontainerPortal = {oid('project')} /* Project object */;\n\t\t\tproxyType = 1;\n\t\t\tremoteGlobalIDString = {oid('exttarget')};\n\t\t\tremoteInfo = ShareExtension;\n\t\t}};\n")
+w("/* End PBXContainerItemProxy section */\n\n/* Begin PBXCopyFilesBuildPhase section */\n")
+w(f"\t\t{oid('phembed')} /* Embed Foundation Extensions */ = {{\n\t\t\tisa = PBXCopyFilesBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tdstPath = \"\";\n\t\t\tdstSubfolderSpec = 13;\n\t\t\tfiles = (\n\t\t\t\t{oid('bfembed')},\n\t\t\t);\n\t\t\tname = \"Embed Foundation Extensions\";\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n")
+w("/* End PBXCopyFilesBuildPhase section */\n\n/* Begin PBXFileReference section */\n")
+for g,n in files + [("share","ShareViewController")]:
     w(f"\t\t{oid('fr'+g+n)} /* {n}.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {n}.swift; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frextplist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frent')} /* Kura.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Kura.entitlements; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frextent')} /* ShareExtension.entitlements */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = \"<group>\"; }};\n")
+w(f"\t\t{oid('frappex')} /* ShareExtension.appex */ = {{isa = PBXFileReference; explicitFileType = \"wrapper.app-extension\"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; }};\n")
 w(f"\t\t{oid('fricon')} /* AppIcon.icon */ = {{isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = \"<group>\"; }};\n")
 w(f"\t\t{oid('frplist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};\n")
 w(f"\t\t{oid('frheader')} /* kura.h */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kura.h; sourceTree = \"<group>\"; }};\n")
 w(f"\t\t{oid('frapp')} /* Kura.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kura.app; sourceTree = BUILT_PRODUCTS_DIR; }};\n")
 w("/* End PBXFileReference section */\n\n/* Begin PBXFrameworksBuildPhase section */\n")
-w(f"\t\t{oid('phfw')} /* Frameworks */ = {{\n\t\t\tisa = PBXFrameworksBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n")
+for key in ('phfw','phextfw'):
+    w(f"\t\t{oid(key)} /* Frameworks */ = {{\n\t\t\tisa = PBXFrameworksBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t}};\n")
 w("/* End PBXFrameworksBuildPhase section */\n\n/* Begin PBXGroup section */\n")
 def group(key, name, children, path=None):
     p = f"\t\t\tpath = {path};\n" if path else ""
     nm = f"\t\t\tname = {name};\n" if name and not path else ""
     ch = "".join(f"\t\t\t\t{c},\n" for c in children)
     w(f"\t\t{oid(key)} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n{ch}\t\t\t);\n{nm}{p}\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
-group('gmain', None, [oid('gios'), oid('gshared'), oid('gres'), oid('grust'), oid('frplist'), oid('gproducts')])
+group('gmain', None, [oid('gios'), oid('gshare'), oid('gshared'), oid('gres'), oid('grust'), oid('frplist'), oid('frent'), oid('gproducts')])
 group('gios', None, [oid('fr'+'ios'+n) for n in ios], path='Sources')
+group('gshare', None, [oid('frshareShareViewController'), oid('frextplist'), oid('frextent')], path='ShareExtension')
 w(f"\t\t{oid('gshared')} /* Shared with the Mac */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n" + "".join(f"\t\t\t\t{oid('frshared'+n)},\n" for n in shared) + "\t\t\t);\n\t\t\tname = \"Shared with the Mac\";\n\t\t\tpath = ../mac/Sources/Kura;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n")
 w(f"\t\t{oid('gres')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('fricon')},\n\t\t\t);\n\t\t\tname = Resources;\n\t\t\tpath = ../mac/Resources;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
 w(f"\t\t{oid('grust')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frheader')},\n\t\t\t);\n\t\t\tname = kura-ios;\n\t\t\tpath = ../kura-ios/include;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
-w(f"\t\t{oid('gproducts')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frapp')},\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+w(f"\t\t{oid('gproducts')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frapp')},\n\t\t\t\t{oid('frappex')},\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
 w("/* End PBXGroup section */\n\n/* Begin PBXNativeTarget section */\n")
 w(f"""\t\t{oid('target')} /* Kura */ = {{
 \t\t\tisa = PBXNativeTarget;
@@ -45,15 +82,33 @@ w(f"""\t\t{oid('target')} /* Kura */ = {{
 \t\t\t\t{oid('phsrc')},
 \t\t\t\t{oid('phfw')},
 \t\t\t\t{oid('phres')},
+\t\t\t\t{oid('phembed')},
 \t\t\t);
 \t\t\tbuildRules = (
 \t\t\t);
 \t\t\tdependencies = (
+\t\t\t\t{oid('dep')},
 \t\t\t);
 \t\t\tname = Kura;
 \t\t\tproductName = Kura;
 \t\t\tproductReference = {oid('frapp')};
 \t\t\tproductType = "com.apple.product-type.application";
+\t\t}};
+\t\t{oid('exttarget')} /* ShareExtension */ = {{
+\t\t\tisa = PBXNativeTarget;
+\t\t\tbuildConfigurationList = {oid('clext')};
+\t\t\tbuildPhases = (
+\t\t\t\t{oid('phextsrc')},
+\t\t\t\t{oid('phextfw')},
+\t\t\t);
+\t\t\tbuildRules = (
+\t\t\t);
+\t\t\tdependencies = (
+\t\t\t);
+\t\t\tname = ShareExtension;
+\t\t\tproductName = ShareExtension;
+\t\t\tproductReference = {oid('frappex')};
+\t\t\tproductType = "com.apple.product-type.app-extension";
 \t\t}};
 /* End PBXNativeTarget section */
 
@@ -77,6 +132,7 @@ w(f"""\t\t{oid('target')} /* Kura */ = {{
 \t\t\tprojectRoot = "";
 \t\t\ttargets = (
 \t\t\t\t{oid('target')},
+\t\t\t\t{oid('exttarget')},
 \t\t\t);
 \t\t}};
 /* End PBXProject section */
@@ -118,7 +174,12 @@ w(f"""\t\t{oid('target')} /* Kura */ = {{
 \t\t\tfiles = (
 """)
 for g,n in files: w(f"\t\t\t\t{oid('bf'+g+n)},\n")
-w("\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t};\n/* End PBXSourcesBuildPhase section */\n\n/* Begin XCBuildConfiguration section */\n")
+w("\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t};\n")
+w(f"\t\t{oid('phextsrc')} /* Sources */ = {{\n\t\t\tisa = PBXSourcesBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = (\n")
+for g,n in ext_files: w(f"\t\t\t\t{oid('bfext'+g+n)},\n")
+w("\t\t\t);\n\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\t\t};\n/* End PBXSourcesBuildPhase section */\n\n/* Begin PBXTargetDependency section */\n")
+w(f"\t\t{oid('dep')} /* PBXTargetDependency */ = {{\n\t\t\tisa = PBXTargetDependency;\n\t\t\ttarget = {oid('exttarget')} /* ShareExtension */;\n\t\t\ttargetProxy = {oid('proxy')} /* PBXContainerItemProxy */;\n\t\t}};\n")
+w("/* End PBXTargetDependency section */\n\n/* Begin XCBuildConfiguration section */\n")
 proj_common = {
  "ONLY_ACTIVE_ARCH":"YES","ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS":"YES",
  "CLANG_ANALYZER_NONNULL":"YES","CLANG_ENABLE_OBJC_ARC":"YES","CLANG_ENABLE_OBJC_WEAK":"YES",
@@ -144,7 +205,8 @@ def conf(key, name, settings):
 conf('pdebug','Debug',{**proj_common,"DEBUG_INFORMATION_FORMAT":"dwarf","SWIFT_OPTIMIZATION_LEVEL":"\"-Onone\"","SWIFT_ACTIVE_COMPILATION_CONDITIONS":"\"DEBUG $(inherited)\"","GCC_OPTIMIZATION_LEVEL":"0","ENABLE_TESTABILITY":"YES"})
 conf('prelease','Release',{**proj_common,"DEBUG_INFORMATION_FORMAT":"\"dwarf-with-dsym\"","SWIFT_COMPILATION_MODE":"wholemodule","VALIDATE_PRODUCT":"YES"})
 tgt = {
- "PRODUCT_NAME":"Kura","PRODUCT_BUNDLE_IDENTIFIER":"com.dougrocha.kura.phone",
+ "PRODUCT_NAME":"Kura","PRODUCT_BUNDLE_IDENTIFIER":app_id,
+ "KURA_APP_GROUP":group_id,"CODE_SIGN_ENTITLEMENTS":"Kura.entitlements",
  "INFOPLIST_FILE":"Info.plist","MARKETING_VERSION":"0.1.0","CURRENT_PROJECT_VERSION":"1",
  "CODE_SIGN_STYLE":"Automatic","TARGETED_DEVICE_FAMILY":"1","SUPPORTED_PLATFORMS":"\"iphoneos iphonesimulator\"",
  "ASSETCATALOG_COMPILER_APPICON_NAME":"AppIcon",
@@ -160,8 +222,20 @@ tgt = {
 }
 conf('tdebug','Debug',tgt)
 conf('trelease','Release',tgt)
+ext = {
+ "PRODUCT_NAME":"ShareExtension","PRODUCT_BUNDLE_IDENTIFIER":ext_id,"KURA_APP_GROUP":group_id,
+ "INFOPLIST_FILE":"ShareExtension/Info.plist","CODE_SIGN_ENTITLEMENTS":"ShareExtension/ShareExtension.entitlements",
+ "MARKETING_VERSION":"0.1.0","CURRENT_PROJECT_VERSION":"1","CODE_SIGN_STYLE":"Automatic",
+ "TARGETED_DEVICE_FAMILY":"1","SUPPORTED_PLATFORMS":"\"iphoneos iphonesimulator\"","SKIP_INSTALL":"YES",
+ "\"EXCLUDED_ARCHS[sdk=iphonesimulator*]\"":"x86_64","APPLICATION_EXTENSION_API_ONLY":"YES",
+ "SUPPORTS_MACCATALYST":"NO","SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD":"NO","SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD":"NO",
+ "LD_RUNPATH_SEARCH_PATHS":"(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"@executable_path/Frameworks\",\n\t\t\t\t\t\"@executable_path/../../Frameworks\",\n\t\t\t\t)",
+ "DEAD_CODE_STRIPPING":"YES",
+}
+conf('xdebug','Debug',ext)
+conf('xrelease','Release',ext)
 w("/* End XCBuildConfiguration section */\n\n/* Begin XCConfigurationList section */\n")
-for key,items in [('clproject',['pdebug','prelease']),('cltarget',['tdebug','trelease'])]:
+for key,items in [('clproject',['pdebug','prelease']),('cltarget',['tdebug','trelease']),('clext',['xdebug','xrelease'])]:
     w(f"\t\t{oid(key)} = {{\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\t{oid(items[0])},\n\t\t\t\t{oid(items[1])},\n\t\t\t);\n\t\t\tdefaultConfigurationIsVisible = 0;\n\t\t\tdefaultConfigurationName = Release;\n\t\t}};\n")
 w("/* End XCConfigurationList section */\n\t};\n\trootObject = " + oid('project') + " /* Project object */;\n}\n")
 open(out,'w').write("".join(L))

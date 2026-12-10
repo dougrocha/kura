@@ -194,7 +194,7 @@ struct ImageRow: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
     }
 }
 

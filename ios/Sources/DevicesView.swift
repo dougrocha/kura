@@ -17,27 +17,25 @@ struct PhoneDevicesDetail: View {
 
 private struct DevicesList: View {
     @State var model: DevicesModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var adding = false
+    @State private var shown: String?
     @State private var removing: DeviceRow?
+    @State private var tailnet: String?
 
     var body: some View {
         List {
             Section("This iPhone") {
-                HStack {
-                    Label(model.thisDevice?.name ?? "iPhone", systemImage: "iphone")
-                    Spacer()
-                    if let short = model.thisDevice?.short {
-                        Text(short)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Fingerprint \(short)")
-                    }
+                RowLabel(title: model.thisDevice?.name ?? "iPhone", subtitle: reachableAt, prominent: true) {
+                    DeviceGlyph(symbol: "iphone")
                 }
             }
             if model.devices.isEmpty {
                 Section {
                     ContentUnavailableView {
-                        Label("No Devices", systemImage: "laptopcomputer.and.iphone")
+                        Label(DeviceWords.emptyTitle, systemImage: "laptopcomputer.and.iphone")
+                    } description: {
+                        Text(DeviceWords.emptyMessage)
                     } actions: {
                         Button("Add Device") { adding = true }
                             .buttonStyle(.glassProminent)
@@ -47,31 +45,30 @@ private struct DevicesList: View {
             } else {
                 Section("Devices") {
                     ForEach(model.devices) { device in
-                        NavigationLink {
-                            DeviceDetail(model: model, initial: device)
-                        } label: {
-                            DeviceLine(device: device)
+                        DeviceLine(device: device) {
+                            InfoButton { shown = device.id }
                         }
+                        .contentShape(.rect)
+                        .onTapGesture { shown = device.id }
                         .swipeActions {
                             Button("Remove") { removing = device }.tint(.red)
                         }
                     }
                 }
                 Section {
-                    NavigationLink {
-                        AddDeviceView(model: model)
-                    } label: {
-                        Label("Add Device", systemImage: "plus")
+                    Button { adding = true } label: {
+                        RowLabel(title: "Add Device") {
+                            Image(systemName: "plus.circle.fill").font(.title2)
+                        }
                     }
                 }
             }
             if let error = model.error {
                 Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
+                    ErrorLabel(message: error).font(.footnote)
                 }
             }
+            TailnetStatusSection(address: tailnet)
         }
         .refreshable { await model.syncNow() }
         .task {
@@ -80,30 +77,25 @@ private struct DevicesList: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        .task { tailnet = Tailnet.current() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { tailnet = Tailnet.current() }
+        }
         .navigationDestination(isPresented: $adding) {
             AddDeviceView(model: model)
         }
+        .navigationDestination(item: $shown) { id in
+            if let device = model.devices.first(where: { $0.id == id }) {
+                DeviceDetail(model: model, initial: device)
+            }
+        }
         .removeConfirmation($removing, model: model)
     }
-}
 
-private struct DeviceLine: View {
-    let device: DeviceRow
-
-    var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name).lineLimit(1)
-                TimelineView(.periodic(from: .now, by: 15)) { context in
-                    Text(device.status(now: context.date))
-                        .font(.subheadline)
-                        .foregroundStyle(device.isFailing ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                        .lineLimit(1)
-                }
-            }
-        } icon: {
-            Image(systemName: device.symbol)
-        }
+    /// Where other devices reach this iPhone over Tailscale.
+    private var reachableAt: String? {
+        guard let tailnet else { return nil }
+        return model.thisDevice.map { "\(tailnet):\($0.port)" } ?? tailnet
     }
 }
 
@@ -115,29 +107,23 @@ private struct DeviceDetail: View {
 
     var body: some View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
-        List {
-            Section {
-                LabeledContent("Address") {
-                    Text(device.address ?? "Unknown").textSelection(.enabled)
-                }
-                LabeledContent("Fingerprint") {
-                    Text(device.short).monospaced().textSelection(.enabled)
-                }
-                LabeledContent("Last Sync") {
-                    TimelineView(.periodic(from: .now, by: 15)) { context in
-                        Text(device.lastSynced.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) } ?? "Never")
+        TimelineView(.periodic(from: .now, by: 15)) { context in
+            List {
+                Section {
+                    ForEach(device.facts(now: context.date)) { fact in
+                        LabeledContent(fact.label) {
+                            Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
+                        }
                     }
                 }
-            }
-            if let error = device.lastError {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
+                if let error = device.lastError {
+                    Section {
+                        ErrorLabel(message: error).font(.footnote)
+                    }
                 }
-            }
-            Section {
-                Button("Remove Device", role: .destructive) { removing = device }
+                Section {
+                    Button(DeviceWords.removeButton, role: .destructive) { removing = device }
+                }
             }
         }
         .navigationTitle(device.name)
@@ -151,7 +137,7 @@ extension View {
         _ removing: Binding<DeviceRow?>, model: DevicesModel, then done: @escaping () -> Void = {}
     ) -> some View {
         confirmationDialog(
-            "Remove \(removing.wrappedValue?.name ?? "Device")?",
+            DeviceWords.removeTitle(removing.wrappedValue),
             isPresented: Binding(get: { removing.wrappedValue != nil }, set: { if !$0 { removing.wrappedValue = nil } }),
             titleVisibility: .visible,
             presenting: removing.wrappedValue
@@ -161,7 +147,7 @@ extension View {
                 done()
             }
         } message: { _ in
-            Text("Stops syncing until you pair again.")
+            Text(DeviceWords.removeMessage)
         }
     }
 }

@@ -159,7 +159,7 @@ impl Pairing {
     fn open(&self) -> Code {
         let code = Code::random();
         *self.lock() =
-            Some(Window { code, closes: Instant::now() + WINDOW, tries_left: TRIES, pending: HashMap::new() });
+            Some(Window { code, closes: crate::clock::now() + WINDOW, tries_left: TRIES, pending: HashMap::new() });
         code
     }
 
@@ -169,7 +169,7 @@ impl Pairing {
 
     fn hello(&self, caller: &Caller, hello: &Hello) -> ApiResult<Hello> {
         let mut window = self.lock();
-        let open = window.as_mut().filter(|w| w.tries_left > 0 && Instant::now() < w.closes);
+        let open = window.as_mut().filter(|w| w.tries_left > 0 && crate::clock::now() < w.closes);
         let Some(open) = open else {
             *window = None;
             return Err(no_window());
@@ -192,7 +192,7 @@ impl Pairing {
     fn confirm(&self, caller: &Caller, confirm: &Confirm) -> ApiResult<Confirm> {
         let mut window = self.lock();
         let Some(open) = window.as_mut() else { return Err(no_window()) };
-        if Instant::now() >= open.closes {
+        if crate::clock::now() >= open.closes {
             *window = None;
             return Err(no_window());
         }

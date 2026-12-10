@@ -111,8 +111,12 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     }()
 
     @MainActor static func synced(_ date: Date, now: Date = .now) -> String {
-        if abs(now.timeIntervalSince(date)) < 10 { return "Synced just now" }
-        return "Synced " + relative.localizedString(for: date, relativeTo: now)
+        "Synced " + ago(date, now: now)
+    }
+
+    @MainActor static func ago(_ date: Date, now: Date = .now) -> String {
+        if abs(now.timeIntervalSince(date)) < 60 { return "just now" }
+        return relative.localizedString(for: date, relativeTo: now).replacing(".", with: "")
     }
 
     var trustLabel: String {

@@ -5,7 +5,7 @@
 use std::{
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use kura_core::{Error, Result};
@@ -125,7 +125,7 @@ async fn browse(discovery: Option<&Discovery>, wait: Duration, wanted: Option<Fi
 
 fn listen(daemon: &ServiceDaemon, wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
     let events = daemon.browse(SERVICE).map_err(why)?;
-    let deadline = Instant::now() + wait;
+    let deadline = crate::clock::now() + wait;
     let mut found: Vec<(String, Nearby)> = Vec::new();
     while let Ok(event) = events.recv_deadline(deadline) {
         match event {

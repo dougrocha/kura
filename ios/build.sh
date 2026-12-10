@@ -19,7 +19,7 @@ if [[ ${1:-} == --phone ]]; then
 fi
 
 xcodebuild -project ios/Kura.xcodeproj -scheme Kura -configuration Release \
-    -sdk iphonesimulator -derivedDataPath ios/build/xcode CODE_SIGNING_ALLOWED=NO -quiet build
+    -sdk iphonesimulator -derivedDataPath ios/build/xcode CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= -quiet build
 app=ios/build/xcode/Build/Products/Release-iphonesimulator/Kura.app
 echo "built $app ($(du -sh "$app" | cut -f1))"
 
@@ -29,5 +29,5 @@ if [[ ${1:-} == --run ]]; then
         xcrun simctl boot "$device"
     fi
     xcrun simctl install booted "$app"
-    xcrun simctl launch booted "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+    SIMCTL_CHILD_KURA_SYNC_BIND=${KURA_SYNC_BIND:-0.0.0.0:7891} xcrun simctl launch booted "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
 fi

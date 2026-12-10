@@ -1,4 +1,7 @@
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "only tailnet.rs runs commands" },
     { path = "tokio::process::Command::new", reason = "only tailnet.rs runs commands" },
+    { path = "std::thread::sleep", reason = "wait on the event itself; bound a hang with tokio::time::timeout or nextest's slow-timeout" },
+    { path = "tokio::time::sleep", reason = "wait on the event itself; bound a hang with tokio::time::timeout or nextest's slow-timeout" },
+    { path = "std::time::Instant::now", reason = "only clock.rs reads the clock; pass the time in" },
 ]
