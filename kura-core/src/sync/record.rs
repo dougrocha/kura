@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use scuttle_sync::{Clock, Digest, Merge, Op, ReplicaId, Stamp, next_local_seq};
+use scuttle_sync::{Clock, Digest, Merge, Op, Stamp, next_local_seq};
 
 use super::{Edit, RawEdit, project::Projected, sync_error};
 use crate::{
@@ -9,25 +9,13 @@ use crate::{
 
 pub(crate) use super::project::project;
 
-#[derive(Debug)]
-pub(crate) struct Recorded {
-    pub(crate) replica: ReplicaId,
-    pub(crate) seq: u64,
-    pub(crate) projected: Projected,
-}
-
-pub(crate) async fn record_local(tx: &mut WriteTx, layout: &Layout, edit: Edit) -> Result<Recorded> {
+pub(crate) async fn record_local(tx: &mut WriteTx, layout: &Layout, edit: Edit) -> Result<Projected> {
     let now = u64::try_from(Timestamp::now().as_millisecond()).unwrap_or(0);
-    record_local_at(tx, layout, edit, now).await
+    let stamp = append_local(tx, &edit, now).await?;
+    apply(tx, layout, &edit, stamp).await
 }
 
-pub(crate) async fn record_local_at(tx: &mut WriteTx, layout: &Layout, edit: Edit, wall_ms: u64) -> Result<Recorded> {
-    let (replica, seq, stamp) = append_local(tx, &edit, wall_ms).await?;
-    let projected = apply(tx, layout, &edit, stamp).await?;
-    Ok(Recorded { replica, seq, projected })
-}
-
-pub(crate) async fn append_local(tx: &mut WriteTx, edit: &Edit, wall_ms: u64) -> Result<(ReplicaId, u64, Stamp)> {
+pub(crate) async fn append_local(tx: &mut WriteTx, edit: &Edit, wall_ms: u64) -> Result<Stamp> {
     let mut replica = tx.replica().await?.ok_or_else(|| internal("recording edit", "the library has no replica ID"))?;
     let mut clock = Clock::resume(replica.clock);
     let stamp = clock.tick(wall_ms);
@@ -37,7 +25,8 @@ pub(crate) async fn append_local(tx: &mut WriteTx, edit: &Edit, wall_ms: u64) ->
     tx.insert_op(&Op { origin: replica.me, seq, stamp, prev, body: RawEdit::new(edit)? }).await?;
     replica.clock = clock.last();
     tx.put_replica(replica).await?;
-    Ok((replica.me, seq, stamp))
+    tx.note_local(replica.me, seq);
+    Ok(stamp)
 }
 
 pub(crate) async fn apply(tx: &mut WriteTx, layout: &Layout, edit: &Edit, stamp: Stamp) -> Result<Projected> {

@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::{
     caption::{CaptionEdit, CaptionSource},
     changes::{self, ChangeSeq, WatchEvent},
-    error::{Error, Result, ResultExt, internal},
+    error::{Error, Result, ResultExt},
     health::{self, Findings, Health, KEEP_CHANGES, STALE_STAGING},
     model::{Added, Edited, Image, ImageFilter, ImageHash, ImageName, ImageRef, MediaType, NewName, Tag, TagCount},
     search::{SearchCache, SearchQuery, SearchResults},
@@ -22,7 +22,7 @@ use crate::{
         files::{Layout, LockGuard},
         upgrade,
     },
-    sync::{CaptionValue, Edit, Marks, Recorded, record_local},
+    sync::{CaptionValue, Edit, Marks, record_local},
     thumbs::{ThumbSize, Thumbnail, Thumbs},
 };
 
@@ -113,7 +113,7 @@ impl LibraryPaths {
         if !db.exists() {
             return None;
         }
-        let store = Store::open(&db).await.ok()?;
+        let store = Store::open(&db, Marks::new(self.marks.clone())).await.ok()?;
         let replica = async { store.begin_read().await?.replica().await }.await;
         store.close().await;
         replica.ok().flatten().map(|r| r.me)
@@ -159,7 +159,6 @@ struct Inner {
     thumbs: Thumbs,
     limits: Limits,
     search_cache: SearchCache,
-    marks: Marks,
     _lock: LockGuard,
 }
 
@@ -208,24 +207,15 @@ impl Library {
         let layout = Layout::new(paths.pictures);
         layout.create_dirs().await?;
         let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
-        let store = Store::open(&paths.data.join("kura.db")).await?;
+        let store = Store::open(&paths.data.join("kura.db"), Marks::new(paths.marks)).await?;
         upgrade::run(&store, &layout).await?;
         drop(upgrading);
-        let marks = Marks::new(paths.marks);
-        upgrade::check_restored(&store, &marks).await?;
+        upgrade::check_restored(&store).await?;
         layout.clear_stale_staging(STALE_STAGING).await?;
         let thumbs = Thumbs::open(paths.cache).await?;
 
         Ok(Self {
-            inner: Arc::new(Inner {
-                store,
-                layout,
-                thumbs,
-                limits,
-                search_cache: SearchCache::new(),
-                marks,
-                _lock: lock,
-            }),
+            inner: Arc::new(Inner { store, layout, thumbs, limits, search_cache: SearchCache::new(), _lock: lock }),
         })
     }
 
@@ -323,23 +313,10 @@ impl Library {
         edits.insert(0, Edit::Add { image: hash.clone(), name, extension: extension.to_owned(), created_at, tags });
 
         self.inner.layout.promote(staged).await?;
-        let committed = async {
-            let mut last = None;
-            for edit in edits {
-                last = Some(record_local(&mut tx, &self.inner.layout, edit).await?);
-            }
-            tx.commit().await?;
-            last.ok_or_else(|| internal("adding", "nothing was recorded"))
+        if let Err(e) = self.commit_edits(tx, edits).await {
+            self.collect(&hash, extension).await;
+            return Err(e);
         }
-        .await;
-        let recorded = match committed {
-            Ok(recorded) => recorded,
-            Err(e) => {
-                self.collect(&hash, extension).await;
-                return Err(e);
-            }
-        };
-        self.mark(&recorded);
         Ok(Added::Created(self.image(&hash).await?))
     }
 
@@ -420,25 +397,15 @@ impl Library {
     }
 
     async fn commit_edits(&self, mut tx: WriteTx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
-        let mut last = None;
         let mut dropped = Vec::new();
         for edit in edits {
-            let recorded = record_local(&mut tx, &self.inner.layout, edit).await?;
-            dropped.append(&mut { recorded.projected.dropped });
-            last = Some((recorded.replica, recorded.seq));
+            dropped.append(&mut record_local(&mut tx, &self.inner.layout, edit).await?.dropped);
         }
         tx.commit().await?;
-        if let Some((replica, seq)) = last {
-            self.inner.marks.raise(replica, seq);
-        }
         for (hash, extension) in dropped {
             self.collect(&hash, &extension).await;
         }
         Ok(())
-    }
-
-    fn mark(&self, recorded: &Recorded) {
-        self.inner.marks.raise(recorded.replica, recorded.seq);
     }
 
     pub async fn head(&self) -> Result<ChangeSeq> {
@@ -502,10 +469,6 @@ impl Library {
 
     pub(crate) fn layout(&self) -> &Layout {
         &self.inner.layout
-    }
-
-    pub(crate) fn marks(&self) -> &Marks {
-        &self.inner.marks
     }
 
     async fn find(&self, hash: &ImageHash) -> Result<Option<Image>> {

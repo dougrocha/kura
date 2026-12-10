@@ -478,22 +478,16 @@ impl Library {
             return Ok(0);
         }
         let mut sent = 0;
-        let mut last = None;
         let mut dropped = Vec::new();
         for (image, stamps) in queued {
             let stamps: BTreeSet<Stamp> = stamps.difference(&held).copied().collect();
             let Some(doc) = tx.doc(&image).await? else { continue };
             for edit in doc.reassert(&image, &stamps) {
-                let recorded = record::record_local(&mut tx, self.layout(), edit).await?;
-                dropped.extend(recorded.projected.dropped);
-                last = Some((recorded.replica, recorded.seq));
+                dropped.extend(record::record_local(&mut tx, self.layout(), edit).await?.dropped);
                 sent += 1;
             }
         }
         tx.commit().await?;
-        if let Some((replica, seq)) = last {
-            self.marks().raise(replica, seq);
-        }
         self.tidy(dropped, Vec::new()).await;
         Ok(sent)
     }
