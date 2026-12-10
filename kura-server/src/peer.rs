@@ -21,6 +21,7 @@ pub const SYNC_PORT: u16 = 7879;
 
 const MAX_REPLY: usize = 64 * 1024 * 1024;
 const MAX_SHOWN_ERROR: usize = 1000;
+const POKE_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct HttpPeer {
     base: Url,
@@ -67,6 +68,11 @@ impl HttpPeer {
 
     pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
         self.json(self.client.post(self.url(path)?).json(body)).await
+    }
+
+    pub(crate) async fn poke(&self) -> Result<()> {
+        let request = self.client.post(self.url("sync/poke")?).timeout(POKE_TIMEOUT);
+        self.send(request).await.map(drop)
     }
 
     fn address(&self) -> String {

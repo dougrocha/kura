@@ -7,7 +7,7 @@ use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
     pair::{Code, open_window, pair_with},
-    sync::{ControlOn, Syncing, start},
+    sync::{ControlOn, SyncEvent, Syncing, start},
     tailnet::{Link, Node as TsNode, Tailnet, Tailscale},
 };
 use rustls::{
@@ -385,4 +385,66 @@ async fn edits_made_on_a_device_with_loopback_control_reach_the_mac_and_come_bac
     let _ = phone_lib.delete(hash).await.unwrap();
     mac.lib.pull_from(&mac.to_address(&phone.address.to_string())).await.unwrap();
     assert!(names(&mac.lib).await.is_empty());
+}
+
+async fn start_syncing(root: &Path, every: Duration) -> (Library, Syncing) {
+    let (paths, link) = Node::open(root);
+    let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
+    let local = "127.0.0.1:0".parse().unwrap();
+    let syncing = start(lib.clone(), &paths.device, local, every, link, ControlOn::Socket).await.unwrap();
+    (lib, syncing)
+}
+
+fn pair_both_ways(one: &Syncing, other: &Syncing) {
+    let (one_fingerprint, other_fingerprint) = (one.device().key.fingerprint(), other.device().key.fingerprint());
+    one.device().paired.add(record(other_fingerprint, Some(other.address.to_string()))).unwrap();
+    other.device().paired.add(record(one_fingerprint, Some(one.address.to_string()))).unwrap();
+}
+
+async fn next_synced(syncing: &mut Syncing) -> (u64, u64) {
+    let wait = async {
+        loop {
+            if let Some(SyncEvent::Synced { edits, files, .. }) = syncing.next_event().await {
+                return (edits, files);
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), wait).await.expect("the edit never arrived")
+}
+
+#[tokio::test]
+async fn an_edit_reaches_a_paired_device_at_once_when_neither_would_pull_for_an_hour() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hour = Duration::from_secs(3600);
+    let (mac, mac_sync) = start_syncing(&tmp.path().join("mac"), hour).await;
+    let (server, mut arsene_sync) = start_syncing(&tmp.path().join("server"), hour).await;
+    pair_both_ways(&mac_sync, &arsene_sync);
+    mac_sync.status().sync_now().await.unwrap();
+    arsene_sync.status().sync_now().await.unwrap();
+
+    let _ = mac.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
+
+    assert_eq!(next_synced(&mut arsene_sync).await, (1, 1));
+    assert_eq!(names(&server).await, names(&mac).await);
+}
+
+#[tokio::test]
+async fn applying_pulled_edits_is_not_a_local_edit_so_it_pokes_nobody_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let server = Node::start(&tmp.path().join("server")).await;
+    mac.trust(&server);
+    server.trust(&mac);
+    let mut edits = server.lib.local_edits();
+
+    let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
+    server.lib.pull_from(&server.to(&mac)).await.unwrap();
+    assert_eq!(names(&server.lib).await, names(&mac.lib).await);
+    assert!(!edits.has_changed().unwrap());
+
+    let _ = server.lib.add(Source::bytes(png(2), None), ImageName::parse("dog").unwrap(), &[], None).await.unwrap();
+    assert!(edits.has_changed().unwrap());
+    edits.mark_unchanged();
+    mac.lib.pull_from(&mac.to(&server)).await.unwrap();
+    assert!(!edits.has_changed().unwrap());
 }

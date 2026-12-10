@@ -66,11 +66,20 @@ pub enum WatchEvent {
 #[derive(Clone)]
 pub(crate) struct Notifier {
     tx: watch::Sender<u64>,
+    local: watch::Sender<u64>,
 }
 
 impl Notifier {
     pub(crate) fn new() -> Self {
-        Self { tx: watch::Sender::new(0) }
+        Self { tx: watch::Sender::new(0), local: watch::Sender::new(0) }
+    }
+
+    pub(crate) fn notify_local(&self) {
+        self.local.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    pub(crate) fn subscribe_local(&self) -> watch::Receiver<u64> {
+        self.local.subscribe()
     }
 
     pub(crate) fn notify(&self) {

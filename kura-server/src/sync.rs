@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use futures::{StreamExt, stream::FuturesUnordered};
+use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
 use kura_core::{Hello, ImageHash, Library, PullReply, PullReport, PullRequest};
 use tokio::{
@@ -48,6 +48,8 @@ const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
+const EDIT_BURST: Duration = Duration::from_millis(500);
+const POKES_COALESCED_FOR: Duration = Duration::from_secs(1);
 
 pub struct Context {
     pub(crate) device: Arc<Device>,
@@ -188,7 +190,8 @@ fn file_id(path: &std::path::Path) -> io::Result<FileId> {
 /// `device_dir`: the sync port on `bind`, the announcement on the network (not
 /// for a loopback address, which nobody else can reach), and a loop that pulls
 /// from every paired device, and every device of the user's on Tailscale, each
-/// `every`.
+/// `every`, and pokes them when the library is edited so they needn't wait for
+/// their own `every`.
 pub async fn start(
     library: Library,
     device_dir: &std::path::Path,
@@ -208,6 +211,7 @@ pub async fn start(
         not_announced = discovery.announce(&syncing.ctx.device, syncing.address.port()).err().map(|e| e.to_string());
     }
     syncing.not_announced = not_announced;
+    syncing.tasks.push(tokio::spawn(poke_when_edited(library.clone(), syncing.ctx.clone())).abort_handle());
     syncing.tasks.push(tokio::spawn(keep_in_sync(library, syncing.ctx.clone(), every)).abort_handle());
     Ok(syncing)
 }
@@ -228,6 +232,7 @@ struct StatusInner {
     port: u16,
     tailnet_up: Mutex<Option<bool>>,
     now: Notify,
+    poked: Notify,
     loops: AtomicUsize,
     rounds: watch::Sender<Rounds>,
     events: broadcast::Sender<SyncEvent>,
@@ -267,6 +272,7 @@ impl StatusInner {
             port,
             tailnet_up: Mutex::new(None),
             now: Notify::new(),
+            poked: Notify::new(),
             loops: AtomicUsize::new(0),
             rounds: watch::channel(Rounds::default()).0,
             events: broadcast::channel(64).0,
@@ -304,6 +310,17 @@ impl SyncStatus {
             self.0.now.notify_one();
         });
         wanted
+    }
+
+    pub(crate) fn poked_by(&self, fingerprint: Fingerprint) {
+        let node = self.devices().get_mut(&fingerprint).and_then(|tracked| {
+            tracked.backoff.retry_now();
+            tracked.tailnet.as_ref().map(|seen| seen.node.clone())
+        });
+        if let Some(node) = node {
+            self.node_reached(&node);
+        }
+        self.0.poked.notify_one();
     }
 
     fn asked_round_started(&self) {
@@ -574,6 +591,7 @@ fn router(ctx: Arc<Context>) -> Router<Library> {
     Router::new()
         .route("/sync/hello", get(hello))
         .route("/sync/pull", post(pull))
+        .route("/sync/poke", post(poke).with_state(ctx.clone()))
         .route("/sync/files/{hash}", get(file))
         .route_layer(middleware::from_fn_with_state(ctx, require_trusted))
 }
@@ -615,6 +633,11 @@ async fn hello(State(lib): State<Library>) -> ApiResult<Json<Hello>> {
 
 async fn pull(State(lib): State<Library>, JsonBody(body): JsonBody<PullRequest>) -> ApiResult<Json<PullReply>> {
     Ok(Json(lib.sync_pull(&body.have, body.limit).await?))
+}
+
+async fn poke(State(ctx): State<Arc<Context>>, Extension(caller): Extension<Caller>) -> StatusCode {
+    ctx.status.poked_by(caller.fingerprint);
+    StatusCode::NO_CONTENT
 }
 
 async fn file(State(lib): State<Library>, Path(hash): Path<String>, headers: HeaderMap) -> ApiResult<Response> {
@@ -683,6 +706,11 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
             let asked = tokio::select! {
                 biased;
                 () = ctx.status.0.now.notified() => true,
+                () = ctx.status.0.poked.notified() => {
+                    tokio::time::sleep(POKES_COALESCED_FOR).await;
+                    ctx.status.0.poked.notified().now_or_never();
+                    false
+                }
                 _ = rounds.tick() => false,
             };
             if asked {
@@ -693,6 +721,57 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
                 ctx.status.asked_round_finished();
             }
         }
+    }
+}
+
+async fn poke_when_edited(library: Library, ctx: Arc<Context>) {
+    let mut edits = library.local_edits();
+    while edits.changed().await.is_ok() {
+        tokio::time::sleep(EDIT_BURST).await;
+        edits.mark_unchanged();
+        poke_peers(&ctx).await;
+    }
+}
+
+async fn poke_peers(ctx: &Context) {
+    let device = &ctx.device;
+    let lists = device.clone();
+    let (paired, blocked) =
+        match blocking(move || Ok::<_, kura_core::Error>((lists.paired.list()?, lists.blocked.list()?))).await {
+            Ok(lists) => lists,
+            Err(e) => {
+                kura_core::warn(format!("can't read the paired devices: {e}"));
+                return;
+            }
+        };
+    let nodes = routes_to_poke(ctx, &blocked).await;
+    futures::join!(
+        futures::future::join_all(nodes.into_iter().map(|route| poke_node(device, route))),
+        futures::future::join_all(paired.iter().filter_map(|them| {
+            let address = them.address.as_deref()?;
+            Some(poke_address(device, address, them.fingerprint))
+        })),
+    );
+}
+
+async fn routes_to_poke(ctx: &Context, blocked: &[Blocked]) -> Vec<Route> {
+    if !ctx.link.enabled_off_thread().await {
+        return Vec::new();
+    }
+    let Tailnet::Running { me, peers, .. } = ctx.link.status().await else { return Vec::new() };
+    pull_targets(&me, &peers, blocked, ctx.status.port(), |_| true).into_iter().map(|(_, route)| route).collect()
+}
+
+async fn poke_node(device: &Device, route: Route) {
+    let pin = tls::Pin::Tailnet(device.blocked.clone());
+    if let Ok(peer) = HttpPeer::build(&route.remote.to_string(), device, pin, Some(route.local)) {
+        let _ = peer.poke().await;
+    }
+}
+
+async fn poke_address(device: &Device, address: &str, fingerprint: Fingerprint) {
+    if let Ok(peer) = HttpPeer::connect_pinned(address, device, fingerprint) {
+        let _ = peer.poke().await;
     }
 }
 
@@ -864,6 +943,10 @@ struct Backoff {
 impl Backoff {
     fn due(&self, now: Instant) -> bool {
         self.retry_at.is_none_or(|at| now >= at)
+    }
+
+    fn retry_now(&mut self) {
+        self.retry_at = None;
     }
 
     fn record_failure(&mut self, now: Instant) -> Failure {
