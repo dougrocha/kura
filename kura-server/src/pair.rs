@@ -41,8 +41,8 @@ use serde::{Deserialize, Serialize};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::{
-    HttpPeer, SYNC_PORT,
-    device::{self, BlockedDevices, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
+    HttpPeer, SYNC_PORT, control,
+    device::{BlockedDevices, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
     error::{ApiError, ApiResult, blocking},
     peer::host_and_port,
     tailnet::{self, Link, NodeId, Tailnet},
@@ -313,24 +313,14 @@ async fn confirm(
 /// Asks the `kura serve --sync` using the device folder `dir` to open a pairing
 /// window, over the Unix socket it keeps there.
 pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
-    let not_running = |why: &dyn fmt::Display| {
-        Error::Sync(format!(
-            "couldn't reach this device's sync server: is `kura serve --sync` running on this device? ({why})"
-        ))
-    };
-    let client = reqwest::Client::builder()
-        .unix_socket(device::socket_path(dir))
-        .no_proxy()
-        .build()
-        .map_err(|e| not_running(&e))?;
-    let response = client.post("http://kura/sync/pairing").send().await.map_err(|e| not_running(&e))?;
-    match response.status() {
-        status if status.is_success() => response.json().await.map_err(|e| not_running(&e)),
-        status => Err(Error::Sync(format!(
-            "this device's sync server answered {status}: {}",
-            response.text().await.unwrap_or_default()
-        ))),
-    }
+    let window = control::ask(dir, reqwest::Method::POST, "/sync/pairing").await?;
+    window.ok_or_else(|| {
+        Error::Sync(
+            "couldn't reach this device's sync server: is `kura serve --sync` running on this device? \
+             (error sending request for url (http://kura/sync/pairing))"
+                .into(),
+        )
+    })
 }
 
 /// Pairs this device with the one at `address`, which shows `code`, and saves it.
@@ -341,8 +331,9 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
-    let reply: Hello =
-        server.post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned(), port }).await?;
+    let reply: Hello = server
+        .post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned(), port })
+        .await?;
     let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
     let key = spake.finish(&message).map_err(|_| garbled())?;
     let them = server.fingerprint().expect("a reply means TLS showed a certificate");

@@ -13,6 +13,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::{
     device::{Device, Fingerprint},
     tls::{self, NOT_PAIRED, NOT_THAT_DEVICE, REMOVED, SWAPPED},
+    wire::ErrorBody,
 };
 
 /// The sync port `kura serve --sync` listens on when an address names none.
@@ -136,15 +137,15 @@ impl HttpPeer {
             )));
         }
         if !status.is_success() {
-            let json = serde_json::from_slice::<serde_json::Value>(body).ok();
-            let field = |name: &str| json.as_ref().and_then(|v| v.get(name)?.as_str().map(str::to_owned));
-            let message = field("message").unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
+            let error = serde_json::from_slice::<ErrorBody>(body).ok();
+            let message =
+                error.as_ref().map_or_else(|| String::from_utf8_lossy(body).into_owned(), |e| e.message.clone());
             let message = printable(&message);
             if status == StatusCode::FORBIDDEN && !message.is_empty() {
-                let code = field("code").map_or_else(String::new, |code| printable(&code));
+                let code = error.map_or_else(String::new, |e| printable(&e.code));
                 return Err(Error::Refused { status: status.as_u16(), code, message });
             }
-            return Err(Error::Sync(match (field("code").as_deref(), message.as_str()) {
+            return Err(Error::Sync(match (error.as_ref().map(|e| e.code.as_str()), message.as_str()) {
                 (Some("sync_failed"), _) => {
                     format!("the peer refused: {}", message.strip_prefix("sync failed: ").unwrap_or(&message))
                 }
