@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU16, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -27,7 +27,7 @@ use kura_core::{Hello, ImageHash, Library, PullReply, PullReport, PullRequest};
 use tokio::{
     net::{TcpListener, UnixListener},
     sync::{Notify, broadcast, broadcast::error::RecvError, watch},
-    task::{AbortHandle, JoinHandle},
+    task::AbortHandle,
 };
 
 use crate::{
@@ -53,16 +53,22 @@ const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 /// The longest [`SyncStatus::sync_now`] waits for its round.
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
 
-/// A running sync port.
-pub struct SyncServer {
-    pub address: SocketAddr,
-    /// The control socket in the device folder.
-    pub control: PathBuf,
-    /// Hand this to [`keep_in_sync`], so the control socket can show how it is
-    /// going and start a round.
-    pub status: SyncStatus,
-    /// The tasks serving the sync port and the control socket.
-    tasks: [AbortHandle; 2],
+/// What one running sync shares between the sync port, the control socket and
+/// the pull loop [`keep_in_sync`].
+pub struct Context {
+    pub(crate) device: Arc<Device>,
+    pub(crate) link: Link,
+    /// How the pulls are going: what the control socket shows, and how it starts a round.
+    pub(crate) status: SyncStatus,
+    pub(crate) discovery: Option<Discovery>,
+    pub(crate) pairing: Pairing,
+}
+
+impl Context {
+    pub fn new(device: Arc<Device>, link: Link, status: SyncStatus, discovery: Option<Discovery>) -> Arc<Self> {
+        let pairing = Pairing::new(device.clone());
+        Arc::new(Self { device, link, status, discovery, pairing })
+    }
 }
 
 /// Something worth telling a person about the pulls [`keep_in_sync`] makes.
@@ -99,40 +105,34 @@ pub enum SyncEvent {
     },
 }
 
-/// Sync running: the sync port, its control socket, the announcement on the
-/// network and the loop pulling from paired devices. Dropping it stops all of
-/// them and removes the control socket.
+/// Sync running: the sync port, its control socket and, when it came from
+/// [`start`], the announcement on the network and the loop pulling from paired
+/// devices. Dropping it stops all of them and removes the control socket.
 pub struct Syncing {
-    server: SyncServer,
-    device: Arc<Device>,
+    pub address: SocketAddr,
+    /// The control socket in the device folder.
+    pub control: PathBuf,
+    ctx: Arc<Context>,
     events: broadcast::Receiver<SyncEvent>,
-    pulling: JoinHandle<()>,
+    /// The tasks serving the sync port and the control socket, and the pull loop.
+    tasks: Vec<AbortHandle>,
     not_announced: Option<String>,
 }
 
 impl Syncing {
-    pub fn address(&self) -> SocketAddr {
-        self.server.address
-    }
-
-    /// The control socket in the device folder.
-    pub fn control(&self) -> &std::path::Path {
-        &self.server.control
-    }
-
     /// This device's name.
     pub fn name(&self) -> &str {
-        self.device.key.name()
+        self.ctx.device.key.name()
     }
 
     /// The short form of this device's fingerprint.
     pub fn short(&self) -> String {
-        self.device.key.fingerprint().short()
+        self.ctx.device.key.fingerprint().short()
     }
 
     /// The device this sync runs as.
     pub fn device(&self) -> &Arc<Device> {
-        &self.device
+        &self.ctx.device
     }
 
     /// Why devices nearby can't find this one, if announcing it failed. They can
@@ -143,7 +143,7 @@ impl Syncing {
 
     /// How the last pulls from each paired device went, and a way to ask for another.
     pub fn status(&self) -> &SyncStatus {
-        &self.server.status
+        &self.ctx.status
     }
 
     /// The next thing the pull loop reports, starting from the first thing it
@@ -161,11 +161,10 @@ impl Syncing {
 
 impl Drop for Syncing {
     fn drop(&mut self) {
-        self.pulling.abort();
-        for task in &self.server.tasks {
+        for task in &self.tasks {
             task.abort();
         }
-        let _ = fs::remove_file(&self.server.control);
+        let _ = fs::remove_file(&self.control);
     }
 }
 
@@ -188,14 +187,14 @@ pub async fn start(
         Ok(discovery) => (Some(discovery), None),
         Err(e) => (None, announcing.then(|| e.to_string())),
     };
-    let server = listen(bind, device.clone(), library.clone(), discovery.clone(), link.clone()).await?;
-    if let Some(discovery) = discovery.as_ref().filter(|_| announcing) {
-        not_announced = discovery.announce(&device, server.address.port()).err().map(|e| e.to_string());
+    // `listen` subscribes to events before the loop starts, so its first report can't be missed.
+    let mut syncing = listen(bind, device, library.clone(), discovery, link).await?;
+    if let Some(discovery) = syncing.ctx.discovery.as_ref().filter(|_| announcing) {
+        not_announced = discovery.announce(&syncing.ctx.device, syncing.address.port()).err().map(|e| e.to_string());
     }
-    // Subscribed before the loop starts, so its first report can't be missed.
-    let events = server.status.events();
-    let pulling = tokio::spawn(keep_in_sync(library, device.clone(), every, server.status.clone(), discovery, link));
-    Ok(Syncing { server, device, events, pulling, not_announced })
+    syncing.not_announced = not_announced;
+    syncing.tasks.push(tokio::spawn(keep_in_sync(library, syncing.ctx.clone(), every)).abort_handle());
+    Ok(syncing)
 }
 
 /// How the last pulls from a paired device went.
@@ -215,8 +214,8 @@ struct StatusInner {
     devices: Mutex<HashMap<Fingerprint, Tracked>>,
     /// When to try each Tailscale node again, for those not yet known by certificate.
     nodes: Mutex<HashMap<NodeId, Backoff>>,
-    /// The port this device's own sync listener uses, which it dials its peers on. 0 until known.
-    port: AtomicU16,
+    /// The port this device's own sync listener uses, which it dials its peers on.
+    port: u16,
     /// Whether the last round found Tailscale running, once there has been one.
     tailnet_up: Mutex<Option<bool>>,
     now: Notify,
@@ -255,10 +254,16 @@ pub(crate) struct Seen {
 
 impl Default for StatusInner {
     fn default() -> Self {
+        Self::listening_on(SYNC_PORT)
+    }
+}
+
+impl StatusInner {
+    fn listening_on(port: u16) -> Self {
         Self {
             devices: Mutex::default(),
             nodes: Mutex::default(),
-            port: AtomicU16::new(0),
+            port,
             tailnet_up: Mutex::new(None),
             now: Notify::new(),
             loops: AtomicUsize::new(0),
@@ -320,16 +325,14 @@ impl SyncStatus {
         self.devices().remove(&fingerprint);
     }
 
-    pub(crate) fn listening_on(&self, port: u16) {
-        self.0.port.store(port, Ordering::Relaxed);
+    /// A status for a device whose sync listener is on `port`, which it dials its peers on.
+    pub(crate) fn listening_on(port: u16) -> Self {
+        Self(Arc::new(StatusInner::listening_on(port)))
     }
 
     /// The port to dial a device of the user's on: this device's own.
     pub(crate) fn port(&self) -> u16 {
-        match self.0.port.load(Ordering::Relaxed) {
-            0 => SYNC_PORT,
-            port => port,
-        }
+        self.0.port
     }
 
     /// Notes that the device with `fingerprint` was reached as `seen`; true if
@@ -429,14 +432,14 @@ impl Drop for Looping {
 
 /// Starts serving `library` on `address`: sync to paired devices and to the
 /// user's own devices on Tailscale, and pairing to anyone while a window is open. Also serves the control routes (see the
-/// `control` module) on a Unix socket in the device folder.
+/// `control` module) on a Unix socket in the device folder. It doesn't pull: that is [`start`].
 pub async fn listen(
     address: SocketAddr,
     device: Arc<Device>,
     library: Library,
     discovery: Option<Discovery>,
     link: Link,
-) -> kura_core::Result<SyncServer> {
+) -> kura_core::Result<Syncing> {
     let config = tls::server_config(&device.key)?;
     let listener = TcpListener::bind(address).await.map_err(|e| bind_error(address, e))?;
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
@@ -450,23 +453,22 @@ pub async fn listen(
     }
     let control = UnixListener::bind(&socket).map_err(|e| socket_error(&socket, e))?;
 
-    let pairing = Pairing::new(&device);
-    let status = SyncStatus::default();
-    status.listening_on(local.port());
-    let gate = Gate { device: device.clone(), link: link.clone() };
-    let app = router(gate).merge(pair::router(pairing.clone())).with_state(library);
-    let serving = tokio::spawn(tls::serve(listener, config, app, link.clone()));
-    let routes = control::router(device, pairing, status.clone(), discovery, link);
+    let ctx = Context::new(device, link, SyncStatus::listening_on(local.port()), discovery);
+    let app = router(ctx.clone()).merge(pair::router(ctx.pairing.clone())).with_state(library);
+    let serving = tokio::spawn(tls::serve(listener, config, app, ctx.link.clone()));
+    let routes = control::router(ctx.clone());
     let controlling = tokio::spawn(async move {
         if let Err(e) = axum::serve(control, routes).await {
             kura_core::warn(format!("the sync control socket stopped: {e}"));
         }
     });
-    Ok(SyncServer {
+    Ok(Syncing {
         address: local,
         control: socket,
-        status,
-        tasks: [serving.abort_handle(), controlling.abort_handle()],
+        events: ctx.status.events(),
+        ctx,
+        tasks: vec![serving.abort_handle(), controlling.abort_handle()],
+        not_announced: None,
     })
 }
 
@@ -478,30 +480,23 @@ fn socket_error(socket: &std::path::Path, e: io::Error) -> kura_core::Error {
     kura_core::Error::Setup(format!("can't listen for sync control requests on {}: {e}", socket.display()))
 }
 
-/// What the sync routes check a caller against.
-#[derive(Clone)]
-struct Gate {
-    device: Arc<Device>,
-    link: Link,
-}
-
-fn router(gate: Gate) -> Router<Library> {
+fn router(ctx: Arc<Context>) -> Router<Library> {
     Router::new()
         .route("/sync/hello", get(hello))
         .route("/sync/pull", post(pull))
         .route("/sync/files/{hash}", get(file))
-        .route_layer(middleware::from_fn_with_state(gate, require_trusted))
+        .route_layer(middleware::from_fn_with_state(ctx, require_trusted))
 }
 
 /// Lets a request through when its caller is paired, or Tailscale vouches for
 /// it and it wasn't removed. This is asked again on every request.
 async fn require_trusted(
-    State(gate): State<Gate>,
+    State(ctx): State<Arc<Context>>,
     Extension(caller): Extension<Caller>,
     request: Request,
     next: Next,
 ) -> Response {
-    match gate.device.trust(&caller, gate.link.enabled()) {
+    match ctx.device.trust(&caller, ctx.link.enabled()) {
         Ok(Some(_)) => next.run(request).await,
         // The caller isn't trusted, so its name is unknown: its fingerprint stands in.
         Ok(None) => ApiError::request(
@@ -510,7 +505,7 @@ async fn require_trusted(
             format!(
                 "{} isn't paired with {}; pair the two devices first",
                 caller.fingerprint.short(),
-                gate.device.key.name()
+                ctx.device.key.name()
             ),
         )
         .into_response(),
@@ -590,15 +585,8 @@ pub async fn pull_device(
 ///
 /// Spawn the returned future: it counts as running from this call on, so a
 /// `sync_now` made before the task is first polled still gets its round.
-pub fn keep_in_sync(
-    library: Library,
-    device: Arc<Device>,
-    every: Duration,
-    status: SyncStatus,
-    discovery: Option<Discovery>,
-    link: Link,
-) -> impl Future<Output = ()> + Send + 'static {
-    let looping = status.looping();
+pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> impl Future<Output = ()> + Send + 'static {
+    let looping = ctx.status.looping();
     async move {
         let _looping = looping;
         let mut rounds = tokio::time::interval(every);
@@ -607,15 +595,15 @@ pub fn keep_in_sync(
             // Someone asking comes first: a round due on the schedule is no answer to them.
             let asked = tokio::select! {
                 biased;
-                () = status.0.now.notified() => true,
+                () = ctx.status.0.now.notified() => true,
                 _ = rounds.tick() => false,
             };
             if asked {
-                status.asked_round_started();
+                ctx.status.asked_round_started();
             }
-            round(&library, &device, discovery.as_ref(), &link, &status, asked).await;
+            round(&library, &ctx, asked).await;
             if asked {
-                status.asked_round_finished();
+                ctx.status.asked_round_finished();
             }
         }
     }
@@ -623,14 +611,8 @@ pub fn keep_in_sync(
 
 /// One pass over the user's devices on Tailscale, then the paired devices not
 /// reached that way; `asked` tries even those backing off.
-async fn round(
-    library: &Library,
-    device: &Device,
-    discovery: Option<&Discovery>,
-    link: &Link,
-    status: &SyncStatus,
-    asked: bool,
-) {
+async fn round(library: &Library, ctx: &Context, asked: bool) {
+    let Context { device, status, discovery, .. } = ctx;
     let (paired, blocked) = match (device.paired.list(), device.blocked.list()) {
         (Ok(paired), Ok(blocked)) => (paired, blocked),
         (Err(e), _) | (_, Err(e)) => {
@@ -639,12 +621,12 @@ async fn round(
         }
     };
     status.keep_only(&paired, &blocked);
-    let reached = pull_over_tailnet(library, device, link, status, &paired, &blocked, asked).await;
+    let reached = pull_over_tailnet(library, ctx, &paired, &blocked, asked).await;
     for them in &paired {
         if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, Instant::now()) {
             continue;
         }
-        match pull_device(library, device, discovery, them, false).await {
+        match pull_device(library, device, discovery.as_ref(), them, false).await {
             Ok((report, _)) => report_pulled(status, &them.name, them.fingerprint, &report),
             Err(e) => report_failed(status, &them.name, them.fingerprint, &e),
         }
@@ -674,13 +656,12 @@ fn report_failed(status: &SyncStatus, name: &str, fingerprint: Fingerprint, erro
 /// with `sync.tailscale` off or Tailscale not running.
 async fn pull_over_tailnet(
     library: &Library,
-    device: &Device,
-    link: &Link,
-    status: &SyncStatus,
+    ctx: &Context,
     paired: &[PairedDevice],
     blocked: &[Blocked],
     asked: bool,
 ) -> HashSet<Fingerprint> {
+    let Context { device, link, status, .. } = ctx;
     let mut reached = HashSet::new();
     if !link.enabled() {
         return reached;
@@ -704,7 +685,7 @@ async fn pull_over_tailnet(
         }
         let Some((remote, local)) = tailnet::route(&me, node, status.port()) else { continue };
         let address = remote.to_string();
-        let pulled = match HttpPeer::connect_tailnet(&address, device, local) {
+        let pulled = match HttpPeer::build(&address, device, tls::Pin::Tailnet(device.blocked.clone()), Some(local)) {
             Ok(peer) => (pull_peer(library, &peer, false).await, peer.fingerprint()),
             Err(e) => (Err(e), None),
         };
@@ -807,8 +788,8 @@ mod tests {
         let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
         settings.set("sync.tailscale", "false").unwrap();
         let link = Link::real(settings);
-        let looping =
-            tokio::spawn(keep_in_sync(library, device, Duration::from_secs(3600), status.clone(), None, link));
+        let ctx = Context::new(device, link, status.clone(), None);
+        let looping = tokio::spawn(keep_in_sync(library, ctx, Duration::from_secs(3600)));
 
         let asked_at = Timestamp::now();
         status.sync_now().await.unwrap();

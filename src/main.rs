@@ -1,5 +1,4 @@
 mod cli;
-mod image_protocol_cache;
 mod live_sync;
 mod tui;
 
@@ -8,8 +7,9 @@ use std::path::{Path, PathBuf};
 use kura_server::{
     SYNC_PORT,
     control::{Row, TailscaleState, ThisDevice},
-    device::{Device, Fingerprint},
+    device::{Device, Fingerprint, name_match},
     discover::{Nearby, nearby_devices},
+    sync::SyncStatus,
     tailnet::Link,
 };
 
@@ -44,7 +44,7 @@ async fn main() -> Result<()> {
 
     match command {
         Commands::Nuke => paths.destroy().await.into_diagnostic()?,
-        Commands::Serve(args) => kura_server::run(paths, args).await.map_err(|e| miette!("{e}"))?,
+        Commands::Serve(args) => kura_server::run(paths, config_file, args).await.map_err(|e| miette!("{e}"))?,
         command => {
             let device = paths.device.clone();
             let lib = Library::open(paths).await.into_diagnostic()?;
@@ -235,7 +235,8 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                 Some(code) => code,
                 None => ask(&format!("Code shown on {name}: "))?,
             };
-            let them = kura_server::pair::pair_with(&address, &device, code.parse()?, Some(running_port(dir).await)).await?;
+            let them =
+                kura_server::pair::pair_with(&address, &device, code.parse()?, Some(running_port(dir).await)).await?;
             println!("Paired with {} ({}).", them.name, them.fingerprint.short());
         }
         SyncAction::Devices => {
@@ -254,7 +255,12 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                     println!(
                         "Sync isn't running here (`kura tui` or `kura serve --sync` runs it), so these are only the devices paired with a code."
                     );
-                    stopped_rows(&device)?
+                    kura_server::control::rows(
+                        &device.paired.list()?,
+                        &device.blocked.list()?,
+                        &SyncStatus::default(),
+                        false,
+                    )
                 }
             };
             if rows.is_empty() {
@@ -330,29 +336,6 @@ async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile)
     }
 }
 
-/// The devices paired with a code, and the removed ones, for when no server runs.
-fn stopped_rows(device: &Device) -> kura_core::Result<Vec<Row>> {
-    let paired = device.paired.list()?.into_iter().map(|d| Row {
-        who: kura_server::control::Identity::new(&d.name, d.fingerprint),
-        paired_at: Some(d.paired_at),
-        address: d.address,
-        last_synced: None,
-        last_error: None,
-        trust: vec!["code".to_owned()],
-        blocked: false,
-    });
-    let blocked = device.blocked.list()?.into_iter().map(|b| Row {
-        who: kura_server::control::Identity::new(&b.name, b.fingerprint),
-        paired_at: None,
-        address: None,
-        last_synced: None,
-        last_error: None,
-        trust: Vec::new(),
-        blocked: true,
-    });
-    Ok(paired.chain(blocked).collect())
-}
-
 /// How a device is trusted and how it is going, in a few words.
 fn describe(row: &Row) -> String {
     if row.blocked {
@@ -382,24 +365,13 @@ fn ago(at: &jiff::Timestamp) -> String {
     }
 }
 
-/// The one device in `rows` that `which` names: its exact name, or at least 4 hex
-/// digits of its fingerprint. Removed devices aren't picked: they are already out.
+/// The one device in `rows` that `which` names, as [`name_match`] reads it. Removed
+/// devices aren't picked: they are already out.
 fn pick(rows: &[Row], which: &str) -> kura_core::Result<(String, Fingerprint)> {
-    let digits: String = which.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
-    let mut found: Vec<&Row> = rows
-        .iter()
-        .filter(|r| !r.blocked)
-        .filter(|r| r.who.name == which || digits.len() >= 4 && r.who.fingerprint.to_string().starts_with(&digits))
-        .collect();
-    match found.len() {
-        0 => Err(kura_core::Error::Sync(format!("no device is called '{which}'"))),
-        1 => Ok((found[0].who.name.clone(), found[0].who.fingerprint)),
-        n => {
-            found.sort_by_key(|r| r.who.fingerprint);
-            Err(kura_core::Error::Sync(format!(
-                "'{which}' matches {n} devices; use more of the fingerprint from `kura sync devices`"
-            )))
-        }
+    let live = rows.iter().filter(|r| !r.blocked);
+    match name_match(live, which, |r| (&r.who.name, r.who.fingerprint))? {
+        Some(row) => Ok((row.who.name.clone(), row.who.fingerprint)),
+        None => Err(kura_core::Error::Sync(format!("no device is called '{which}'"))),
     }
 }
 

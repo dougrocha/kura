@@ -254,6 +254,30 @@ impl<T: Serialize + DeserializeOwned> Store<T> {
     }
 }
 
+/// The one of `devices` that `which` names: its exact name, or at least 4 hex
+/// digits of its fingerprint (spaces ignored, any case). `identity` reads a
+/// device's name and fingerprint. Two matches are an error.
+pub fn name_match<T>(
+    devices: impl IntoIterator<Item = T>,
+    which: &str,
+    identity: impl Fn(&T) -> (&str, Fingerprint),
+) -> Result<Option<T>> {
+    let digits: String = which.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    let mut found: Vec<_> = devices
+        .into_iter()
+        .filter(|d| {
+            let (name, fingerprint) = identity(d);
+            name == which || digits.len() >= 4 && fingerprint.to_string().starts_with(&digits)
+        })
+        .collect();
+    match found.len() {
+        0 | 1 => Ok(found.pop()),
+        n => Err(Error::Sync(format!(
+            "'{which}' matches {n} devices; use more of the fingerprint from `kura sync devices`"
+        ))),
+    }
+}
+
 /// The devices this one trusts, kept in `paired.json` in the device folder.
 /// Every call reads the file, so `kura sync unpair` takes effect on a running
 /// server at its next connection.
@@ -271,21 +295,9 @@ impl PairedDevices {
         Ok(self.list()?.iter().any(|d| d.fingerprint == fingerprint))
     }
 
-    /// The paired device `which` names: its exact name, or at least 4 hex digits
-    /// of its fingerprint (spaces ignored, any case). Two matches are an error.
+    /// The paired device `which` names, as [`name_match`] reads it.
     pub fn find(&self, which: &str) -> Result<Option<PairedDevice>> {
-        let digits: String = which.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
-        let mut found: Vec<_> = self
-            .list()?
-            .into_iter()
-            .filter(|d| d.name == which || digits.len() >= 4 && d.fingerprint.to_string().starts_with(&digits))
-            .collect();
-        match found.len() {
-            0 | 1 => Ok(found.pop()),
-            n => Err(Error::Sync(format!(
-                "'{which}' matches {n} devices; use more of the fingerprint from `kura sync devices`"
-            ))),
-        }
+        name_match(self.list()?, which, |d| (&d.name, d.fingerprint))
     }
 
     /// Adds `device`, in place of any earlier pairing with the same fingerprint.

@@ -114,18 +114,12 @@ pub struct Nearby {
     pub address: String,
 }
 
-/// The devices announcing sync on this network after listening for `wait`,
-/// this one included when it is serving, by name.
-pub async fn nearby(discovery: Option<&Discovery>, wait: Duration) -> Result<Vec<Nearby>> {
-    browse(discovery, wait, None).await
-}
-
 /// How long `kura sync devices`, `kura sync pair <name>` and the app listen for devices nearby.
-pub const LOOK: Duration = Duration::from_millis(1500);
+const LOOK: Duration = Duration::from_millis(1500);
 
 /// The devices announcing sync on this network, other than `device`.
 pub async fn nearby_devices(discovery: Option<&Discovery>, device: &Device) -> Result<Vec<Nearby>> {
-    let mut nearby = nearby(discovery, LOOK).await?;
+    let mut nearby = browse(discovery, LOOK, None).await?;
     nearby.retain(|n| n.fingerprint != device.key.fingerprint());
     Ok(nearby)
 }
