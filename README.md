@@ -29,8 +29,6 @@ clipboard.
 | `kura-core/` | The library: SQLite database, image files, thumbnails, change feed |
 | `kura-server/` | HTTP API over `kura-core` (axum), with live updates over SSE (`GET /events`) |
 | `src/` | The `kura` binary: CLI commands, the TUI and the picker |
-| `hako/` | Hako (箱, "box"): my own small async TUI framework and utilities |
-| `hako/http/` | `hako-http`: an HTTP/1.x request parser written by hand, and a Router sketch |
 | `mac/` | The SwiftUI Mac app; it starts its own `kura-server` |
 
 ## Where your library lives
@@ -232,23 +230,29 @@ hl.window_rule({
 hl.bind("SUPER + I", hl.dsp.exec_cmd("ghostty --class=org.arsene.kura-pick -e kura pick"))
 ```
 
-## Hako
+## Hako and scuttle-sync
 
-Hako is the reusable part. Kura is its first user. The TUI pieces sit behind
-the `tui` feature, so `kura-core` and `kura-server` use only the plain utilities.
+Two of Kura's dependencies live in their own repos, and Cargo fetches each at
+a pinned commit:
 
-- **App loop.** Implement `hako::App` (`handle_event`, `on_action`, `render`)
-  and call `hako::run(app)`. Input events become actions, and actions are
-  handled asynchronously.
-- **Component stack.** Components get each event from the top of the stack
-  down. A component either lets the event pass on or stops it there, and it can
-  queue a callback. Callbacks run after the loop finishes, so they can push or
-  pop components without fighting the borrow checker.
-- **Terminal.** One tokio task merges keyboard input, a tick timer, and a
-  separate render timer, so the tick rate and frame rate are set independently.
-- **Widgets.** Text input, scroll list, and form fields with errors.
-- **Utilities.** Image type detection from file bytes, terminal image
-  rendering, and a clipboard (macOS and Wayland).
+- [hako](https://github.com/dougrocha/hako) (箱, "box"): my library of common
+  utilities. Kura uses its TUI kit, clipboard and image type detection.
+- `scuttle-sync`, from [scuttle-db](https://github.com/dougrocha/scuttle-db):
+  the replication core behind sync.
+
+To change one of them and Kura together, point Kura at your checkout in an
+untracked `.cargo/config.toml` instead of editing `Cargo.toml`:
+
+```toml
+[patch."ssh://git@github.com/dougrocha/hako.git"]
+hako = { path = "../hako" }
+
+[patch."https://github.com/dougrocha/scuttle-db"]
+scuttle-sync = { path = "../scuttle-db/scuttle-sync" }
+```
+
+Delete it to go back to the pinned commits, then bump `rev` in `Cargo.toml`
+once the change is pushed.
 
 ## Development
 
@@ -265,8 +269,9 @@ while compiling) and regenerates the cache.
 
 ## Status
 
-This is a personal project and still changing. `hako-http` is an unfinished
-experiment in writing an HTTP server by hand; `kura serve` uses axum for now.
+This is a personal project and still changing. `kura serve` uses axum;
+`hako-http`, in the hako repo, is an unfinished experiment in writing an HTTP
+server by hand.
 
 ## Goals
 
