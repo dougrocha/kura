@@ -44,8 +44,6 @@ pub(crate) enum Trust {
 }
 
 impl Device {
-    /// The device in `dir`, which is made (readable by this user only) and given
-    /// a key the first time.
     pub fn open(dir: &Path) -> Result<Self> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -72,9 +70,6 @@ impl Device {
         Ok(Some(Trust::Tailnet(node.clone())))
     }
 
-    /// Stops trusting a device however it was trusted, and blocks it. `node` is
-    /// the Tailscale node it was seen as, if it was. Returns whether it had been
-    /// paired with a code.
     pub fn remove(&self, fingerprint: Fingerprint, node: Option<NodeId>, name: &str) -> Result<bool> {
         let held = DeviceLock::acquire(&self.dir)?;
         self.blocked.add_held(&held, Blocked { fingerprint, node, name: clean_name(name), at: Timestamp::now() })?;
@@ -82,8 +77,6 @@ impl Device {
     }
 }
 
-/// Pairs `device` with a code: any block on its certificate is lifted, and it
-/// is paired.
 pub(crate) fn pair_by_code(paired: &PairedDevices, blocked: &BlockedDevices, device: PairedDevice) -> Result<()> {
     let held = DeviceLock::acquire(&paired.0.dir)?;
     blocked.lift_certificate_held(&held, device.fingerprint)?;
@@ -103,7 +96,6 @@ impl Fingerprint {
         &self.0
     }
 
-    /// The first 12 hex digits in groups of four, for people to read and compare.
     pub fn short(&self) -> String {
         let hex = hex::encode(&self.0[..6]);
         format!("{} {} {}", &hex[0..4], &hex[4..8], &hex[8..12])
@@ -175,7 +167,6 @@ impl DeviceKey {
         self.fingerprint
     }
 
-    /// What other devices call this one: its host name.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -204,7 +195,6 @@ pub struct PairedDevice {
     pub fingerprint: Fingerprint,
     pub name: String,
     pub paired_at: Timestamp,
-    /// Where this device was last reached, such as `192.168.0.59:7879`.
     #[serde(default)]
     pub address: Option<String>,
 }
@@ -245,9 +235,6 @@ impl<T: Serialize + DeserializeOwned> Store<T> {
     }
 }
 
-/// The one of `devices` that `which` names: its exact name, or at least 4 hex
-/// digits of its fingerprint (spaces ignored, any case). `identity` reads a
-/// device's name and fingerprint. Two matches are an error.
 pub fn name_match<T>(
     devices: impl IntoIterator<Item = T>,
     which: &str,
@@ -269,9 +256,6 @@ pub fn name_match<T>(
     }
 }
 
-/// The devices this one trusts, kept in `paired.json` in the device folder.
-/// Every call reads the file, so `kura sync unpair` takes effect on a running
-/// server at its next connection.
 #[derive(Debug, Clone)]
 pub struct PairedDevices(Store<PairedDevice>);
 
@@ -284,12 +268,10 @@ impl PairedDevices {
         Ok(self.list()?.iter().any(|d| d.fingerprint == fingerprint))
     }
 
-    /// The paired device `which` names, as [`name_match`] reads it.
     pub fn find(&self, which: &str) -> Result<Option<PairedDevice>> {
         name_match(self.list()?, which, |d| (&d.name, d.fingerprint))
     }
 
-    /// Adds `device`, in place of any earlier pairing with the same fingerprint.
     pub fn add(&self, device: PairedDevice) -> Result<()> {
         self.add_held(&DeviceLock::acquire(&self.0.dir)?, device)
     }
@@ -304,7 +286,6 @@ impl PairedDevices {
             .map(drop)
     }
 
-    /// Whether a device with that fingerprint was paired.
     pub fn remove(&self, fingerprint: Fingerprint) -> Result<bool> {
         self.remove_held(&DeviceLock::acquire(&self.0.dir)?, fingerprint)
     }
@@ -317,8 +298,6 @@ impl PairedDevices {
         })
     }
 
-    /// Notes where a paired device was reached. Does nothing for one that isn't
-    /// paired, or when the address is already the one kept.
     pub fn set_address(&self, fingerprint: Fingerprint, address: &str) -> Result<()> {
         self.0
             .change(|devices| match devices.iter_mut().find(|d| d.fingerprint == fingerprint) {
@@ -332,20 +311,15 @@ impl PairedDevices {
     }
 }
 
-/// A device that was removed, and is kept from syncing over Tailscale until it
-/// is brought back with a code or by syncing it again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Blocked {
     pub fingerprint: Fingerprint,
-    /// The Tailscale node it was seen as, when it was seen.
     #[serde(default)]
     pub node: Option<NodeId>,
     pub name: String,
     pub at: Timestamp,
 }
 
-/// The devices this one removed, kept in `blocked.json` in the device folder.
-/// A missing file is an empty list.
 #[derive(Debug, Clone)]
 pub struct BlockedDevices(Store<Blocked>);
 
@@ -354,12 +328,10 @@ impl BlockedDevices {
         self.0.list()
     }
 
-    /// Whether the certificate, or the Tailscale node that showed it, was removed.
     pub fn blocks(&self, fingerprint: Fingerprint, node: Option<&NodeId>) -> Result<bool> {
         Ok(self.list()?.iter().any(|b| b.fingerprint == fingerprint || node.is_some() && b.node.as_ref() == node))
     }
 
-    /// Blocks a device, in place of any earlier entry for its certificate.
     pub fn add(&self, blocked: Blocked) -> Result<()> {
         self.add_held(&DeviceLock::acquire(&self.0.dir)?, blocked)
     }
@@ -386,8 +358,6 @@ impl BlockedDevices {
         })
     }
 
-    /// Takes a node, and the certificates seen as it, off the list. Returns what
-    /// was taken off.
     pub fn lift_node(&self, node: &NodeId) -> Result<Vec<Blocked>> {
         let mut lifted = Vec::new();
         self.0.change(|list| {

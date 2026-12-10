@@ -21,7 +21,6 @@ pub struct Image {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Caption {
     pub text: String,
-    /// `ocr` or `manual`.
     pub source: String,
     /// The recognizer of an ocr caption (`vision:1`); `null` for manual.
     pub engine: Option<String>,
@@ -74,12 +73,10 @@ pub struct ListQuery {
     pub tag: Option<String>,
 }
 
-/// `POST /images?name=&tags=a,b&file_name=` with the raw image as the body.
 #[derive(Debug, Deserialize)]
 pub struct UploadQuery {
     /// Without a name, one is derived from `file_name`.
     pub name: Option<String>,
-    /// Comma-separated.
     #[serde(default)]
     pub tags: String,
     pub file_name: Option<String>,
@@ -144,10 +141,8 @@ pub struct Hit {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Snippet {
-    /// Caption text comes before the first segment.
     pub leading_cut: bool,
     pub segments: Vec<Segment>,
-    /// Caption text comes after the last segment.
     pub trailing_cut: bool,
 }
 
@@ -185,7 +180,6 @@ impl From<&kura_core::SearchResults> for SearchResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct ThumbnailQuery {
-    /// `grid` (256 px) or `preview` (1000 px, the default).
     pub size: Option<String>,
 }
 
@@ -195,12 +189,8 @@ pub struct ThumbnailQuery {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Change {
     pub seq: u64,
-    /// `added`, `renamed`, `tagged`, `untagged`, `deleted` or `captioned`.
     pub kind: String,
     pub hash: String,
-    /// The new name (added, renamed), the tag (tagged, untagged), the old
-    /// name (deleted), or `ocr`, `manual`, `cleared:ocr`, `cleared:manual`
-    /// (captioned; never the text).
     pub detail: Option<String>,
     pub at: Timestamp,
 }
@@ -224,7 +214,6 @@ pub struct EventsQuery {
     pub since: Option<u64>,
 }
 
-/// `GET /config`: the shared config file (`kura config`), for the Mac app's Settings.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Config {
     pub path: String,
@@ -236,7 +225,6 @@ pub struct Config {
     pub relaunch_when_hidden: bool,
 }
 
-/// `PATCH /config`: one change, as in `kura config set`. `value: null` unsets.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ConfigChange {
     pub key: String,

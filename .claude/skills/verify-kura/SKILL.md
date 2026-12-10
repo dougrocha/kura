@@ -18,7 +18,7 @@ description: Drive the real Kura app (the `kura` CLI, the HTTP API and its chang
 
 ## Never touch the user's real Kura
 
-The user's own Kura runs on this machine: the Mac app's `kura serve --sync` (sync on port 7879), sometimes a `kura tui` in another tab, and their library in `~/Pictures/kura`, `~/.config/kura`, and `~/Library/{Application Support,Preferences,Caches}/com.kura` (macOS) or `~/.local/{share,state}/kura` (Linux).
+The user's own Kura runs on this machine (sync on port 7879, sometimes a `kura tui` in another tab), with its library in `~/Pictures/kura`, `~/.config/kura`, and `~/Library/{Application Support,Preferences,Caches}/com.kura` (macOS) or `~/.local/{share,state}/kura` (Linux).
 
 - Run the CLI only as `$KV cli <name> ...`. A bare `kura` command, or `~/.cargo/bin/kura`, reads and writes the real library.
 - Drive and stop only what this run started. Never `pkill -f` or `pgrep -f` a pattern: it matches your own shell and the user's processes.
@@ -37,19 +37,15 @@ For HTTP, `source /tmp/kv-$KV_RUN/<name>/env` and `curl "$KV_URL/..."`, with `jq
 
 ## Evidence
 
-Save evidence under `/tmp/kura-verify/$KV_RUN/<feature>/`. `down` keeps it.
+Save evidence under `/tmp/kura-verify/$KV_RUN/<feature>/`.
 
 - Save each command with its output and exit code, e.g. `{ echo '$ kura list'; $KV cli a list; echo "exit=$?"; } | tee -a "$E/transcript.txt"`.
 - For an effect, add a second, read-only view of the stored result: the same data over HTTP, the file in `$KV_LIBRARY/pictures`, or `kura sync status`.
 - Never use test-only endpoints or write the database directly. Don't call `POST /imports`: it fetches from the network.
 - A recipe that cannot reach its precondition is reported as failed, with the command tried and the unmet precondition. Never weaken it to pass, and never report an entry point as verified through a different one.
 
-## Cleanup
-
 Run `$KV down` after every attempt, including failed ones.
 
 ## Not covered
 
-- The SwiftUI Mac app's UI and Apple Vision text reading (`mac/`). Its unit tests are `just mac-test`; `$KV bundle` covers its bundled server.
-- `kura pick`, and Enter in the TUI's list: they copy to the user's real clipboard.
-- Tailscale trust: see `features/sync.md`.
+The SwiftUI Mac app's UI and Apple Vision text reading (`mac/`): its unit tests are `just mac-test`.

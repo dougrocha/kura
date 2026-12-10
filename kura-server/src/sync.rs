@@ -67,38 +67,13 @@ impl Context {
     }
 }
 
-/// Something worth telling a person about the pulls [`keep_in_sync`] makes.
-/// It sends an event only when there is news: a pull that applied something, a
-/// device that has just started failing (not each retry), or one that works again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncEvent {
-    Synced {
-        device: String,
-        edits: u64,
-        files: u64,
-    },
-    /// `why` is the same message [`DeviceStatus::last_error`] keeps.
-    Failing {
-        device: String,
-        why: String,
-        unreachable: bool,
-    },
-    /// A device that was failing has synced again. Sent before the `Synced`
-    /// for that pull, if it applied anything.
-    Recovered {
-        device: String,
-    },
-    /// A device signed in as the same Tailscale user was reached for the first
-    /// time since this started, so none joins without a word. It isn't kept:
-    /// Tailscale vouches for it each time.
-    Joined {
-        device: String,
-    },
-    /// Tailscale is installed but isn't running, so only code pairings sync.
-    /// Sent once each time it stops.
-    TailscaleOff {
-        why: String,
-    },
+    Synced { device: String, edits: u64, files: u64 },
+    Failing { device: String, why: String, unreachable: bool },
+    Recovered { device: String },
+    Joined { device: String },
+    TailscaleOff { why: String },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -149,8 +124,6 @@ impl Syncing {
         &self.ctx.device
     }
 
-    /// Why devices nearby can't find this one, if announcing it failed. They can
-    /// still be reached by address.
     pub fn not_announced(&self) -> Option<&str> {
         self.not_announced.as_deref()
     }
@@ -159,8 +132,6 @@ impl Syncing {
         &self.ctx.status
     }
 
-    /// The next thing the pull loop reports, starting from the first thing it
-    /// reported after [`start`]. `None` once the loop is gone.
     pub async fn next_event(&mut self) -> Option<SyncEvent> {
         loop {
             match self.events.recv().await {
@@ -224,7 +195,6 @@ pub async fn start(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DeviceStatus {
     pub last_synced: Option<Timestamp>,
-    /// Why the last try failed; a success clears it.
     pub last_error: Option<String>,
 }
 
@@ -290,10 +260,6 @@ impl SyncStatus {
         self.devices().get(&fingerprint).map(|t| t.status.clone()).unwrap_or_default()
     }
 
-    /// Asks the pull loop for a round at once, backoff or not, and waits for it
-    /// to finish: a round that starts after this call, or at most 30 s. Asking
-    /// again before it starts asks for the same round. Fails at once when no
-    /// loop is running rounds.
     pub async fn sync_now(&self) -> Result<(), RoundNotDone> {
         self.sync_now_within(MAX_ROUND_WAIT).await
     }
@@ -328,8 +294,6 @@ impl SyncStatus {
         self.0.poked.notify_one();
     }
 
-    /// A device this one can't sync with has just reached it, so try it again now
-    /// rather than at its next retry.
     pub(crate) fn heard_from(&self, fingerprint: Fingerprint) {
         if self.devices().get(&fingerprint).is_some_and(|t| t.backoff.failures > 0) {
             self.poked_by(fingerprint);
@@ -349,7 +313,6 @@ impl SyncStatus {
         Looping(self.clone())
     }
 
-    /// What [`keep_in_sync`] reports from now on.
     pub fn events(&self) -> broadcast::Receiver<SyncEvent> {
         self.0.events.subscribe()
     }
@@ -461,9 +424,7 @@ enum Failure {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoundNotDone {
-    /// The round it asked for is still going after the longest it waits.
     Running,
-    /// No pull loop is running on this status.
     NotRunning,
 }
 
@@ -657,15 +618,10 @@ async fn file(State(lib): State<Library>, Path(hash): Path<String>, headers: Hea
     file::respond(lib.open_file(hash).await?, &headers).await
 }
 
-/// Pulls from `peer`, or repairs this library from it when `repair` is set.
 pub async fn pull_peer(library: &Library, peer: &HttpPeer, repair: bool) -> kura_core::Result<PullReport> {
     if repair { library.repair_from(peer).await } else { library.pull_from(peer).await }
 }
 
-/// Pulls from `them`, a paired device: at the address kept for it when that
-/// answers, else wherever it is found on this network. The connection is pinned
-/// to its fingerprint. Returns the address the pull used; when it isn't the one
-/// kept, it is kept now.
 pub async fn pull_device(
     library: &Library,
     device: &Device,
@@ -698,16 +654,6 @@ pub async fn pull_device(
     }
 }
 
-/// Pulls from every paired device and every device of the user's on Tailscale
-/// right away and then every `every`, forever, noting in `status` how each
-/// went. The paired list is read each round, so pairing and unpairing take
-/// effect. A device that fails is left alone for longer each time, up to 15
-/// minutes, except in a round `status` was asked for with
-/// [`SyncStatus::sync_now`], which tries every device.
-/// A device whose history forked is reported, never repaired.
-///
-/// Spawn the returned future: it counts as running from this call on, so a
-/// `sync_now` made before the task is first polled still gets its round.
 pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> impl Future<Output = ()> + Send + 'static {
     let looping = ctx.status.looping();
     async move {
@@ -1001,15 +947,10 @@ mod tests {
         this.is_some()
     }
 
-    /// A runtime with one worker, so a read that holds the worker up leaves
-    /// nothing to run anything else.
     fn one_worker() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
     }
 
-    /// Replaces `file` with a named pipe nobody has written to, so a read of it
-    /// blocks. The write end is handed over once something has opened the pipe for
-    /// reading, which is how a test knows the read has started.
     fn block_reads_of(file: &std::path::Path) -> tokio::sync::oneshot::Receiver<fs::File> {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
         let _ = fs::remove_file(file);
@@ -1027,18 +968,11 @@ mod tests {
         started
     }
 
-    /// Waits for `task` to be reading the blocked file, shows that the runtime's one
-    /// worker is not the thread reading it by running another task on it, then lets
-    /// the read finish with an empty list and returns what `task` came to. If the
-    /// read is on the worker, the other task never runs and this never returns: the
-    /// test runner's timeout is what fails the test.
     async fn free_while_reading<T>(
         started: tokio::sync::oneshot::Receiver<fs::File>,
         mut task: tokio::task::JoinHandle<T>,
     ) -> T {
         use std::io::Write;
-        // A task that finishes without opening the file has failed for another reason, and
-        // nothing is going to open the pipe's other end.
         let mut write_end = tokio::select! {
             biased;
             started = started => started.expect("nothing opened the file for reading"),
@@ -1085,9 +1019,7 @@ mod tests {
             let started = block_reads_of(&mine.dir.join("blocked.json"));
             let pin = tls::Pin::Tailnet(mine.blocked.clone());
             let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, None).unwrap();
-            // On a worker, as a server's pulls are: the test's own thread isn't one.
             let hello = free_while_reading(started, tokio::spawn(async move { kura_core::Peer::hello(&peer).await }));
-            // The certificate got through the block list; that device doesn't know this one, so it refuses.
             assert!(matches!(hello.await, Err(kura_core::Error::Refused { .. })));
         });
     }

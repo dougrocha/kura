@@ -32,7 +32,6 @@ const REJECTION_SAMPLING_LIMIT: u32 = u32::MAX / CODE_SPACE * CODE_SPACE;
 const SERVER_ID: &[u8] = b"kura pair server";
 const CLIENT_ID: &[u8] = b"kura pair client";
 
-/// A pairing code: six digits, shown as `482 913`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Code(u32);
 
@@ -118,9 +117,6 @@ fn proves(key: &[u8], side: Side, transcript: &[u8], given: &str) -> bool {
 pub(crate) struct Hello {
     spake: String,
     name: String,
-    /// The port the device that types the code listens for sync on, so the
-    /// device that showed it records where to reach it. Left out by older
-    /// builds, and in replies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     port: Option<u16>,
 }
@@ -229,10 +225,8 @@ fn refused(code: &'static str, message: &str) -> ApiError {
     ApiError::request(StatusCode::FORBIDDEN, code, message)
 }
 
-/// What `POST /sync/pairing` answers.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OpenedWindow {
-    /// As shown: `482 913`.
     pub code: String,
     pub seconds: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -274,8 +268,6 @@ async fn confirm(
     Ok(Json(blocking(move || pairing.confirm(&caller, &body)).await?))
 }
 
-/// Asks the `kura serve --sync` using the device folder `dir` to open a pairing
-/// window, over the Unix socket it keeps there.
 pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
     let window = control::ask(dir, reqwest::Method::POST, "/sync/pairing").await?;
     window.ok_or_else(|| {
@@ -287,9 +279,6 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
     })
 }
 
-/// Pairs this device with the one at `address`, which shows `code`, and saves it.
-/// `port` is where this device listens for sync, when it does, so the other
-/// side can reach it there.
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
     let server = HttpPeer::build(address, device, Pin::FirstSeen, None)?;
     let (spake, message) =
@@ -323,15 +312,9 @@ pub struct Found {
     pub name: String,
     pub fingerprint: Fingerprint,
     pub node: NodeId,
-    /// Where it answered, such as `100.103.130.84:7879`.
     pub address: String,
 }
 
-/// Brings in the device `address` names with no code, when Tailscale says it
-/// is another of this user's devices: it is taken off the block list if it was
-/// removed, and then asked for its identity to make sure it answers. `Ok(None)`
-/// means it isn't one of them (or Tailscale is off), so it needs a code.
-/// `port` is the one to dial when the address names none.
 pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<Option<Found>> {
     let (host, named_port) = host_and_port(address)?;
     if !link.enabled_off_thread().await {

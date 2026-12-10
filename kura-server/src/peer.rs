@@ -18,7 +18,6 @@ use crate::{
     wire::ErrorBody,
 };
 
-/// The sync port `kura serve --sync` listens on when an address names none.
 pub const SYNC_PORT: u16 = 7879;
 
 const MAX_REPLY: usize = 64 * 1024 * 1024;
@@ -32,22 +31,14 @@ pub struct HttpPeer {
 }
 
 impl HttpPeer {
-    /// Whichever paired device is at `address`, such as `192.168.0.59` or
-    /// `arsene:7879`. The connection fails unless that device is in
-    /// `device.paired`, and the device refuses it unless this one is in its own list.
     pub fn connect(address: &str, device: &Device) -> Result<Self> {
         Self::build(address, device, tls::Pin::Paired(device.paired.clone()), None)
     }
 
-    /// Like [`connect`](Self::connect), but the connection fails unless the
-    /// device at `address` is the one with `fingerprint`.
     pub fn connect_pinned(address: &str, device: &Device, fingerprint: Fingerprint) -> Result<Self> {
         Self::build(address, device, tls::Pin::Exactly(fingerprint), None)
     }
 
-    /// With `local` set to this device's Tailscale address, the connection fails
-    /// if Tailscale stops, rather than reaching whoever answers that tailnet
-    /// address on a local network.
     pub(crate) fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
         let base = sync_url(address)?;
         let last_accepted = Arc::new(Mutex::new(None));
@@ -63,7 +54,6 @@ impl HttpPeer {
         Ok(Self { base, client, last_accepted })
     }
 
-    /// The device that answered the last connection, once there has been one.
     pub fn fingerprint(&self) -> Option<Fingerprint> {
         *self.last_accepted.lock().expect("no panics while held")
     }

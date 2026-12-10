@@ -49,8 +49,6 @@ pub(crate) struct Caller {
     pub(crate) vouched: Option<Vouched>,
 }
 
-/// Why a client refused the certificate the server showed. It travels inside
-/// the rustls error, so [`PinRefused::behind`] can find it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PinRefused {
     NotPaired,

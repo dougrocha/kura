@@ -19,13 +19,6 @@
 //! | GET    | /config                     | the shared config file (only with `--config-api`) |
 //! | PATCH  | /config                     | change one setting: `{"key","value"}`, null unsets |
 //!
-//! Sync is not on this API. `--sync` opens a second port, 7879 by default, that
-//! serves `/sync/hello`, `/sync/pull` and `/sync/files/{hash}` over TLS to
-//! paired devices, and to the user's own devices that Tailscale vouches for
-//! (see the `sync` and `tailnet` modules). Pairing, unpairing and the rest
-//! of what a person does with their devices go through a Unix socket in the
-//! device folder, not through this API (see the `control` module).
-//!
 //! Once it is ready for requests, the server prints one machine-readable line to
 //! stdout, `kura-server ready {"url":"http://127.0.0.1:PORT","sync":{...}}`, where
 //! `sync` is `{"control":"<socket path>"}`, `{"off":"<why>"}`, or missing when
@@ -77,7 +70,6 @@ pub struct ServeArgs {
     #[arg(long, default_value_t = sync::DEFAULT_BIND, requires = "sync")]
     pub sync_bind: SocketAddr,
 
-    /// Seconds between pulls from paired devices, with `--sync`.
     #[arg(long, hide = true, default_value_t = sync::DEFAULT_PULL_INTERVAL.as_secs(), value_parser = clap::value_parser!(u64).range(1..), requires = "sync")]
     pub sync_every: u64,
 

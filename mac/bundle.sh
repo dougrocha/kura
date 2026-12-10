@@ -29,7 +29,6 @@ identity=-
 if security find-certificate -c "Kura Local Signing" >/dev/null 2>&1; then
     identity="Kura Local Signing"
 fi
-# Inside out: the nested binary first, then the app.
 codesign --force --options runtime --timestamp=none --sign "$identity" "$app/Contents/MacOS/kura-server"
 codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
 codesign --verify --strict --verbose=1 "$app"

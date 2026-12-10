@@ -293,7 +293,6 @@ async fn random_edits(seed: u64) {
     }
 }
 
-/// One seed: the script is the same every run. scuttle-sync runs the random histories.
 #[tokio::test]
 async fn random_edits_on_three_libraries_converge() {
     random_edits(SEED).await;

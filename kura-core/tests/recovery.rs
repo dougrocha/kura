@@ -67,8 +67,6 @@ async fn a_restore_against_a_trimmed_peer_keeps_the_later_rename() {
     assert_eq!(names(&b).await, ["tabby"]);
 }
 
-/// Answers every pull with an empty page that isn't the last. After `GIVES_UP` of them it
-/// says it is done, so a puller that never stops fails the test instead of hanging it.
 const GIVES_UP: usize = 100_000;
 
 struct Stuck<'a>(&'a Library, AtomicUsize);

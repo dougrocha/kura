@@ -31,8 +31,6 @@ async fn shown(lib: &Library) -> Vec<(String, String)> {
     v.sort();
     v
 }
-/// Which of two same-named images lost the plain name once `lib` holds both. Stamps
-/// decide that, and two devices adding at once can come out either way.
 async fn the_loser(lib: &Library, one: &kura_core::Image, other: &kura_core::Image) -> kura_core::Image {
     let one = lib.image(one.hash()).await.unwrap();
     if one.name().as_str() == "cat" { lib.image(other.hash()).await.unwrap() } else { one }
