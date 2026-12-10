@@ -20,7 +20,7 @@ pub struct ImageHash(String);
 
 impl ImageHash {
     pub fn of_bytes(data: &[u8]) -> Self {
-        Self(hex::encode(Sha256::digest(data)))
+        Self::from_digest(Sha256::new_with_prefix(data))
     }
 
     pub async fn of_file(path: impl AsRef<Path>) -> Result<Self> {

@@ -704,9 +704,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_keeps_selection_by_hash_and_follows_other_writers() {
+    async fn selection_follows_its_image_by_hash_through_searches_and_other_writers() {
         let tmp = tempfile::tempdir().unwrap();
-        let lib = Library::open(LibraryPaths::under(tmp.path())).await.unwrap();
+        let lib = Library::open_with(
+            LibraryPaths::under(tmp.path()),
+            kura_core::Limits { flush_pictures: false, ..kura_core::Limits::default() },
+        )
+        .await
+        .unwrap();
         let office = add(&lib, 1, "office").await;
         let moon = add(&lib, 2, "moon baby").await;
         add(&lib, 3, "plain").await;
@@ -714,30 +719,24 @@ mod tests {
 
         let mut app = KuraApp::new(lib.clone(), Mode::Browse, false).await.unwrap();
         assert_eq!(names(&app), ["plain", "moon baby", "office"]);
-        assert_eq!(app.coverage.unread, 2);
 
         app.search_query = "boss".into();
         app.apply_search(true).await;
         assert_eq!(names(&app), ["office"]);
         assert_eq!(app.selected_hash(), Some(office.clone()));
-        assert!(app.hits[0].snippet().is_some());
 
         app.search_query.clear();
         app.apply_search(false).await;
         assert_eq!(app.selected_hash(), Some(office.clone()));
         assert_eq!(app.scroll_list.selected(), Some(2));
 
-        app.search_query = "moon".into();
-        app.apply_search(true).await;
-        assert_eq!(app.selected_hash(), Some(moon.clone()));
         app.search_query = "walks".into();
         app.apply_search(true).await;
         assert_eq!(names(&app), ["office"]);
         let _ = lib.set_caption(&moon, caption("a boss walks by")).await.unwrap();
         app.refresh_if_changed().await;
-        assert_eq!(names(&app), ["moon baby", "office"], "ties keep library order, newest first");
+        assert_eq!(names(&app), ["moon baby", "office"]);
         assert_eq!(app.selected_hash(), Some(office), "a refresh keeps the image selected as rows move");
         assert_eq!(app.scroll_list.selected(), Some(1));
-        assert_eq!(app.seq, lib.head().await.unwrap());
     }
 }

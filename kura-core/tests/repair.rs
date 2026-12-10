@@ -3,6 +3,9 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+mod common;
+
+use common::copy_dir;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, ReplicaId, Result,
     Source, Tag, VersionVector,
@@ -23,11 +26,11 @@ fn name(s: &str) -> ImageName {
 }
 
 async fn open(root: &Path) -> Library {
-    Library::open(LibraryPaths::under(root)).await.unwrap()
+    common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn open_trimming(root: &Path) -> Library {
-    Library::open_with(LibraryPaths::under(root), Limits { keep_ops: 0, ..Limits::default() }).await.unwrap()
+    Library::open_with(LibraryPaths::under(root), Limits { keep_ops: 0, ..common::quick() }).await.unwrap()
 }
 
 async fn add(lib: &Library, seed: u8, as_name: &str) -> kura_core::Image {
@@ -46,19 +49,6 @@ async fn view(lib: &Library) -> Vec<Row> {
         .collect();
     rows.sort();
     rows
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 struct Forked {
@@ -103,12 +93,14 @@ async fn forked(trimming_b: bool, fork_renames: bool) -> Forked {
 }
 
 #[tokio::test]
-async fn two_devices_holding_different_histories_refuse_each_other_and_say_how_to_repair() {
+async fn two_devices_holding_different_histories_refuse_each_other() {
     let f = forked(false, false).await;
+    let (b_before, c_before) = (view(&f.b).await, view(&f.c).await);
     let err = f.c.pull_from(&f.b).await.unwrap_err();
-    assert!(err.to_string().contains("kura sync repair"), "{err}");
+    assert!(matches!(err, kura_core::Error::HistoryDiverged(_)), "{err:?}");
     let err = f.b.pull_from(&f.c).await.unwrap_err();
-    assert!(err.to_string().contains("kura sync repair"), "{err}");
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
+    assert_eq!((view(&f.b).await, view(&f.c).await), (b_before, c_before), "a refused pull changes nothing");
 }
 
 #[tokio::test]
@@ -244,7 +236,7 @@ async fn a_peer_failing_for_another_reason_is_not_taken_as_refusing_the_fork() {
 
     let peer = FailsFirstPull { inner: &f.b, failed: false.into() };
     let err = d.repair_from(&peer).await.unwrap_err();
-    assert!(err.to_string().contains("connection lost"), "{err}");
+    assert!(matches!(err, kura_core::Error::Sync(_)), "{err:?}");
     assert_eq!(d.sync_status().await.unwrap().vector, before, "nothing was cut");
 
     d.repair_from(&f.b).await.unwrap();

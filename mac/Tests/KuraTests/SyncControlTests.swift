@@ -26,10 +26,18 @@ struct SyncControlTests {
         defer { server.close() }
         let device = try await SyncControl(socket: path).device()
         #expect(device.name == "mac" && device.port == 7879)
+    }
 
-        let cut = try UnixServer(path: path + "2", reply: String(answer("200 OK", "{}").dropLast()))
-        defer { cut.close(); unlink(path + "2") }
-        await #expect(throws: KuraError.self) { _ = try await SyncControl(socket: path + "2").devices() }
+    @Test func anAnswerCutShortIsNotAnAnswerYetAndNonHTTPIsRefused() throws {
+        let whole = answer("200 OK", "{}")
+        #expect(try HTTPResponse.parse(Data(whole.utf8)) == HTTPResponse(status: 200, body: Data("{}".utf8)))
+        #expect(try HTTPResponse.parse(Data(whole.dropLast().utf8)) == nil)
+        do {
+            _ = try HTTPResponse.parse(Data("hello\r\n\r\n".utf8))
+            Issue.record("a reply that isn't HTTP was accepted")
+        } catch let error as KuraError {
+            #expect(error.code == "bad_response")
+        }
     }
 }
 

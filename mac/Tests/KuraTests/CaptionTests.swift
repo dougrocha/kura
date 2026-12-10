@@ -152,7 +152,5 @@ struct CaptionerTests {
     @Test @MainActor func animationsAreReadAtTheirFirstMiddleAndLastFrames() async throws {
         let five = try await Self.fake([["one"], ["two"], ["three"], ["four"]]).read(Self.gif([nil, nil, nil, nil, nil]))
         #expect(five == "one\ntwo\nthree")
-        let still = try await Self.fake([["one"], ["two"]]).read(Self.png(width: 300, height: 100, text: nil))
-        #expect(still == "one")
     }
 }

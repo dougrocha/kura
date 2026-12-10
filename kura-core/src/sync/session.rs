@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-pub(crate) const MAX_PAGE: usize = 2000;
+const MAX_PAGE: usize = 2000;
 const MAX_PAGES: usize = 10_000;
 const MAX_BODY: usize = 64 * 1024;
 

@@ -2,7 +2,7 @@ use std::{fmt, str::FromStr};
 
 use crate::error::InvalidInput;
 
-pub const CAPTION_MAX_CHARS: usize = 1000;
+const CAPTION_MAX_CHARS: usize = 1000;
 
 const WORD_CUT_WINDOW: usize = 40;
 

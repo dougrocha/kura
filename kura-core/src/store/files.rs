@@ -21,12 +21,13 @@ const SNIFF_LEN: usize = 12;
 pub(crate) struct Layout {
     pictures: PathBuf,
     staging: PathBuf,
+    flush: bool,
 }
 
 impl Layout {
-    pub(crate) fn new(pictures: PathBuf) -> Self {
+    pub(crate) fn new(pictures: PathBuf, flush: bool) -> Self {
         let staging = pictures.join(STAGING_DIR);
-        Self { pictures, staging }
+        Self { pictures, staging, flush }
     }
 
     pub(crate) async fn create_dirs(&self) -> Result<()> {
@@ -76,7 +77,9 @@ impl Layout {
             Some(m) => m,
             None => sniff(&head)?,
         };
-        file.sync_all().await.internal("syncing staging file")?;
+        if self.flush {
+            file.sync_all().await.internal("syncing staging file")?;
+        }
 
         Ok(Staged { hash: ImageHash::from_digest(hasher), media_type, temp })
     }
@@ -171,7 +174,9 @@ impl Layout {
     /// Make a rename durable.
     async fn sync_pictures_dir(&self) {
         #[cfg(unix)]
-        if let Ok(dir) = tokio::fs::File::open(&self.pictures).await {
+        if self.flush
+            && let Ok(dir) = tokio::fs::File::open(&self.pictures).await
+        {
             let _ = dir.sync_all().await;
         }
     }

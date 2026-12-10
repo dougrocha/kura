@@ -126,8 +126,7 @@ impl HttpPeer {
                 error.as_ref().map_or_else(|| String::from_utf8_lossy(body).into_owned(), |e| e.message.clone());
             let message = printable(&message);
             if status == StatusCode::FORBIDDEN && !message.is_empty() {
-                let code = error.map_or_else(String::new, |e| printable(&e.code));
-                return Err(Error::Refused { status: status.as_u16(), code, message });
+                return Err(Error::Refused { message });
             }
             if error.as_ref().is_some_and(|e| e.code == "history_diverged") {
                 let why = message.strip_prefix("sync failed: ").unwrap_or(&message);

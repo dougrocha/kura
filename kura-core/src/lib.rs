@@ -26,7 +26,7 @@ pub use model::{
 pub use plural::plural;
 pub use search::{Coverage, Hit, SearchQuery, SearchResults, Segment, Snippet};
 pub use source::{FetchPolicy, HttpUrl, Source};
-pub use sync::{Hello, PROTOCOL, Peer, PullReply, PullReport, PullRequest, RawEdit, Snapshot, SyncStatus};
+pub use sync::{Hello, Peer, PullReply, PullReport, PullRequest, RawEdit, Snapshot, SyncStatus};
 pub use thumbs::{ThumbSize, Thumbnail};
 pub use warn::{WarningSink, set_warning_sink, warn};
 

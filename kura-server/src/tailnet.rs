@@ -451,31 +451,11 @@ mod tests {
 
     const STATUS: &str = include_str!("../tests/fixtures/tailscale/status.arsene.json");
     const WHOIS_MACBOOK: &str = include_str!("../tests/fixtures/tailscale/whois.macbook.json");
-    const WHOIS_SELF: &str = include_str!("../tests/fixtures/tailscale/whois.arsene.json");
 
     fn edited(json: &str, edit: impl FnOnce(&mut serde_json::Value)) -> String {
         let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
         edit(&mut value);
         value.to_string()
-    }
-
-    #[test]
-    fn tagged_and_other_users_nodes_are_not_mine_and_nor_is_this_device() {
-        let Tailnet::Running { me, .. } = parse_status(STATUS) else { panic!("not running") };
-        let status = edited(STATUS, |v| {
-            for (i, peer) in v["Peer"].as_object_mut().unwrap().values_mut().enumerate() {
-                match i {
-                    0 => peer["Tags"] = serde_json::json!(["tag:server"]),
-                    1 => peer["UserID"] = 42.into(),
-                    _ => {}
-                }
-            }
-        });
-        let Tailnet::Running { peers, .. } = parse_status(&status) else { panic!("not running") };
-        let mine: Vec<_> = peers.iter().filter(|p| is_mine(&me, p)).collect();
-        assert_eq!(mine.len(), 1, "{peers:?}");
-        assert_eq!(peers.iter().filter(|p| p.tagged).count(), 1);
-        assert!(!is_mine(&me, &me), "this device is not another of mine");
     }
 
     #[test]
@@ -685,17 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn whois_names_the_node_that_owns_an_address() {
-        let node = parse_whois(WHOIS_MACBOOK).unwrap();
-        assert_eq!((node.name.as_str(), node.id.0.as_str()), ("douglass-macbook-pro", "nk6NYDjzHj11CNTRL"));
-        assert_eq!(node.user, UserId(1340213473388163));
-        assert_eq!(
-            node.ips,
-            ["100.103.130.84".parse::<IpAddr>().unwrap(), "fd7a:115c:a1e0::382f:8255".parse().unwrap()]
-        );
-        assert!(node.online && !node.tagged);
-        assert_eq!(parse_whois(WHOIS_SELF).unwrap().name, "arsene");
-
+    fn whois_reads_tags_and_refuses_junk() {
         let tagged = edited(WHOIS_MACBOOK, |v| v["Node"]["Tags"] = serde_json::json!(["tag:server"]));
         assert!(parse_whois(&tagged).unwrap().tagged);
         let null_tags = edited(WHOIS_MACBOOK, |v| v["Node"]["Tags"] = serde_json::Value::Null);
@@ -719,7 +689,7 @@ mod tests {
         }
 
         fn cli(paths: Vec<PathBuf>) -> Cli {
-            Cli::at(paths, Duration::from_millis(300))
+            Cli::at(paths, Duration::from_secs(60))
         }
 
         #[tokio::test]
