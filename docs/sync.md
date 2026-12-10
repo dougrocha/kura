@@ -703,7 +703,7 @@ cleanup should change.
 - **A failed snapshot can leave promoted files on disk.** `receive_snapshot`
   (`kura-core/src/sync/session.rs`) doesn't collect the files it promoted
   before a failure, as `receive_ops` and `fetch_waiting` now do. `kura doctor`
-  sweeps them later; nothing is lost. Fixing it means ending
+  reports them and `kura doctor --fix` removes them; nothing is lost. Fixing it means ending
   `receive_snapshot` through the same `settle` step.
 - **A full-library snapshot must fit in 64 MiB.** `sync_pull` sends every doc
   in one snapshot, and the client refuses a reply over `MAX_REPLY`
