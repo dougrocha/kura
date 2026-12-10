@@ -10,8 +10,10 @@ in the scuttle-db repo, so they can be learned and tested on their own. Kura
 uses them on top of SQLite. scuttle-db gets native replicated types later, once
 it has a WAL. See [phase 6](#phase-6-native-replicated-types-in-scuttle-db).
 
-Phases 1 and 2 are built, in `~/dev/scuttle-db/scuttle-sync` and
-`kura-core/src/sync/`. Phases 3 to 6 are design only.
+Phases 1 to 4 are built: the core in scuttle-db's `scuttle-sync` (which Kura
+fetches at a pinned commit), ops in `kura-core/src/sync/`, and pairing,
+discovery and Tailscale in `kura-server`. Pokes, and phases 5 and 6, are
+design only.
 
 ---
 
