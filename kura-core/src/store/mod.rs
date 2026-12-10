@@ -108,7 +108,6 @@ impl ImageRow {
     }
 }
 
-/// SQLite's `datetime('now')` is UTC without a zone marker.
 fn parse_sqlite_time(s: &str) -> Result<Timestamp> {
     let civil = DateTime::strptime("%Y-%m-%d %H:%M:%S", s).internal("parsing timestamp")?;
     Ok(civil.to_zoned(TimeZone::UTC).internal("parsing timestamp")?.timestamp())

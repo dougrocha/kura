@@ -9,7 +9,6 @@ clipboard.
 
 ## Features
 
-- **One copy of each image.** Adding the same image twice is caught.
 - **Tags and search.** Fuzzy search over names, tags and the text written
   inside each image. `#reaction` filters by tag.
 - **Add from a file or a URL.**
@@ -69,11 +68,9 @@ just install            # and again after changing the code
 
 The installed app uses your real library and runs its own server.
 
-Return or double-click copies the image and hides Kura, like `kura pick`; `⌘C`
-copies without hiding. `⌘V`, or dropping onto the window, adds images, files
-and links. HEIC and TIFF become PNG, and video clips (MP4, MOV) become looping
-GIFs; only the Mac app converts these, `kura add` takes images. The other
-shortcuts are in the menus.
+Paste or drop images, files and links onto the window to add them. HEIC and
+TIFF become PNG, and video clips (MP4, MOV) become looping GIFs; `kura add`
+takes only images. Shortcuts are in the menus.
 
 ## Usage
 
@@ -86,21 +83,6 @@ kura tui
 
 An image is named by its name or its hash. `kura --help` lists every command
 and flag.
-
-### TUI keys
-
-| Key | Action |
-| --- | --- |
-| `j` / `↓` | Next image |
-| `k` / `↑` | Previous image |
-| `/` | Search by name, tag or caption text. `#word` keeps only images with a tag starting with `word` |
-| `Esc` | Clear the search, or cancel an input. With no search, quit |
-| `Enter` | Copy image to clipboard |
-| `o` | Open in the default viewer |
-| `r` | Rename |
-| `t` | Add a tag |
-| `u` | Remove a tag |
-| `q` | Quit |
 
 ### Search
 
@@ -158,13 +140,3 @@ scuttle-sync = { path = "/home/you/dev/scuttle-db/scuttle-sync" }
 
 Delete it to go back to the pinned commits, then bump `rev` in `Cargo.toml`
 once the change is pushed.
-
-## Status
-
-This is a personal project and still changing.
-
-## Goals
-
-- I wanna build out a tui
-- Also want to learn how to create my own HTTP server.
-- Learn a bit more about async/Tokio etc.

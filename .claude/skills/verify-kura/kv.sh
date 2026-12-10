@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# kv.sh: isolated, throwaway Kura instances under /tmp/kv-$KV_RUN/<name>/. Read SKILL.md first.
 # Must run on macOS and Linux: use ps and lsof (or ss), never /proc or setsid.
 set -euo pipefail
 
@@ -18,7 +17,6 @@ dir_of() { echo "$(scratch)/${1:-a}"; }
 alive() { [[ -f "$1/pid" ]] && kill -0 "$(<"$1/pid")" 2>/dev/null; }
 cmdline() { ps -ww -o command= -p "$1" 2>/dev/null; }
 
-# Only trust a pid that is still the server this run started: its command line names our scratch folder.
 ours() {
   local d="$1"
   alive "$d" && cmdline "$(<"$d/pid")" | grep -qF -- "--library $d/library"
@@ -38,7 +36,7 @@ load() {
   [[ -f "$1/env" ]] || die "no instance at $1 (run 'up' first)"
   # shellcheck disable=SC1091
   source "$1/env"
-  KURA="${KV_BIN:-$KURA}" # the binary this instance runs, e.g. the bundled one
+  KURA="${KV_BIN:-$KURA}"
 }
 
 cmd_build() {
@@ -58,10 +56,8 @@ cmd_up() {
   local sock="$d/state/device/sync.sock"
   ((${#sock} <= SOCK_MAX)) || die "control socket path $sock is ${#sock} bytes, over $SOCK_MAX: use a shorter name or KV_RUN"
   mkdir -p "$d/library" "$d/state" "$(evidence)"
-  # Tailscale trust off: a throwaway server must never join the user's real tailnet devices.
   printf '[sync]\ntailscale = false\n' >"$d/config.toml"
   local args=(serve --library "$d/library" --state "$d/state" --bind 127.0.0.1:0)
-  # A loopback sync bind is never announced on the LAN.
   ((sync)) && args+=(--sync --sync-bind 127.0.0.1:0)
   # New session, so the server outlives the shell that started it. python3 because macOS has no setsid.
   KURA_CONFIG="$d/config.toml" KURA_STATE="$d/state" \
@@ -124,7 +120,6 @@ cmd_doctor() {
       || no "control socket does not answer: $dev"
     [[ "$(jq -r '.tailscale.enabled' <<<"$dev" 2>/dev/null)" == false ]] && ok "Tailscale trust is off" || no "Tailscale trust is on or unknown"
     [[ "$KV_SYNC" == 127.0.0.1:* && "$KV_SYNC" != *":$REAL_SYNC_PORT" ]] && ok "sync address $KV_SYNC is loopback, not the user's" || no "sync address $KV_SYNC is not a loopback throwaway port"
-    # A device paired while its own server was down is recorded at the default port, the user's.
     local addrs; addrs="$(curl -fsS --max-time 3 --unix-socket "$KV_SOCK" http://localhost/sync/devices 2>/dev/null \
       | jq -r '.paired[]? | "\(.name) \(.address)"' || true)"
     if grep -qE ":$REAL_SYNC_PORT\$|[^ ]+ null\$" <<<"$addrs"; then
@@ -141,11 +136,10 @@ cmd_doctor() {
   exit "$bad"
 }
 
-# The user's real Kura: its library, database, cache, sync state and config.
 real_paths=("$HOME/Pictures/kura" "$HOME/.config/kura" "$HOME/Library/Application Support/com.kura"
   "$HOME/Library/Preferences/com.kura" "$HOME/Library/Caches/com.kura" "$HOME/.local/share/kura"
   "$HOME/.local/state/kura" "$HOME/.cache/kura")
-refuse_real() { # refuse_real <arg>...: die if an argument points into the user's real Kura
+refuse_real() {
   local a p
   for a in "$@"; do
     for p in "${real_paths[@]}"; do
@@ -154,7 +148,6 @@ refuse_real() { # refuse_real <arg>...: die if an argument points into the user'
   done
 }
 
-# The device a `sync pair|pull|repair` names: its first positional argument.
 sync_target() {
   local skip=0 a
   for a in "$@"; do
@@ -174,13 +167,13 @@ cmd_cli() {
   done
   case "${1:-} ${2:-}" in
     "add http://"* | "add https://"*) die "kura add <url> fetches from the network: add a file made by 'kv.sh png'" ;;
+    "pick "*) die "kura pick copies to the user's real clipboard: it is not verifiable here" ;;
+    "tui "*) die "kura tui needs a terminal: run 'kv.sh tui $name'" ;;
     "sync pair" | "sync pull" | "sync repair")
       local target; target="$(sync_target "${@:3}")"
-      # A name resolves through nearby discovery, which can reach the user's real Kura of the same host name.
       [[ -z "$target" && "$2" == pair ]] \
         || [[ "$target" =~ ^127\.0\.0\.1:[0-9]+$ && "$target" != *":$REAL_SYNC_PORT" ]] \
         || die "sync $2 '$target': name the other instance by its KV_SYNC address (127.0.0.1:<port>), never a name or $REAL_SYNC_PORT"
-      # Pairing reads this device's sync port from its running server; without one, the peer records it at $REAL_SYNC_PORT.
       [[ "$2" != pair ]] || { [[ -n "$KV_SOCK" ]] && ours "$d"; } \
         || die "sync pair needs $name's server running with sync: 'kv.sh up $name --sync'" ;;
   esac
@@ -216,12 +209,9 @@ PY
 
 cmd_tui() {
   need_run; local name="${1:-a}" d block; d="$(dir_of "$name")"; load "$d"
-  # The TUI runs its own sync on the instance's state folder, so it can't share one with a --sync server.
   [[ -z "$KV_SOCK" ]] || die "instance $name runs sync; start a plain one for the TUI ('kv.sh up <name>' without --sync)"
-  # One TUI per instance: a second would race the first for the same state folder.
   [[ ! -f "$d/tui-block" ]] || ! rex capture -b "$(<"$d/tui-block")" >/dev/null 2>&1 \
     || die "instance $name already has a TUI in Rex $(<"$d/tui-block")"
-  # Loopback sync bind: never the user's 7879, never announced on the LAN.
   block="$(rex run --focus=false --shell=none -- env KURA_CONFIG="$KV_CONFIG" KURA_STATE="$KV_STATE" \
     "$KURA" --library "$KV_LIBRARY" tui --sync-bind 127.0.0.1:0)"
   echo "$block" > "$d/tui-block"

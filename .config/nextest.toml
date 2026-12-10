@@ -1,5 +1,2 @@
-# A test that hangs is killed and reported as a failure, rather than stalling the run.
-# The tests that hold a file read open with a named pipe rely on this: if the read ever
-# goes back onto an async worker thread, they hang instead of failing.
 [profile.default]
 slow-timeout = { period = "15s", terminate-after = 2 }

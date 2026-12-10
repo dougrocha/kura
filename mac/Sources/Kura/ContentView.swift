@@ -271,7 +271,6 @@ struct AnimatedImage: NSViewRepresentable {
         view.imageScaling = .scaleProportionallyUpOrDown
         view.animates = true
         view.isEditable = false
-        // Let SwiftUI size it; the image's own size mustn't push the layout.
         for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
             view.setContentCompressionResistancePriority(.defaultLow, for: axis)
             view.setContentHuggingPriority(.defaultLow, for: axis)

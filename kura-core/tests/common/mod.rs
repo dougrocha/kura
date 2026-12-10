@@ -4,8 +4,6 @@ use std::path::Path;
 
 use kura_core::{ImageFilter, Library, LibraryPaths, Limits};
 
-/// Copies a library folder as a backup or a clone would, leaving out the lock a
-/// running library holds.
 pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -25,8 +23,6 @@ pub async fn assert_every_row_has_its_file(lib: &Library) {
     }
 }
 
-/// The limits tests use: the defaults, without flushing pictures to disk, which is the
-/// slowest thing a test does and checks nothing a test can see.
 pub fn quick() -> Limits {
     Limits { flush_pictures: false, ..Limits::default() }
 }

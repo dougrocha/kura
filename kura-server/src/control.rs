@@ -1,7 +1,3 @@
-//! The sync control socket: what the Mac app's Devices pane and `kura sync
-//! pair` talk to. It is `sync.sock` in the device folder, which only this user
-//! can reach and no web page can, so these routes are never on a TCP port.
-//!
 //! | Method | Path                          | Does                                           |
 //! |--------|-------------------------------|------------------------------------------------|
 //! | GET    | /sync/device                  | this device: name, fingerprint, Tailscale      |
@@ -69,7 +65,6 @@ impl Identity {
     }
 }
 
-/// `GET /sync/device`: this device, and how it stands with Tailscale.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ThisDevice {
     #[serde(flatten)]
@@ -79,8 +74,6 @@ pub struct ThisDevice {
     pub tailscale: TailscaleView,
 }
 
-/// Whether Tailscale syncing is on (`sync.tailscale`), and either who this
-/// device is signed in as, or why it isn't.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TailscaleView {
     pub enabled: bool,
@@ -96,8 +89,9 @@ pub enum TailscaleState {
         /// What another device types to reach this one, such as `arsene:7879`.
         address: String,
     },
-    /// Why this device isn't on Tailscale.
-    Off { off: String },
+    Off {
+        off: String,
+    },
 }
 
 async fn tailscale_view(ctx: &Context) -> TailscaleView {
@@ -116,7 +110,6 @@ async fn this_device(State(ctx): State<Arc<Context>>) -> Json<ThisDevice> {
     Json(ThisDevice { who, port: ctx.status.port(), tailscale: tailscale_view(&ctx).await })
 }
 
-/// One device in `GET /sync/devices`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Row {
     #[serde(flatten)]
@@ -124,15 +117,11 @@ pub struct Row {
     pub address: Option<String>,
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
-    /// Why it is trusted: `"code"` (paired), `"tailnet"` (Tailscale vouches, and
-    /// `sync.tailscale` is on). Empty when it isn't trusted.
     pub trust: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Rows {
-    /// Every device: those paired with a code, in `paired.json` order; then those
-    /// only Tailscale vouches for, that this process has reached.
     pub paired: Vec<Row>,
 }
 
@@ -142,10 +131,6 @@ async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.enabled_off_thread().await) }))
 }
 
-/// Every device `status` knows, for `GET /sync/devices` and `kura sync devices`:
-/// those in `paired`, in order; then those only Tailscale vouches for that `status`
-/// has seen reached, unless `blocked` keeps them out. With a fresh [`SyncStatus`],
-/// as for a device with no server running, that is just the paired.
 pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, tailscale: bool) -> Vec<Row> {
     let mut seen = status.seen_over_tailnet();
     seen.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.0.cmp(&b.0)));
@@ -241,7 +226,6 @@ async fn open_window(State(ctx): State<Arc<Context>>) -> Json<OpenedWindow> {
 #[derive(Deserialize)]
 struct PairRequest {
     address: String,
-    /// The code the device shows. Left out, or blank, for a device of the user's on Tailscale.
     #[serde(default)]
     code: Option<String>,
 }
@@ -297,8 +281,6 @@ async fn sync_now(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     devices(State(ctx)).await
 }
 
-/// What `kura sync` asks the running `kura serve --sync` of this device, which
-/// alone knows what Tailscale showed it. Each returns `None` when none is running.
 pub async fn running_device(dir: &FsPath) -> kura_core::Result<Option<ThisDevice>> {
     ask(dir, reqwest::Method::GET, "/sync/device").await
 }
@@ -307,7 +289,6 @@ pub async fn running_devices(dir: &FsPath) -> kura_core::Result<Option<Rows>> {
     ask(dir, reqwest::Method::GET, "/sync/devices").await
 }
 
-/// Removes the device with `fingerprint`, as `DELETE /sync/devices/{fingerprint}` does.
 pub async fn running_remove(dir: &FsPath, fingerprint: Fingerprint) -> kura_core::Result<Option<()>> {
     let path = format!("/sync/devices/{fingerprint}");
     Ok(ask::<serde_json::Value>(dir, reqwest::Method::DELETE, &path).await?.map(drop))

@@ -1,7 +1,3 @@
-//! A running sync shares one [`Discovery`] between announcing and browsing. The
-//! calls that browse take it as an `Option`: with `None` (the CLI, which has no
-//! server) they make a daemon of their own for the one call.
-
 use std::{
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex, PoisonError},
@@ -17,9 +13,6 @@ const SERVICE: &str = "_kura._tcp.local.";
 const VERSION: &str = "1";
 const MAX_DNS_LABEL: usize = 63;
 
-/// One mDNS daemon, for announcing this device and browsing for others.
-/// Cloning shares it; when the last clone drops, the daemon stops and this
-/// device is off the network.
 #[derive(Clone)]
 pub struct Discovery {
     daemon: Arc<Daemon>,
@@ -32,8 +25,6 @@ impl Discovery {
         spawn(|| Ok(Self { daemon: Arc::new(Daemon::new()?), browsing: Arc::default() })).await
     }
 
-    /// Announces `device` as serving sync on `port`, on every network interface
-    /// it has except loopback, until the last clone of this drops.
     pub fn announce(&self, device: &Device, port: u16) -> Result<()> {
         for loopback in [IfKind::LoopbackV4, IfKind::LoopbackV6] {
             self.daemon.disable_interface(loopback).map_err(why)?;
@@ -90,20 +81,17 @@ fn truncate(text: &str, max: usize) -> &str {
 pub struct Nearby {
     pub name: String,
     pub fingerprint: Fingerprint,
-    /// `ip:port`, IPv4 when it has one.
     pub address: String,
 }
 
 const NEARBY_LISTEN: Duration = Duration::from_millis(1500);
 
-/// The devices announcing sync on this network, other than `device`.
 pub async fn nearby_devices(discovery: Option<&Discovery>, device: &Device) -> Result<Vec<Nearby>> {
     let mut nearby = browse(discovery, NEARBY_LISTEN, None).await?;
     nearby.retain(|n| n.fingerprint != device.key.fingerprint());
     Ok(nearby)
 }
 
-/// The device with `fingerprint`, as soon as it answers, or `None` after `wait`.
 pub async fn find(discovery: Option<&Discovery>, fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
     Ok(browse(discovery, wait, Some(fingerprint)).await?.into_iter().find(|n| n.fingerprint == fingerprint))
 }

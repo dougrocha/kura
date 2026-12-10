@@ -45,16 +45,8 @@ pub struct Node {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tailnet {
-    Off {
-        why: String,
-        installed: bool,
-    },
-    Running {
-        me: Node,
-        /// The login name of `me`'s user, for people to read.
-        login: String,
-        peers: Vec<Node>,
-    },
+    Off { why: String, installed: bool },
+    Running { me: Node, login: String, peers: Vec<Node> },
 }
 
 pub trait Tailscale: Send + Sync + 'static {
@@ -99,7 +91,6 @@ pub(crate) fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
     })
 }
 
-/// Whether `sync.tailscale` was on when it was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TailscaleSync {
     On,
@@ -112,8 +103,6 @@ impl From<bool> for TailscaleSync {
     }
 }
 
-/// A node Tailscale vouches for as another of this user's devices. Whether the
-/// user removed it is not looked at yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Vouched(Node);
 
@@ -128,7 +117,6 @@ pub(crate) fn vouched(node: Node) -> Vouched {
     Vouched(node)
 }
 
-/// Where a connection came in and where from, as canonical addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Arrival {
     local: IpAddr,
@@ -165,7 +153,6 @@ impl Arrival {
     }
 }
 
-/// The device of this user's that `host` names, and how to dial it on `port`.
 pub(crate) fn own_device<'a>(me: &Node, peers: &'a [Node], host: &str, port: u16) -> Option<(&'a Node, Route)> {
     let node = find_peer(peers, host).filter(|node| is_mine(me, node))?;
     Some((node, route(me, node, port)?))
@@ -186,9 +173,6 @@ impl Link {
         Self { backend: Arc::new(backend), config }
     }
 
-    /// Whether `sync.tailscale` is on. It is read from the file each time, so a
-    /// change takes effect at once. A setting that can't be read, or isn't true
-    /// or false, turns it off.
     pub fn enabled(&self) -> bool {
         match self.config.get("sync.tailscale").as_ref().map(|v| v.as_deref()) {
             Ok(None | Some("true")) => true,

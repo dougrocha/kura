@@ -20,7 +20,6 @@ use crate::{
     source::Source,
 };
 
-/// Bumped when a change to these shapes would confuse an older peer.
 pub(crate) const PROTOCOL: u32 = 1;
 
 /// An edit as it travels and is stored: JSON, kept byte for byte, so a relayed copy
