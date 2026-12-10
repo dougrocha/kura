@@ -13,7 +13,7 @@ use crate::{
     store::{
         Tx,
         files::Staged,
-        sync::{ReplicaRow, Stored},
+        sync::{LoadedLogIndex, ReplicaRow},
     },
 };
 
@@ -23,20 +23,56 @@ const MAX_BODY: usize = 64 * 1024;
 
 struct Loaded {
     replica: ReplicaRow,
-    stored: Stored,
+    stored: LoadedLogIndex,
     log: OpLog<RawEdit>,
     clock: Clock,
+}
+
+enum TheirRun {
+    Ops(Vec<Op<RawEdit>>),
+    Incomparable,
+}
+
+impl TheirRun {
+    fn ops(&self) -> Option<&[Op<RawEdit>]> {
+        match self {
+            Self::Ops(ops) => Some(ops),
+            Self::Incomparable => None,
+        }
+    }
+}
+
+fn vector_lacking(theirs: &VersionVector, origin: ReplicaId, base: Option<Head>) -> VersionVector {
+    let mut have: BTreeMap<ReplicaId, Head> = theirs.iter().collect();
+    match base {
+        Some(base) => have.insert(origin, base),
+        None => have.remove(&origin),
+    };
+    have.into_iter().collect()
+}
+
+fn doc_ahead_of_vector(snapshot: &Snapshot) -> Option<&ImageHash> {
+    let ahead = |stamp: Stamp| snapshot.vector.head(stamp.replica()).is_some_and(|head| stamp > head.stamp);
+    snapshot.docs.iter().find(|(_, doc)| doc.stamps().any(ahead)).map(|(hash, _)| hash)
 }
 
 async fn load(tx: &mut Tx) -> Result<Loaded> {
     let replica = tx.replica().await?.ok_or_else(|| Error::Setup("the library has no replica ID".into()))?;
     let parts = tx.load_log(replica).await?;
-    let stored = Stored::of(&parts);
+    let stored = LoadedLogIndex::of(&parts);
     let log = OpLog::from_parts(parts).map_err(sync_error)?;
     Ok(Loaded { replica, stored, log, clock: Clock::resume(replica.clock) })
 }
 
 impl Loaded {
+    fn rebirth_if_me(&mut self, origin: ReplicaId) {
+        if origin == self.replica.me {
+            let new = ReplicaId::random();
+            self.log.rebirth(new);
+            self.clock.rename(new);
+        }
+    }
+
     async fn save(self, tx: &mut Tx) -> Result<ReplicaRow> {
         let after = self.log.into_parts();
         tx.save_log(&self.stored, &after).await?;
@@ -64,12 +100,12 @@ impl Library {
         let mut tx = self.store().begin_read().await?;
         let loaded = load(&mut tx).await?;
         loaded.log.check_pull(have).map_err(|e| match e {
-            LogError::Restored { .. } => Error::Sync(
+            LogError::Restored { .. } => Error::HistoryDiverged(
                 "you hold newer edits of this library than it does, so it was restored from a backup or copied: \
                  run `kura sync pull` on it from your device first"
                     .into(),
             ),
-            LogError::Forked { origin, seq } => Error::Sync(format!(
+            LogError::Forked { origin, seq } => Error::HistoryDiverged(format!(
                 "you hold a different edit #{seq} from device {origin} than this library does, \
                  so that device was restored from a backup or copied after the two of you synced. \
                  Run `kura sync repair` on whichever of the two devices should give up its copy"
@@ -208,7 +244,7 @@ impl Library {
         let mut wanted = BTreeMap::new();
         for op in &ops {
             if let Some(Edit::Add { image, extension, .. }) = op.body.parse() {
-                wanted.entry(image).or_insert(extension);
+                wanted.entry(image).or_insert_with(|| extension.as_str().to_owned());
             }
         }
         let staged = self.fetch_files(peer, wanted).await?;
@@ -216,10 +252,10 @@ impl Library {
         let mut tx = self.store().begin_write().await?;
         let promoted = self.promote_all(staged, report).await?;
         let applied = self.apply_ops(&mut tx, ops, report).await;
-        self.settle(tx, applied, promoted).await
+        self.commit_or_release_files(tx, applied, promoted).await
     }
 
-    async fn settle<T>(
+    async fn commit_or_release_files<T>(
         &self,
         tx: Tx,
         applied: Result<(Vec<(ImageHash, String)>, T)>,
@@ -276,18 +312,20 @@ impl Library {
         if let Some((hash, _)) = snapshot.docs.iter().find(|(_, doc)| !doc.is_valid()) {
             return Err(Error::Sync(format!("the peer's snapshot has an invalid doc for {hash}")));
         }
+        if let Some(hash) = doc_ahead_of_vector(&snapshot) {
+            return Err(Error::Sync(format!("the peer's snapshot has a stamp on {hash} newer than its own edits")));
+        }
         let wanted = snapshot
             .docs
             .iter()
-            .filter_map(|(hash, doc)| Some((hash.clone(), doc.view()?.fixed.extension.clone())))
+            .filter_map(|(hash, doc)| Some((hash.clone(), doc.view()?.fixed.extension.as_str().to_owned())))
             .collect();
         let staged = self.fetch_files(peer, wanted).await?;
 
         let mut tx = self.store().begin_write().await?;
         let mut loaded = load(&mut tx).await?;
         for origin in loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)? {
-            let head = snapshot.vector.head(origin);
-            tx.queue_values_of(origin, |stamp| head.is_none_or(|h| stamp > h.stamp)).await?;
+            tx.queue_values_after(origin, snapshot.vector.head(origin)).await?;
         }
         for stamp in snapshot.docs.iter().flat_map(|(_, doc)| doc.stamps()) {
             loaded.clock.observe(&stamp);
@@ -313,7 +351,7 @@ impl Library {
         let waiting = self.store().begin_read().await?.waiting_for_files().await?;
         let mut found = Vec::new();
         for (hash, doc) in waiting {
-            let Some(extension) = doc.fixed.as_ref().map(|f| f.extension.clone()) else { continue };
+            let Some(extension) = doc.fixed.as_ref().map(|f| f.extension.as_str().to_owned()) else { continue };
             if let Some(file) = self.fetch_file(peer, &hash).await? {
                 found.push((file, extension));
             }
@@ -333,7 +371,7 @@ impl Library {
             Ok((Vec::new(), ()))
         }
         .await;
-        self.settle(tx, projected, promoted).await
+        self.commit_or_release_files(tx, projected, promoted).await
     }
 
     async fn fetch_run(
@@ -342,17 +380,19 @@ impl Library {
         origin: ReplicaId,
         theirs: &VersionVector,
         base: Option<Head>,
-    ) -> Result<Option<Vec<Op<RawEdit>>>> {
+    ) -> Result<TheirRun> {
         let Some(base) = base else { return self.fetch_run_after(peer, origin, theirs, None).await };
         match self.fetch_run_after(peer, origin, theirs, Some(base)).await {
             Ok(run) => return Ok(run),
-            Err(Error::Sync(_)) => {}
+            Err(Error::HistoryDiverged(_)) => {}
             Err(e) => return Err(e),
         }
-        let Some(run) = self.fetch_run_after(peer, origin, theirs, None).await? else { return Ok(None) };
+        let TheirRun::Ops(run) = self.fetch_run_after(peer, origin, theirs, None).await? else {
+            return Ok(TheirRun::Incomparable);
+        };
         match run.iter().find(|op| op.seq == base.seq) {
-            Some(op) if op.head().same_op(&base) => Ok(Some(run)),
-            Some(_) => Ok(None),
+            Some(op) if op.head().same_op(&base) => Ok(TheirRun::Ops(run)),
+            Some(_) => Ok(TheirRun::Incomparable),
             None => Err(Error::Sync(format!(
                 "the peer refused this library's edit #{} from device {origin} but sent no edit #{} of its own",
                 base.seq, base.seq
@@ -366,15 +406,11 @@ impl Library {
         origin: ReplicaId,
         theirs: &VersionVector,
         base: Option<Head>,
-    ) -> Result<Option<Vec<Op<RawEdit>>>> {
-        let mut have: BTreeMap<ReplicaId, Head> = theirs.iter().collect();
-        match base {
-            Some(base) => have.insert(origin, base),
-            None => have.remove(&origin),
-        };
+    ) -> Result<TheirRun> {
+        let mut after = base;
         let mut run = Vec::new();
         for _ in 0..MAX_PAGES {
-            let vector: VersionVector = have.iter().map(|(origin, head)| (*origin, *head)).collect();
+            let vector = vector_lacking(theirs, origin, after);
             match peer.pull(&vector, self.limits().pull_page.clamp(1, MAX_PAGE)).await? {
                 PullReply::Ops { ops, complete } => {
                     let before = run.len();
@@ -384,10 +420,10 @@ impl Library {
                         }
                     }
                     if let Some(last) = run.last() {
-                        have.insert(origin, last.head());
+                        after = Some(last.head());
                     }
                     if complete {
-                        return Ok(Some(run));
+                        return Ok(TheirRun::Ops(run));
                     }
                     if run.len() == before {
                         return Err(Error::Sync(format!(
@@ -395,7 +431,7 @@ impl Library {
                         )));
                     }
                 }
-                PullReply::Snapshot(_) => return Ok(None),
+                PullReply::Snapshot(_) => return Ok(TheirRun::Incomparable),
             }
         }
         Err(Error::Sync(format!("the peer was still sending edits after {MAX_PAGES} pages")))
@@ -408,25 +444,21 @@ impl Library {
             (loaded.stored.base(origin), loaded.log.floor(origin))
         };
         let below_floor = theirs.head(origin).is_some_and(|head| head.seq + 1 < floor);
-        let their_run = if below_floor { None } else { self.fetch_run(peer, origin, theirs, base).await? };
+        let their_run =
+            if below_floor { TheirRun::Incomparable } else { self.fetch_run(peer, origin, theirs, base).await? };
 
         let mut tx = self.store().begin_write().await?;
         let mut loaded = load(&mut tx).await?;
         let before = loaded.log.vector().head(origin);
-        loaded.log.cut_fork(origin, their_run.as_deref()).map_err(|e| {
+        loaded.log.cut_fork(origin, their_run.ops()).map_err(|e| {
             Error::Sync(format!("the peer sent a broken history of device {origin}, so nothing was changed: {e}"))
         })?;
         let after = loaded.log.vector().head(origin);
         let cut = before != after;
         if cut {
-            tx.queue_values_of(origin, |stamp| after.is_none_or(|head| stamp > head.stamp)).await?;
+            tx.queue_values_after(origin, after).await?;
         }
-        let reborn = origin == loaded.replica.me;
-        if reborn {
-            let new = ReplicaId::random();
-            loaded.log.rebirth(new);
-            loaded.clock.rename(new);
-        }
+        loaded.rebirth_if_me(origin);
         loaded.save(&mut tx).await?;
         tx.commit().await?;
         Ok(cut)

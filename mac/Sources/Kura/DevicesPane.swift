@@ -25,7 +25,7 @@ struct DevicesDetail: View {
 @Observable
 final class DevicesModel {
     let control: SyncControl
-    private(set) var thisDevice: SyncDevice?
+    private(set) var thisDevice: ThisDevice?
     private(set) var devices: [DeviceRow] = []
     private(set) var nearby: [NearbyDevice] = []
     private(set) var isBrowsing = false
@@ -34,7 +34,7 @@ final class DevicesModel {
     private(set) var joined: String?
     @ObservationIgnored private var known: Set<String>?
 
-    init(control: SyncControl, thisDevice: SyncDevice? = nil, devices: [DeviceRow] = [], nearby: [NearbyDevice] = []) {
+    init(control: SyncControl, thisDevice: ThisDevice? = nil, devices: [DeviceRow] = [], nearby: [NearbyDevice] = []) {
         self.control = control
         self.thisDevice = thisDevice
         self.devices = devices
@@ -98,11 +98,19 @@ final class DevicesModel {
         _ = await (refreshed, browsed)
     }
 
-    func pair(_ address: String, code: String? = nil) async throws {
-        let digits = code?.filter(\.isNumber) ?? ""
-        let target = digits.isEmpty ? address : codeAddress(for: address)
-        _ = try await control.pair(address: target, code: digits.isEmpty ? nil : digits)
-        nearby.removeAll { $0.address == target || $0.name == address }
+    func pairOverTailscale(_ address: String) async throws {
+        _ = try await control.pairOverTailscale(address: address)
+        await paired(address, at: address)
+    }
+
+    func pair(_ address: String, code: String) async throws {
+        let target = codeAddress(for: address)
+        _ = try await control.pair(address: target, code: code.filter(\.isNumber))
+        await paired(address, at: target)
+    }
+
+    private func paired(_ name: String, at target: String) async {
+        nearby.removeAll { $0.address == target || $0.name == name }
         await refresh()
     }
 
@@ -279,7 +287,7 @@ private struct DeviceRowView: View {
                     }
                 } else {
                     if working { ProgressView().controlSize(.small) }
-                    Button("Sync Again") { syncAgain(code: nil) }
+                    Button("Sync Again", action: syncAgain)
                         .disabled(working || asking)
                 }
             }
@@ -289,7 +297,7 @@ private struct DeviceRowView: View {
                         .font(.system(.body, design: .monospaced))
                         .textFieldStyle(.roundedBorder)
                         .disabled(working)
-                        .onSubmit { syncAgain(code: code) }
+                        .onSubmit { if ready { syncAgain(code: code) } }
                     Button("Pair") { syncAgain(code: code) }
                         .disabled(!ready || working)
                     Button("Cancel") {
@@ -309,17 +317,27 @@ private struct DeviceRowView: View {
         .padding(.vertical, 2)
     }
 
-    private func syncAgain(code: String?) {
+    private func syncAgain() {
+        attempt({ try await model.pairOverTailscale(device.name) }, ifCodeNeeded: { asking = true })
+    }
+
+    private func syncAgain(code: String) {
+        attempt({ try await model.pair(device.name, code: code) })
+    }
+
+    private func attempt(
+        _ pairing: @escaping () async throws -> Void, ifCodeNeeded: (() -> Void)? = nil
+    ) {
         guard !working else { return }
         working = true
         failure = nil
         Task {
             defer { working = false }
             do {
-                try await model.pair(device.name, code: code)
+                try await pairing()
                 asking = false
-            } catch let error as KuraError where error.needsCode && code == nil {
-                asking = true
+            } catch let error as KuraError where error.needsCode && ifCodeNeeded != nil {
+                ifCodeNeeded?()
             } catch {
                 failure = error.localizedDescription
             }
@@ -458,7 +476,11 @@ private struct AddDeviceSheet: View {
         Task {
             defer { working = false }
             do {
-                try await model.pair(target, code: needsCode ? code : nil)
+                if needsCode {
+                    try await model.pair(target, code: code)
+                } else {
+                    try await model.pairOverTailscale(target)
+                }
                 dismiss()
             } catch let error as KuraError where error.needsCode && !needsCode {
                 needsCode = true

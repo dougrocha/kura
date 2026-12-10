@@ -169,13 +169,17 @@ impl Store {
             return Ok(());
         }
         layout.link_images_into(&with_suffix(&target, ".pictures")).await?;
+        self.finish_backup_with_database_copy(&target).await
+    }
+
+    async fn finish_backup_with_database_copy(&self, target: &Path) -> Result<()> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let partial = with_suffix(&target, format!(".{}-{n}.partial", std::process::id()));
+        let partial = with_suffix(target, format!(".{}-{n}.partial", std::process::id()));
         let text = partial.to_str().ok_or_else(|| internal("backing up", "the database path isn't UTF-8"))?.to_owned();
         let made =
             sqlx::query("VACUUM INTO ?").bind(text).execute(&self.pool).await.internal("backing up the database");
-        let linked = made.and_then(|_| match std::fs::hard_link(&partial, &target) {
+        let linked = made.and_then(|_| match std::fs::hard_link(&partial, target) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(internal("backing up the database", e)),
             _ => Ok(()),
         });
@@ -219,7 +223,7 @@ impl Store {
     }
 
     fn wrap(&self, tx: Transaction<'static, Sqlite>) -> Tx {
-        Tx { tx, notifier: self.notifier.clone(), marks: self.marks.clone(), last_local: None }
+        Tx { tx, notifier: self.notifier.clone(), marks: self.marks.clone(), mark_on_commit: None }
     }
 
     pub(crate) async fn changes_after(&self, after: u64, limit: i64) -> Result<ChangeBatch> {
@@ -298,7 +302,7 @@ pub(crate) struct Tx {
     tx: Transaction<'static, Sqlite>,
     notifier: Notifier,
     marks: Marks,
-    last_local: Option<(ReplicaId, u64)>,
+    mark_on_commit: Option<(ReplicaId, u64)>,
 }
 
 impl Tx {
@@ -450,12 +454,12 @@ impl Tx {
     }
 
     pub(crate) fn note_local(&mut self, replica: ReplicaId, seq: u64) {
-        self.last_local = Some((replica, seq));
+        self.mark_on_commit = Some((replica, seq));
     }
 
     pub(crate) async fn commit(self) -> Result<()> {
         self.tx.commit().await.internal("committing")?;
-        if let Some((replica, seq)) = self.last_local {
+        if let Some((replica, seq)) = self.mark_on_commit {
             self.marks.raise(replica, seq);
         }
         self.notifier.notify();

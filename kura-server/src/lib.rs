@@ -77,7 +77,7 @@ pub struct ServeArgs {
     pub sync_bind: SocketAddr,
 
     /// Seconds between pulls from paired devices, with `--sync`.
-    #[arg(long, hide = true, default_value_t = sync::DEFAULT_EVERY.as_secs(), value_parser = clap::value_parser!(u64).range(1..), requires = "sync")]
+    #[arg(long, hide = true, default_value_t = sync::DEFAULT_PULL_INTERVAL.as_secs(), value_parser = clap::value_parser!(u64).range(1..), requires = "sync")]
     pub sync_every: u64,
 
     #[arg(long, hide = true)]
@@ -159,7 +159,7 @@ pub async fn run(
     let serving = async {
         tokio::select! {
             served = axum::serve(listener, app).into_future() => served,
-            () = stdin_closed(args.exit_with_stdin) => Ok(()),
+            () = stdin_closed(), if args.exit_with_stdin => Ok(()),
         }
     };
     let served = match &mut syncing {
@@ -170,12 +170,8 @@ pub async fn run(
     Ok(served?)
 }
 
-async fn stdin_closed(watch: bool) {
-    if watch {
-        let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
-    } else {
-        std::future::pending().await
-    }
+async fn stdin_closed() {
+    let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut tokio::io::sink()).await;
 }
 
 async fn report(syncing: &mut sync::Syncing) {

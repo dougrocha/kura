@@ -310,3 +310,21 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+#[tokio::test]
+async fn a_refused_or_no_op_rename_writes_no_op() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let cat = add(&lib, 1, "cat", &[]).await;
+    let _ = add(&lib, 2, "dog", &[]).await;
+    let before = lib.sync_status().await.unwrap().vector;
+
+    let same = lib.rename(cat.hash(), name("cat")).await.unwrap();
+    assert!(!same.changed);
+    let taken = lib.rename(cat.hash(), name("dog")).await;
+    assert!(matches!(taken, Err(kura_core::Error::NameTaken(_))), "{taken:?}");
+    assert_eq!(lib.sync_status().await.unwrap().vector, before);
+
+    assert!(lib.rename(cat.hash(), name("kitty")).await.unwrap().changed);
+    assert_ne!(lib.sync_status().await.unwrap().vector, before, "a real rename does write one");
+}

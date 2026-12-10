@@ -20,7 +20,7 @@ pub(crate) struct Projected {
 pub(crate) async fn project(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc: &ImageDoc) -> Result<Projected> {
     let current = row(tx, hash).await?;
     let view = match doc.view() {
-        Some(view) if current.is_some() || has_file(layout, hash, &view.fixed.extension).await => Some(view),
+        Some(view) if current.is_some() || has_file(layout, hash, view.fixed.extension.as_str()).await => Some(view),
         _ => None,
     };
     let mut out = Projected::default();
@@ -40,19 +40,20 @@ pub(crate) async fn project(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc:
             tx.record(ChangeKind::Deleted, hash, Some(name.as_str())).await?;
             out.changed = true;
             out.dropped.push((hash.clone(), image.extension));
-            settle(tx, layout, groups, None).await?;
+            settle_name_clashes(tx, layout, groups, None).await?;
         }
         return Ok(out);
     };
     groups.push(view.name.value().clone());
 
     let Some(image) = current else {
-        tx.insert_image(hash, &ImageName::parked(hash), &view.fixed.extension, Some(view.fixed.created_at)).await?;
+        tx.insert_image(hash, &ImageName::parked(hash), view.fixed.extension.as_str(), Some(view.fixed.created_at))
+            .await?;
         for tag in &view.tags {
             tx.insert_tag(hash, tag).await?;
         }
         sync_captions(tx, hash, view.ocr, view.manual, false).await?;
-        settle(tx, layout, groups, Some(hash)).await?;
+        settle_name_clashes(tx, layout, groups, Some(hash)).await?;
         let name = row(tx, hash).await?.map(|i| i.name).ok_or_else(|| internal("adding", "the new row vanished"))?;
         tx.record(ChangeKind::Added, hash, Some(name.as_str())).await?;
         out.changed = true;
@@ -74,7 +75,7 @@ pub(crate) async fn project(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc:
         out.changed = true;
     }
     out.changed |= sync_captions(tx, hash, view.ocr, view.manual, true).await?;
-    out.changed |= settle(tx, layout, groups, None).await?;
+    out.changed |= settle_name_clashes(tx, layout, groups, None).await?;
     Ok(out)
 }
 
@@ -123,7 +124,12 @@ async fn sync_captions(
 
 const MAX_SETTLES: usize = 10_000;
 
-async fn settle(tx: &mut Tx, layout: &Layout, mut queue: Vec<ImageName>, quiet: Option<&ImageHash>) -> Result<bool> {
+async fn settle_name_clashes(
+    tx: &mut Tx,
+    layout: &Layout,
+    mut queue: Vec<ImageName>,
+    quiet: Option<&ImageHash>,
+) -> Result<bool> {
     let mut done = BTreeSet::new();
     let mut before: BTreeMap<ImageHash, ImageName> = BTreeMap::new();
     for _ in 0..MAX_SETTLES {
@@ -184,7 +190,7 @@ async fn shown_names(tx: &mut Tx, layout: &Layout, group: &ImageName) -> Result<
             claimants.push((hash, name));
         }
     }
-    claimants.sort_by(|(a, an), (b, bn)| (bn.stamp(), b).cmp(&(an.stamp(), a)));
+    let claimants = rank_claimants(claimants);
     let losers: Vec<ImageHash> = claimants.iter().skip(1).map(|(hash, _)| hash.clone()).collect();
     let mut out = Vec::with_capacity(claimants.len());
     for (i, (hash, name)) in claimants.iter().enumerate() {
@@ -193,6 +199,11 @@ async fn shown_names(tx: &mut Tx, layout: &Layout, group: &ImageName) -> Result<
         out.push((hash.clone(), shown));
     }
     Ok(out)
+}
+
+fn rank_claimants(mut claimants: Vec<(ImageHash, Lww<ImageName>)>) -> Vec<(ImageHash, Lww<ImageName>)> {
+    claimants.sort_by(|(a, an), (b, bn)| (bn.stamp(), b).cmp(&(an.stamp(), a)));
+    claimants
 }
 
 async fn suffixed(
@@ -234,5 +245,5 @@ async fn asked_for(tx: &mut Tx, layout: &Layout, name: &ImageName) -> Result<boo
 
 async fn visible(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc: &ImageDoc) -> Result<bool> {
     let Some(view) = doc.view() else { return Ok(false) };
-    Ok(row(tx, hash).await?.is_some() || has_file(layout, hash, &view.fixed.extension).await)
+    Ok(row(tx, hash).await?.is_some() || has_file(layout, hash, view.fixed.extension.as_str()).await)
 }

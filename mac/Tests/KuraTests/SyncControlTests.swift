@@ -22,10 +22,10 @@ struct SyncControlTests {
     @Test func readsTheAnswerFromARealSocket() async throws {
         let path = "/tmp/kura-sync-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
         defer { unlink(path) }
-        let server = try UnixServer(path: path, reply: answer("200 OK", "{\"name\":\"mac\",\"fingerprint\":\"ab\",\"short\":\"ab\"}"))
+        let server = try UnixServer(path: path, reply: answer("200 OK", "{\"name\":\"mac\",\"fingerprint\":\"ab\",\"short\":\"ab\",\"port\":7879,\"tailscale\":{\"enabled\":false,\"off\":\"not running\"}}"))
         defer { server.close() }
         let device = try await SyncControl(socket: path).device()
-        #expect(device == SyncDevice(name: "mac", fingerprint: "ab", short: "ab"))
+        #expect(device.name == "mac" && device.port == 7879)
 
         let cut = try UnixServer(path: path + "2", reply: String(answer("200 OK", "{}").dropLast()))
         defer { cut.close(); unlink(path + "2") }
@@ -33,7 +33,7 @@ struct SyncControlTests {
     }
 }
 
-private final class UnixServer: @unchecked Sendable {
+private final class UnixServer: Sendable {
     private let descriptor: Int32
 
     init(path: String, reply: String) throws {

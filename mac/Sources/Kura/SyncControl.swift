@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 enum SyncStatus: Equatable, Sendable {
     case unknown
@@ -35,12 +36,18 @@ struct ServerReady: Decodable, Equatable, Sendable {
     }
 }
 
-struct SyncDevice: Decodable, Equatable, Sendable {
+struct DeviceIdentity: Decodable, Equatable, Sendable {
     let name: String
     let fingerprint: String
     let short: String
-    var port: Int? = nil
-    var tailscale: TailscaleStatus? = nil
+}
+
+struct ThisDevice: Decodable, Equatable, Sendable {
+    let name: String
+    let fingerprint: String
+    let short: String
+    let port: Int
+    let tailscale: TailscaleStatus
 }
 
 struct TailscaleStatus: Decodable, Equatable, Sendable {
@@ -82,6 +89,8 @@ struct TailscaleStatus: Decodable, Equatable, Sendable {
 }
 
 struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
+    enum Trust: String, Decodable, Sendable { case code, tailnet }
+
     let name: String
     let fingerprint: String
     let short: String
@@ -89,12 +98,12 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let address: String?
     let lastSynced: Date?
     let lastError: String?
-    let trust: [String]
+    let trust: [Trust]
     let blocked: Bool
 
     var id: String { fingerprint }
-    var viaTailscale: Bool { trust.contains("tailnet") }
-    var viaCode: Bool { trust.contains("code") }
+    var viaTailscale: Bool { trust.contains(.tailnet) }
+    var viaCode: Bool { trust.contains(.code) }
     var isSyncing: Bool { !blocked && !trust.isEmpty }
     var isFailing: Bool { isSyncing && lastError != nil }
 
@@ -166,7 +175,7 @@ struct SyncControl: Sendable {
     let socket: String
     var timeout: TimeInterval = 15
 
-    func device() async throws -> SyncDevice {
+    func device() async throws -> ThisDevice {
         try await send("GET", "/sync/device")
     }
 
@@ -182,11 +191,15 @@ struct SyncControl: Sendable {
         try await send("POST", "/sync/pairing")
     }
 
-    func setTailscale(_ enabled: Bool) async throws -> SyncDevice {
+    func setTailscale(_ enabled: Bool) async throws -> ThisDevice {
         try await send("PUT", "/sync/settings", body: ["tailscale": enabled])
     }
 
-    func pair(address: String, code: String? = nil) async throws -> SyncDevice {
+    func pairOverTailscale(address: String) async throws -> DeviceIdentity {
+        try await send("POST", "/sync/pair", body: PairRequest(address: address, code: nil))
+    }
+
+    func pair(address: String, code: String) async throws -> DeviceIdentity {
         try await send("POST", "/sync/pair", body: PairRequest(address: address, code: code))
     }
 
@@ -195,8 +208,11 @@ struct SyncControl: Sendable {
         if response.status != 404 { try KuraClient.check(response.body, status: response.status) }
     }
 
+    private static let serverRoundWait: TimeInterval = 30
+    private static let syncNowTimeout = serverRoundWait + 5
+
     func syncNow() async throws -> [DeviceRow] {
-        try await SyncControl(socket: socket, timeout: 35).send("POST", "/sync/now", as: Rows.self).paired
+        try await SyncControl(socket: socket, timeout: Self.syncNowTimeout).send("POST", "/sync/now", as: Rows.self).paired
     }
 
     private struct Rows: Decodable { let paired: [DeviceRow] }
@@ -232,12 +248,16 @@ struct SyncControl: Sendable {
     }
 }
 
-private final class Exchange: @unchecked Sendable {
+private final class Exchange: Sendable {
+    private struct State {
+        var received = Data()
+        var continuation: CheckedContinuation<HTTPResponse, Error>?
+    }
+
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "kura.sync-control")
     private let timeout: TimeInterval
-    private var received = Data()
-    private var continuation: CheckedContinuation<HTTPResponse, Error>?
+    private let state = Mutex(State())
 
     init(socket: String, timeout: TimeInterval) {
         connection = NWConnection(to: .unix(path: socket), using: .tcp)
@@ -248,7 +268,7 @@ private final class Exchange: @unchecked Sendable {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async {
-                    self.continuation = continuation
+                    self.state.withLock { $0.continuation = continuation }
                     self.connection.stateUpdateHandler = { state in self.changed(to: state, request: request) }
                     self.connection.start(queue: self.queue)
                     self.queue.asyncAfter(deadline: .now() + self.timeout) {
@@ -278,13 +298,16 @@ private final class Exchange: @unchecked Sendable {
 
     private func receive() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
-            if let data { self.received.append(data) }
+            let received = self.state.withLock { state in
+                if let data { state.received.append(data) }
+                return state.received
+            }
             if let error {
                 self.finish(.failure(error))
                 return
             }
             do {
-                if let response = try HTTPResponse.parse(self.received) {
+                if let response = try HTTPResponse.parse(received) {
                     self.finish(.success(response))
                 } else if complete {
                     self.finish(.failure(KuraError(code: "bad_response", message: "The sync server hung up before it finished answering.")))
@@ -298,8 +321,7 @@ private final class Exchange: @unchecked Sendable {
     }
 
     private func finish(_ result: Result<HTTPResponse, Error>) {
-        guard let continuation else { return }
-        self.continuation = nil
+        guard let continuation = state.withLock({ state in state.continuation.take() }) else { return }
         connection.cancel()
         continuation.resume(with: result)
     }

@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use kura_core::{
-    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Peer, PullReply, Source, Timestamp, VersionVector,
+    Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Source, Timestamp,
+    VersionVector,
 };
 use serde_json::{Value, json};
 
@@ -134,4 +135,101 @@ async fn odd_created_at_values_are_survived() {
     for reply in years {
         let _ = b.pull_from(&Liar { inner: &a, hello: keep, reply }).await;
     }
+}
+
+async fn open_trimming(root: &Path) -> Library {
+    let limits = Limits { keep_ops: 0, ..Limits::default() };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
+
+async fn trimmed_with_one_image(tmp: &Path) -> Library {
+    let (mine, other) = (open_trimming(&tmp.join("trimmed")).await, open(&tmp.join("other")).await);
+    let _ = add(&mine, 5, "cat").await;
+    other.pull_from(&mine).await.unwrap();
+    mine.pull_from(&other).await.unwrap();
+    assert_eq!(mine.sync_status().await.unwrap().ops_held, 0, "trimmed, so a new device gets a snapshot");
+    mine
+}
+
+#[tokio::test]
+async fn a_snapshot_doc_with_a_stamp_ahead_of_the_snapshots_vector_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = trimmed_with_one_image(tmp.path()).await;
+    let mine = open(&tmp.path().join("mine")).await;
+
+    let honest = Liar { inner: &theirs, hello: keep, reply: keep };
+    assert!(mine.pull_from(&honest).await.unwrap().snapshot, "the unbumped snapshot is taken");
+
+    let mine = open(&tmp.path().join("fresh")).await;
+    let liar = Liar {
+        inner: &theirs,
+        hello: keep,
+        reply: |reply| {
+            let Some(snapshot) = reply.get_mut("snapshot") else { return };
+            let stamp = &mut snapshot["docs"][0][1]["name"]["stamp"];
+            let (wall, rest) = stamp.as_str().and_then(|s| s.split_once('.')).expect("a stamp is wall.counter.replica");
+            let wall = u64::from_str_radix(wall, 16).unwrap();
+            *stamp = json!(format!("{:016x}.{rest}", wall + 1));
+        },
+    };
+    let err = mine.pull_from(&liar).await.unwrap_err();
+    assert!(err.to_string().contains("newer than"), "{err}");
+    assert!(names(&mine).await.is_empty());
+}
+
+fn unknown_kind(reply: &mut Value) {
+    ops(reply)[0]["body"] = json!({"kind": "sparkle", "image": "x"});
+}
+
+#[tokio::test]
+async fn an_op_of_an_unknown_kind_is_stored_and_passed_on_but_not_applied() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = open(&tmp.path().join("theirs")).await;
+    let _ = add(&theirs, 6, "cat").await;
+    let (mine, third) = (open(&tmp.path().join("mine")).await, open(&tmp.path().join("third")).await);
+
+    let report = mine.pull_from(&Liar { inner: &theirs, hello: keep, reply: unknown_kind }).await.unwrap();
+    assert_eq!((report.applied, report.skipped), (0, 1));
+    assert!(names(&mine).await.is_empty(), "not applied");
+    assert_eq!(mine.sync_status().await.unwrap().ops_held, 1, "stored");
+
+    let report = third.pull_from(&mine).await.unwrap();
+    assert_eq!((report.applied, report.skipped), (0, 1), "passed on");
+    assert_eq!(third.sync_status().await.unwrap().vector, mine.sync_status().await.unwrap().vector);
+}
+
+#[tokio::test]
+async fn an_op_body_over_the_size_limit_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let theirs = open(&tmp.path().join("theirs")).await;
+    let _ = add(&theirs, 6, "cat").await;
+    let mine = open(&tmp.path().join("mine")).await;
+    let liar = Liar {
+        inner: &theirs,
+        hello: keep,
+        reply: |reply| ops(reply)[0]["body"] = json!({"kind": "sparkle", "padding": "x".repeat(64 * 1024)}),
+    };
+    let err = mine.pull_from(&liar).await.unwrap_err();
+    assert!(err.to_string().contains("is larger than"), "{err}");
+    assert_eq!(mine.sync_status().await.unwrap().ops_held, 0, "nothing was stored");
+}
+
+#[tokio::test]
+async fn serving_a_pull_works_while_another_connection_holds_the_write_lock() {
+    use sqlx::{Connection, SqliteConnection};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let _ = add(&lib, 6, "cat").await;
+
+    let db = format!("sqlite://{}", tmp.path().join("lib/data/kura.db").display());
+    let mut writer = SqliteConnection::connect(&db).await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut writer).await.unwrap();
+
+    let serve = async { lib.sync_pull(&VersionVector::default(), None).await.unwrap() };
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(3), serve)
+        .await
+        .expect("serving a pull waited for the write lock");
+    assert!(matches!(reply, PullReply::Ops { ref ops, .. } if ops.len() == 1));
+    sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
 }

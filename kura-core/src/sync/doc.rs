@@ -40,15 +40,38 @@ impl CaptionValue {
     }
 }
 
-fn valid_extension(extension: &str) -> bool {
-    MediaType::from_extension(extension).is_ok()
-        || (1..=8).contains(&extension.len()) && extension.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub(crate) struct SafeExtension(String);
+
+impl SafeExtension {
+    pub(crate) fn parse(extension: &str) -> Option<Self> {
+        let safe = MediaType::from_extension(extension).is_ok()
+            || (1..=8).contains(&extension.len())
+                && extension.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        safe.then(|| Self(extension.to_owned()))
+    }
+
+    pub(crate) fn of(media_type: MediaType) -> Self {
+        Self(media_type.extension().to_owned())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for SafeExtension {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        Self::parse(&raw).ok_or_else(|| serde::de::Error::custom(format!("'{raw}' isn't a safe file extension")))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Fixed {
     pub(crate) created_at: Timestamp,
-    pub(crate) extension: String,
+    pub(crate) extension: SafeExtension,
 }
 
 impl Merge for Fixed {
@@ -163,18 +186,17 @@ impl ImageDoc {
     }
 
     pub(crate) fn is_valid(&self) -> bool {
-        let fixed = self.fixed.as_ref().is_none_or(|f| valid_extension(&f.extension));
         let caption = |source, field: &Option<Lww<Option<CaptionValue>>>| {
             field.as_ref().and_then(|c| c.value().as_ref()).is_none_or(|v| v.is_valid(source))
         };
-        fixed && caption(CaptionSource::Ocr, &self.ocr) && caption(CaptionSource::Manual, &self.manual)
+        caption(CaptionSource::Ocr, &self.ocr) && caption(CaptionSource::Manual, &self.manual)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Edit {
-    Add { image: ImageHash, name: ImageName, extension: String, created_at: Timestamp, tags: Vec<Tag> },
+    Add { image: ImageHash, name: ImageName, extension: SafeExtension, created_at: Timestamp, tags: Vec<Tag> },
     Delete { image: ImageHash },
     Rename { image: ImageHash, name: ImageName },
     Tag { image: ImageHash, tag: Tag, present: bool },
@@ -194,7 +216,6 @@ impl Edit {
 
     pub(crate) fn is_valid(&self) -> bool {
         match self {
-            Self::Add { extension, .. } => valid_extension(extension),
             Self::Caption { source, value: Some(value), .. } => value.is_valid(*source),
             _ => true,
         }
@@ -258,7 +279,7 @@ mod tests {
         Edit::Add {
             image: hash(),
             name: ImageName::parse(name).unwrap(),
-            extension: "png".into(),
+            extension: SafeExtension::parse("png").unwrap(),
             created_at: Timestamp::from_second(i64::try_from(at).unwrap()).unwrap(),
             tags: vec![Tag::parse("funny").unwrap()],
         }

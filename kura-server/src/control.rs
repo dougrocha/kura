@@ -23,7 +23,7 @@ use std::{collections::HashSet, path::Path as FsPath, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::{State, rejection::JsonRejection},
+    extract::State,
     http::StatusCode,
     routing::{delete, get, post, put},
 };
@@ -35,7 +35,7 @@ use crate::{
     device::{self, Blocked, Fingerprint, PairedDevice},
     discover,
     error::{ApiError, ApiResult, blocking},
-    extract::{self, Path},
+    extract::{self, BadRequestJson, Path},
     pair::{self, Code, OpenedWindow},
     sync::{Context, RoundNotDone, Seen, SyncStatus},
     tailnet::Tailnet,
@@ -104,7 +104,7 @@ pub enum TailscaleState {
 }
 
 async fn tailscale_view(ctx: &Context) -> TailscaleView {
-    let enabled = ctx.link.is_enabled().await;
+    let enabled = ctx.link.enabled_off_thread().await;
     let state = match ctx.link.status().await {
         Tailnet::Running { me, login, .. } => TailscaleState::SignedIn {
             address: format!("{}:{}", me.name, ctx.status.port()),
@@ -149,7 +149,7 @@ pub struct Rows {
 async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     let device = ctx.device.clone();
     let (paired, blocked) = blocking(move || Ok::<_, Error>((device.paired.list()?, device.blocked.list()?))).await?;
-    Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.is_enabled().await) }))
+    Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.enabled_off_thread().await) }))
 }
 
 /// Every device `status` knows, for `GET /sync/devices` and `kura sync devices`:
@@ -256,9 +256,8 @@ struct PairRequest {
 
 async fn pair_with(
     State(ctx): State<Arc<Context>>,
-    body: Result<Json<PairRequest>, JsonRejection>,
+    BadRequestJson(body): BadRequestJson<PairRequest>,
 ) -> ApiResult<Json<Identity>> {
-    let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
     let address = body.address.trim();
     if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
         let them = pair::pair_with(address, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port())).await?;
@@ -284,9 +283,8 @@ struct Settings {
 
 async fn settings(
     State(ctx): State<Arc<Context>>,
-    body: Result<Json<Settings>, JsonRejection>,
+    BadRequestJson(body): BadRequestJson<Settings>,
 ) -> ApiResult<Json<ThisDevice>> {
-    let Json(body) = body.map_err(|e| ApiError::request(StatusCode::BAD_REQUEST, "invalid_request", e.body_text()))?;
     ctx.link
         .set_enabled(body.tailscale)
         .map_err(|e| ApiError::request(StatusCode::INTERNAL_SERVER_ERROR, "config_unavailable", e.to_string()))?;
@@ -348,4 +346,60 @@ pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
     }
     let body = if body.is_empty() { &b"null"[..] } else { &body };
     serde_json::from_slice(body).map(Some).map_err(|e| unreachable(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tailnet::NodeId;
+
+    fn fp(n: u8) -> Fingerprint {
+        format!("{n:02x}").repeat(32).parse().unwrap()
+    }
+
+    #[test]
+    fn a_device_is_listed_with_how_it_is_trusted_and_a_removed_one_is_listed_as_blocked() {
+        let status = SyncStatus::default();
+        let seen = |n: u8| Seen {
+            node: NodeId(format!("node{n}")),
+            name: format!("tailnet{n}"),
+            address: format!("100.64.0.{n}:7879"),
+        };
+        for n in 1..=3 {
+            status.reached_over_tailnet(fp(n), seen(n));
+        }
+        let paired = [PairedDevice {
+            fingerprint: fp(1),
+            name: "paired".into(),
+            paired_at: Timestamp::UNIX_EPOCH,
+            address: None,
+        }];
+        let removed_node = Blocked {
+            fingerprint: fp(9),
+            node: Some(NodeId("node3".into())),
+            name: "removed".into(),
+            at: Timestamp::UNIX_EPOCH,
+        };
+        let listed = |tailscale| {
+            let rows = rows(&paired, std::slice::from_ref(&removed_node), &status, tailscale);
+            rows.into_iter().map(|row| (row.who.name, row.trust, row.blocked)).collect::<Vec<_>>()
+        };
+        let strings = |trust: &[&str]| trust.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            listed(true),
+            [
+                ("paired".to_owned(), strings(&["code", "tailnet"]), false),
+                ("tailnet2".to_owned(), strings(&["tailnet"]), false),
+                ("removed".to_owned(), strings(&[]), true),
+            ]
+        );
+        assert_eq!(
+            listed(false),
+            [
+                ("paired".to_owned(), strings(&["code"]), false),
+                ("tailnet2".to_owned(), strings(&[]), false),
+                ("removed".to_owned(), strings(&[]), true),
+            ]
+        );
+    }
 }

@@ -22,7 +22,7 @@ use crate::{
         files::{Layout, LockGuard},
         upgrade,
     },
-    sync::{CaptionValue, Edit, Marks, record_local},
+    sync::{CaptionValue, Edit, Marks, SafeExtension, record_local},
     thumbs::{ThumbSize, Thumbnail, Thumbs},
 };
 
@@ -57,7 +57,7 @@ impl LibraryPaths {
         })
     }
 
-    fn for_current_user_under(root: impl AsRef<Path>) -> Result<Self> {
+    fn under_with_machine_state(root: impl AsRef<Path>) -> Result<Self> {
         let project = ProjectDirs::from("com", "", APP_NAME)
             .ok_or_else(|| Error::Setup("can't find the app data folder".into()))?;
         Ok(Self { marks: marks_dir(&project), device: device_dir(&project), ..Self::under(root) })
@@ -79,8 +79,9 @@ impl LibraryPaths {
     /// devices it paired with, and its restore marks) in place of the user's
     /// state folder, so one machine can act as two devices.
     pub fn resolve(library: Option<&Path>, state: Option<&Path>, config: &crate::Config) -> Result<Self> {
-        let paths =
-            library.or(config.library.as_deref()).map_or_else(Self::for_current_user, Self::for_current_user_under)?;
+        let paths = library
+            .or(config.library.as_deref())
+            .map_or_else(Self::for_current_user, Self::under_with_machine_state)?;
         Ok(match state {
             Some(state) => Self { marks: state.join("sync-marks"), device: state.join("device"), ..paths },
             None => paths,
@@ -92,7 +93,7 @@ impl LibraryPaths {
     /// the machine's sync identity and outlives any one library.
     pub async fn destroy(self) -> Result<()> {
         let _lock = if self.data.exists() { Some(LockGuard::exclusive(&self.data.join("kura.lock"))?) } else { None };
-        let replica = self.replica().await;
+        let replica = self.readable_replica().await;
         for dir in [&self.pictures, &self.cache, &self.data] {
             if dir.exists() {
                 std::fs::remove_dir_all(dir).internal("deleting library")?;
@@ -104,7 +105,7 @@ impl LibraryPaths {
         Ok(())
     }
 
-    async fn replica(&self) -> Option<ReplicaId> {
+    async fn readable_replica(&self) -> Option<ReplicaId> {
         let db = self.data.join("kura.db");
         if !db.exists() {
             return None;
@@ -305,7 +306,10 @@ impl Library {
                 edits.push(Edit::Caption { image: hash.clone(), source: CaptionSource::Manual, value: None });
             }
         }
-        edits.insert(0, Edit::Add { image: hash.clone(), name, extension: extension.to_owned(), created_at, tags });
+        edits.insert(
+            0,
+            Edit::Add { image: hash.clone(), name, extension: SafeExtension::of(staged.media_type), created_at, tags },
+        );
 
         self.inner.layout.promote_as(staged, extension).await?;
         if let Err(e) = self.commit_edits(tx, edits).await {

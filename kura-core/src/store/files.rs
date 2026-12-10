@@ -155,10 +155,10 @@ impl Layout {
                 let to = dir.join(from.file_name().expect("a picture path ends in its file name"));
                 match std::fs::hard_link(&from, &to) {
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    // Another filesystem can't hard-link: copy instead.
-                    Err(_) => {
+                    Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
                         std::fs::copy(&from, &to).internal("backing up the pictures")?;
                     }
+                    Err(e) => return Err(e).internal("backing up the pictures"),
                     Ok(()) => {}
                 }
             }

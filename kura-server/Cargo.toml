@@ -4,6 +4,9 @@ description = "HTTP API for a Kura library"
 version.workspace = true
 edition.workspace = true
 
+[lints.clippy]
+disallowed_methods = "deny"
+
 [dependencies]
 aws-lc-rs = { workspace = true }
 axum = { workspace = true }

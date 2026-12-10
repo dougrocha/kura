@@ -17,16 +17,18 @@ use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::{
     HttpPeer, SYNC_PORT, control,
-    device::{Device, Fingerprint, PairedDevice, clean_name},
+    device::{self, Device, Fingerprint, PairedDevice, clean_name},
     error::{ApiError, ApiResult, blocking},
     peer::host_and_port,
-    tailnet::{self, Link, NodeId, Tailnet},
+    tailnet::{self, Link, NodeId, Route, Tailnet},
     tls::{Caller, Pin},
 };
 
 const WINDOW: Duration = Duration::from_secs(120);
 const TRIES: u8 = 3;
 const MAX_PENDING: usize = 8;
+const CODE_SPACE: u32 = 1_000_000;
+const REJECTION_SAMPLING_LIMIT: u32 = u32::MAX / CODE_SPACE * CODE_SPACE;
 const SERVER_ID: &[u8] = b"kura pair server";
 const CLIENT_ID: &[u8] = b"kura pair client";
 
@@ -40,8 +42,8 @@ impl Code {
             let mut bytes = [0; 4];
             aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source works");
             let n = u32::from_be_bytes(bytes);
-            if n < 4_294_000_000 {
-                return Self(n % 1_000_000);
+            if n < REJECTION_SAMPLING_LIMIT {
+                return Self(n % CODE_SPACE);
             }
         }
     }
@@ -214,8 +216,7 @@ impl Pairing {
             paired_at: Timestamp::now(),
             address: Some(SocketAddr::new(caller.address.ip(), pending.port.unwrap_or(SYNC_PORT)).to_string()),
         };
-        self.0.device.blocked.lift_certificate(caller.fingerprint)?;
-        self.0.device.paired.add(device)?;
+        device::pair_by_code(&self.0.device.paired, &self.0.device.blocked, device)?;
         Ok(Confirm { proof: proof(&pending.key, Side::Server, &seen) })
     }
 }
@@ -304,11 +305,7 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
     let found =
         PairedDevice { fingerprint: them, name, paired_at: Timestamp::now(), address: Some(address.to_owned()) };
     let (paired, blocked, saved) = (device.paired.clone(), device.blocked.clone(), found.clone());
-    blocking(move || {
-        blocked.lift_certificate(saved.fingerprint)?;
-        paired.add(saved)
-    })
-    .await?;
+    blocking(move || device::pair_by_code(&paired, &blocked, saved)).await?;
     Ok(found)
 }
 
@@ -328,12 +325,14 @@ pub struct Found {
 /// `port` is the one to dial when the address names none.
 pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<Option<Found>> {
     let (host, named_port) = host_and_port(address)?;
-    if !link.is_enabled().await {
+    if !link.enabled_off_thread().await {
         return Ok(None);
     }
     let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(None) };
-    let Some(node) = tailnet::find_peer(&peers, &host).filter(|n| tailnet::is_mine(&me, n)) else { return Ok(None) };
-    let Some((remote, local)) = tailnet::route(&me, node, named_port.unwrap_or(port)) else { return Ok(None) };
+    let Some((node, Route { remote, local })) = tailnet::own_device(&me, &peers, &host, named_port.unwrap_or(port))
+    else {
+        return Ok(None);
+    };
 
     let (blocked, id) = (device.blocked.clone(), node.id.clone());
     blocking(move || blocked.lift_node(&id)).await?;
@@ -379,7 +378,7 @@ mod tests {
         let caller = |n: u8| Caller {
             fingerprint: format!("{n:02x}").repeat(32).parse().unwrap(),
             address: "10.0.0.2:5000".parse().unwrap(),
-            node: None,
+            vouched: None,
         };
         let (real, other) = (caller(1), caller(2));
 
