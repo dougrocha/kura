@@ -23,7 +23,7 @@ serve:
 
 # Serve, restarting on every code change (dev)
 watch:
-    cargo watch -q -c -w src -w kura-core -w kura-server -w hako -x 'run -q --bin kura -- {{library_flag}} serve --bind {{bind}}'
+    cargo watch -q -c -w src -w kura-core -w kura-server -x 'run -q --bin kura -- {{library_flag}} serve --bind {{bind}}'
 
 # Browse the library in the terminal
 tui:

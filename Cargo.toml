@@ -1,17 +1,17 @@
 [workspace]
-members = [".", "hako", "hako/http", "kura-core", "kura-server"]
+members = [".", "kura-core", "kura-server"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-hako = { path = "hako", default-features = false }
+hako = { git = "ssh://git@github.com/dougrocha/hako.git", rev = "3346fe1", default-features = false }
 kura-core = { path = "kura-core" }
 kura-server = { path = "kura-server" }
 mdns-sd = "0.22.1"
 # Replication core: clocks, op logs, merge types. Lives in the scuttle-db repo.
-scuttle-sync = { path = "../scuttle-db/scuttle-sync" }
+scuttle-sync = { git = "https://github.com/dougrocha/scuttle-db", rev = "a839062" }
 
 aws-lc-rs = "1.19.0"
 axum = "0.8"
