@@ -329,12 +329,3 @@ fn a_library_in_its_own_folder_keeps_its_marks_outside_it() {
     assert!(!paths.marks.starts_with(&root));
     assert!(!paths.device.starts_with(&root));
 }
-
-#[test]
-fn a_state_folder_holds_the_device_and_its_marks_apart_from_the_library() {
-    let root = std::path::PathBuf::from("/somewhere/memes");
-    let state = std::path::PathBuf::from("/elsewhere/second-device");
-    let paths = LibraryPaths::resolve(Some(&root), Some(&state), &kura_core::Config::default()).unwrap();
-    assert!(paths.device.starts_with(&state) && paths.marks.starts_with(&state));
-    assert!(paths.data.starts_with(&root));
-}

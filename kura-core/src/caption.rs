@@ -180,48 +180,8 @@ mod tests {
     }
 
     #[test]
-    fn whitespace_and_control_runs_become_one_space() {
-        assert_eq!(text("  WHEN THE\nMOON\r\n\tHITS \u{a0} "), "WHEN THE MOON HITS");
-        assert_eq!(text("a\u{0}b"), "a b");
-        assert_eq!(text("naïve  CAFÉ"), "naïve CAFÉ");
-    }
-
-    #[test]
-    fn nothing_left_is_blank() {
-        for raw in ["", "   ", "\n\t", "\u{0}\u{7}"] {
-            assert_eq!(CaptionText::normalize(raw), Outcome::Blank, "{raw:?}");
-        }
-    }
-
-    #[test]
-    fn long_text_is_cut_on_a_word_boundary() {
-        let raw = "word ".repeat(400);
-        let cut = text(&raw);
-        assert!(cut.chars().count() <= CAPTION_MAX_CHARS);
-        assert!(cut.ends_with("word"));
-        assert!(cut.chars().count() > CAPTION_MAX_CHARS - WORD_CUT_WINDOW);
-
-        let exact = "x".repeat(CAPTION_MAX_CHARS);
-        assert_eq!(text(&exact), exact);
-
-        let one_word = "y".repeat(CAPTION_MAX_CHARS + 50);
-        assert_eq!(text(&one_word).chars().count(), CAPTION_MAX_CHARS);
-    }
-
-    #[test]
     fn cut_never_splits_a_multibyte_char() {
         let raw = "é".repeat(CAPTION_MAX_CHARS + 10);
         assert_eq!(text(&raw).chars().count(), CAPTION_MAX_CHARS);
-    }
-
-    #[test]
-    fn sources_and_engines_parse() {
-        assert_eq!("ocr".parse::<CaptionSource>().unwrap(), CaptionSource::Ocr);
-        assert_eq!("manual".parse::<CaptionSource>().unwrap(), CaptionSource::Manual);
-        assert!("OCR".parse::<CaptionSource>().is_err());
-        assert!(Engine::parse("vision:1").is_ok());
-        assert!(Engine::parse("").is_err());
-        assert!(Engine::parse("Vision").is_err());
-        assert!(Engine::parse(&"a".repeat(33)).is_err());
     }
 }

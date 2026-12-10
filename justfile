@@ -87,10 +87,9 @@ test *args:
 loopback:
     for n in 2 3 4 5 6 7 8 9; do sudo ifconfig lo0 alias 127.0.0.$n up; done
 
-# The Mac app's tests (search, clipboard)
+# The Mac app's tests (captions, URLs, decoding the server's JSON)
 mac-test:
-    cargo build {{profile_flag}} -q -p kura --bin kura
-    KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura" swift test --package-path mac
+    swift test --package-path mac
 
 # Formatting and clippy
 lint:

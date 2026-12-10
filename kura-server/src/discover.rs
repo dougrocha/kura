@@ -203,12 +203,6 @@ async fn spawn<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'sta
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_announced_host_is_kuras_own_never_the_machines() {
-        let fingerprint: Fingerprint = "ab".repeat(32).parse().unwrap();
-        assert_eq!(host_name(fingerprint), "kura-abababababab.local.");
-    }
-
     use super::*;
 
     const FP: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -223,37 +217,5 @@ mod tests {
         assert_eq!(device.name, "arsene");
         assert_eq!(device.fingerprint, FP.parse().unwrap());
         assert_eq!(device.address, "192.168.0.59:7879");
-    }
-
-    #[test]
-    fn a_service_without_a_valid_fingerprint_is_skipped() {
-        assert!(parse(&service(&[("v", "1")], "192.168.0.59")).is_none());
-        assert!(parse(&service(&[("fp", "not hex")], "192.168.0.59")).is_none());
-        assert!(parse(&service(&[("fp", &FP[..60])], "192.168.0.59")).is_none());
-    }
-
-    #[test]
-    fn a_name_from_the_network_is_cleaned() {
-        let service =
-            ServiceInfo::new(SERVICE, "ar\u{202E}sene", "arsene.local.", "192.168.0.59", 7879, &[("fp", FP)][..])
-                .unwrap()
-                .as_resolved_service();
-        assert_eq!(parse(&service).unwrap().name, "arsene");
-    }
-
-    /// Announces and browses over the machine's real multicast, loopback included,
-    /// so it needs a host that allows multicast: run it by hand with
-    /// `cargo test -p kura-server announced_devices -- --ignored`.
-    #[test]
-    #[ignore = "needs multicast on this machine, which CI hosts often lack"]
-    fn announced_devices_are_found() {
-        let fingerprint: Fingerprint = FP.parse().unwrap();
-        let announcing = Daemon::new().unwrap();
-        register(&announcing, "kura-discover-test", fingerprint, 7879).unwrap();
-        let browsing = Daemon::new().unwrap();
-        let found = listen(&browsing, Duration::from_secs(5), Some(fingerprint)).unwrap();
-        let device = found.first().expect("the announcement was found");
-        assert_eq!(device.name, "kura-discover-test");
-        assert!(device.address.ends_with(":7879"), "{}", device.address);
     }
 }

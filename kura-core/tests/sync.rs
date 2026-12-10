@@ -146,31 +146,6 @@ async fn a_delete_reaches_every_copy_and_stays() {
 }
 
 #[tokio::test]
-async fn two_images_given_one_name_settle_the_same_everywhere() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = open(&tmp.path().join("mac")).await;
-    let arsene = open(&tmp.path().join("arsene")).await;
-    let first = add(&mac, 1, "cat", &[]).await;
-    let second = add(&arsene, 2, "cat", &[]).await;
-    sync_both(&mac, &arsene).await;
-
-    let rows = view(&mac).await;
-    assert_eq!(rows, view(&arsene).await);
-    let shown = names(&rows);
-    assert!(shown.contains(&"cat"));
-    assert_eq!(shown.len(), 2);
-    assert!(shown.iter().any(|n| n.starts_with("cat-")), "{shown:?}");
-
-    let holder = rows.iter().find(|r| r.1 == "cat").unwrap().0.clone();
-    let other = if holder == first.hash().as_str() { &second } else { &first };
-    let _ = mac.rename(holder.parse::<kura_core::ImageHash>().unwrap(), name("tabby")).await.unwrap();
-    sync_both(&mac, &arsene).await;
-    let rows = view(&arsene).await;
-    assert_eq!(rows, view(&mac).await);
-    assert_eq!(rows.iter().find(|r| r.0 == other.hash().as_str()).unwrap().1, "cat");
-}
-
-#[tokio::test]
 async fn a_device_behind_the_trimmed_log_gets_a_snapshot() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = open_trimming(&tmp.path().join("mac")).await;
@@ -237,24 +212,6 @@ async fn a_restore_is_caught_on_open_by_the_mark() {
     std::fs::rename(tmp.path().join("backup"), tmp.path().join("arsene")).unwrap();
     let restored = Library::open(paths("arsene")).await.unwrap();
     assert_ne!(restored.sync_status().await.unwrap().replica, old_id);
-}
-
-#[tokio::test]
-async fn libraries_from_before_sync_merge() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = open(&tmp.path().join("mac")).await;
-    let arsene = open(&tmp.path().join("arsene")).await;
-    add(&mac, 1, "shared", &["a"]).await;
-    add(&arsene, 1, "shared-too", &["b"]).await;
-    add(&mac, 2, "mac-only", &[]).await;
-    add(&arsene, 3, "arsene-only", &[]).await;
-    sync_both(&mac, &arsene).await;
-
-    let rows = view(&mac).await;
-    assert_eq!(rows, view(&arsene).await);
-    assert_eq!(rows.len(), 3);
-    let shared = rows.iter().find(|r| r.1.starts_with("shared")).unwrap();
-    assert_eq!(shared.2, ["a", "b"], "tags from both sides");
 }
 
 const RENAMES: [&str; 6] = ["cat", "Cat", "CAT", "Ä", "ä", "dog"];

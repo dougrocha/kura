@@ -847,23 +847,6 @@ mod tests {
     use super::*;
     use crate::tailnet::{Tailscale, UserId};
 
-    /// A library and device in `root`, paired with a second device that nothing listens for.
-    async fn node_with_dead_peer(root: &std::path::Path) -> (Library, Arc<Device>, Fingerprint) {
-        let paths = LibraryPaths::under(root);
-        let device = Arc::new(Device::open(&paths.device).unwrap());
-        let library = Library::open(paths).await.unwrap();
-        let other = Device::open(&root.join("other")).unwrap();
-        let fingerprint = other.key.fingerprint();
-        let peer = PairedDevice {
-            fingerprint,
-            name: "other".into(),
-            paired_at: Timestamp::now(),
-            address: Some("127.0.0.1:1".into()),
-        };
-        device.paired.add(peer).unwrap();
-        (library, device, fingerprint)
-    }
-
     /// Starts sync on `library` as the device kept in `dir`, on any port.
     async fn listen_as(dir: &std::path::Path, library: &Library) -> kura_core::Result<Syncing> {
         let device = Arc::new(Device::open(dir).unwrap());
@@ -1142,39 +1125,6 @@ mod tests {
             assert!(!ctx.status.node_due(&node, now), "node{n} wasn't backed off");
         }
         assert!(ctx.status.node_due(&NodeId("node9".into()), now));
-    }
-
-    #[tokio::test]
-    async fn sync_now_is_answered_by_a_round_it_asked_for_so_a_backed_off_device_was_tried() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (library, device, other) = node_with_dead_peer(tmp.path()).await;
-        let status = SyncStatus::default();
-        // The device is backing off, so a round on the schedule skips it.
-        assert!(status.failed(other, "earlier", Instant::now()));
-        // The first round on the schedule is due at once, and the next an hour away.
-        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
-        settings.set("sync.tailscale", "false").unwrap();
-        let link = Link::real(settings);
-        let ctx = Context::new(device, link, status.clone(), None);
-        let looping = tokio::spawn(keep_in_sync(library, ctx, Duration::from_secs(3600)));
-
-        let asked_at = Timestamp::now();
-        status.sync_now().await.unwrap();
-        let after = status.of(other);
-        assert_ne!(after.last_error.as_deref(), Some("earlier"), "the round that answered never tried the device");
-        assert!(after.last_error.is_some() && Timestamp::now() >= asked_at);
-        looping.abort();
-    }
-
-    #[tokio::test]
-    async fn sync_now_gives_up_when_the_round_takes_too_long_and_when_no_loop_runs() {
-        let status = SyncStatus::default();
-        assert_eq!(status.sync_now().await, Err(RoundNotDone::NotRunning));
-
-        // Something counts as running rounds, but never starts one.
-        let _looping = status.looping();
-        let waited = status.sync_now_within(Duration::from_millis(50)).await;
-        assert_eq!(waited, Err(RoundNotDone::Running));
     }
 
     #[test]

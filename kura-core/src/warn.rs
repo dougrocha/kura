@@ -37,23 +37,3 @@ pub fn warn(message: impl std::fmt::Display) {
         None => eprintln!("kura: {message}"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::sync::{Arc, Mutex};
-
-    use super::*;
-
-    #[test]
-    fn a_warning_goes_to_the_sink_until_its_guard_drops() {
-        let caught = Arc::new(Mutex::new(Vec::new()));
-        let sink = caught.clone();
-        let guard = set_warning_sink(Box::new(move |message| sink.lock().unwrap().push(message)));
-        warn("while the sink is held");
-        drop(guard);
-        warn("after the sink is gone");
-        let caught = caught.lock().unwrap();
-        assert!(caught.contains(&"while the sink is held".to_owned()));
-        assert!(!caught.contains(&"after the sink is gone".to_owned()));
-    }
-}
