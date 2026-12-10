@@ -45,7 +45,7 @@ it.
 
 | Term | Meaning here |
 |---|---|
-| **Replica** | One device's copy of the library. Its `ReplicaId` is 32 random bytes, made the first time this version of Kura opens the library. |
+| **Replica** | One device's copy of the library. Its `ReplicaId` is random, made the first time this version of Kura opens the library. |
 | **HLC**, hybrid logical clock | A timestamp `(wall_ms, counter, replica)` that never goes backwards and is always ahead of any stamp this replica has seen. It orders edits across machines whose clocks disagree. |
 | **Stamp** | The HLC of the edit that last wrote a field. A field takes an incoming value only when the incoming stamp is higher. |
 | **Op** | One edit, as data: `{origin, seq, stamp, prev, body}`. `seq` counts up from 1 for each origin. `prev` is the hash of the origin's op before it, so each origin's ops form a hash chain. |
@@ -61,9 +61,6 @@ devices, the first reader would take an edit away from the other two. A
 **log** is never consumed. Each reader keeps its own position in it, and the
 version vector is that set of positions, one per origin. "Send me what I'm
 missing" then means "here's my vector, send every op past it."
-
-An op from the Mac reaches the iPhone even if it goes through arsene, because
-arsene keeps the Mac's ops under the Mac's origin and passes them on.
 
 ### Logs that disagree
 
@@ -176,13 +173,9 @@ makes the same trade.
 The forked origin keeps writing if it's the real device. The restored device
 itself still recovers through check 2 the next time it syncs.
 
-A restored or cloned copy keeps its ID, and its edits up to the restore are
-genuine. The hash chain tells its fork apart from the original. A rebirth takes
-a new random ID.
-
 The old ID is never reused. It stays in version vectors as an origin that no
-longer writes. Peers' rows for it in `sync_peers` stop holding back trimming
-after 30 days, like any device that stops syncing.
+longer writes. It stops holding back [trimming](#trimming-the-log) like any
+device that stops syncing.
 
 ---
 
@@ -218,10 +211,9 @@ with the same name. Say the Mac renames `a` to `cat` while arsene adds `b` as
 others:
 
 - The image whose name has the **higher (stamp, hash)** keeps `cat`.
-- Each other one shows as `cat-<hash prefix>`. The prefix is 6 characters,
-  or 12 or 64 when another loser of the same clash shares the shorter one.
-  A suffixed name that some image asks for outright is skipped, so a person
-  can name an image `cat-6def93` and keep it.
+- Each other one shows as `cat-<hash prefix>`. The prefix grows when another
+  loser of the same clash shares it. A suffixed name that some image asks for
+  outright is skipped, so a person can name an image `cat-6def93` and keep it.
 - Only the rows change. Each image's doc keeps the name it asked for, so no
   op is written. When the winner is renamed or deleted, the others get their
   names back on every device.
@@ -244,28 +236,14 @@ doesn't chain to the op held before it is refused as `LogError::Forked`, pages
 and bodies have size limits, and a history fetched for a repair must be one
 unbroken chain before anything is cut.
 
-Two images with the same bytes are the same image, since an image's ID is the
-hash of its file. Two different images that ask for one name aren't duplicates,
-and the name-clash rule below settles them by stamp, then hash.
-
 ## Data model in Kura
 
-Migration `0005_sync.sql` adds new tables only. Existing readers keep working.
+Migration `kura-core/migrations/0005_sync.sql` adds new tables only, and says
+what each holds. Existing readers keep working.
 
-| Table | Holds |
-|---|---|
-| `sync_replica` | One row: this library's `ReplicaId`, its clock's last stamp, and a `restored` flag that stops writes until it takes a new ID |
-| `sync_ops` | The op log for every origin: `(origin, seq, stamp, prev, body)`. `body` is the edit as JSON, kept byte for byte, since the hash chain covers those exact bytes |
-| `sync_runs` | Per origin, the newest op below the floor, as its head: seq, stamp and content hash. With no row, the log holds every op from seq 1 |
-| `sync_docs` | One `ImageDoc` per image ever seen, as JSON. A deleted image's doc is its tombstone |
-| `sync_peers` | Each device synced with, and its version vector last time |
-| `sync_reassert` | Image and stamp of each op cut from a fork, until the pull after the cut re-sends the values it wrote that still show |
-
-**Kura rebuilds the rows from the doc.** An `ImageDoc` uses scuttle-sync's
-types: `Option<Lww<bool>>` for present, `Option<Lww<ImageName>>` for the name,
-`LwwSet<Tag>`, and `Option<Lww<Option<Caption>>>` per caption source. It also
-has the add's fixed fields, the extension and the earliest `created_at`. Every
-write, local or from a peer, takes the same two steps in `sync::record`:
+**Kura rebuilds the rows from the doc.** Each image has one `ImageDoc`, made
+of the merge types above. Every write, local or from a peer, takes the same two
+steps in `sync::record`:
 
 1. Merge the edit's delta into the image's doc and save the doc.
 2. Rebuild the image's `images`, `tags` and `captions` rows from the doc, in
@@ -283,17 +261,17 @@ transaction as its doc and rows. The checks a person expects, such as a taken
 name or an edit that changes nothing, run before it, because a merge never
 fails.
 
-Kura stores the op log, and scuttle-sync decides what goes in it. A sync step
-loads it into an `OpLog` with `OpLog::from_parts`, lets it decide, and writes
-back the difference from `into_parts`. The CLI, the TUI and the server all work
-from the same rows when they have the library open.
+Kura stores the op log, and scuttle-sync decides what goes in it. The CLI, the
+TUI and the server all work from the same rows when they have the library open.
 
 ### Trimming the log
 
-After each pull, Kura drops an op once every peer in `sync_peers` seen in the
-last 30 days holds it. It keeps each origin's newest 1000 regardless, set by `Limits::keep_ops`. A
-restored device compares its log against those to find which of its edits are
-shared. Trimming raises that origin's **floor**.
+After each pull, Kura drops an op once every recently seen peer in
+`sync_peers` holds it (the window is in `peer_vectors`,
+`kura-core/src/store/sync.rs`). It keeps each origin's newest
+`Limits::keep_ops` ops regardless. A restored device compares its log against
+those to find which of its edits are shared. Trimming raises that origin's
+**floor**.
 
 A peer that asks for ops below the floor gets a **snapshot** instead. That
 happens when it was away too long or was never seen. The snapshot is the full
@@ -320,16 +298,15 @@ removes a picture leaves its file there.
 
 ## Protocol
 
-HTTP and JSON on a **separate sync listener**, port `7879`, which speaks TLS
-1.3 and answers paired devices only (see [Trust](#trust)). The library's own API,
-on `127.0.0.1:7878` unless told otherwise, has no sync routes and no login.
+HTTP and JSON on a **separate sync listener**, which speaks TLS 1.3 and answers
+paired devices only (see [Trust](#trust)). The library's own API has no sync
+routes and no login.
 
-| Method | Path | Does |
-|---|---|---|
-| GET | `/sync/hello` | Returns `{protocol, replica, vector}`. A restored replica learns it was restored from the vector, which carries each head's stamp |
-| POST | `/sync/pull` | Takes `{have, limit?}` and returns `{"ops": {ops, complete}}`, in `seq` order per origin, at most 2000 a page. Returns `{"snapshot": {vector, docs}}` instead when a floor is above what `have` holds |
-| GET | `/sync/files/{hash}` | Returns an image's bytes, by hash only, since names differ between devices |
-| POST | `/sync/poke` | Later, not built. Would tell the peer "I have something new", so it pulls soon. Carries no data |
+The routes are in `router` in `kura-server/src/sync.rs`. `hello` swaps version
+vectors, `pull` returns the ops past the caller's vector or a snapshot, and
+`files/{hash}` returns an image's bytes by hash only, since names differ
+between devices. `POST /sync/poke` isn't built. It would tell the peer "I have
+something new", so it pulls soon, and carry no data.
 
 **Pull only.** A device writes its own database only from data it asked for.
 Kura fetches the files for added images, once per image, and checks them
@@ -338,20 +315,21 @@ the write transaction, and removes them again if the page fails.
 
 **Limits on what a peer sends.** A pull refuses:
 
-- a page with more ops than it asked for, or an op body over 64 KiB;
-- a reply over 64 MiB, or a redirect;
+- a page with more ops than it asked for, or an op body over `MAX_BODY`
+  (`kura-core/src/sync/session.rs`);
+- a reply over `MAX_REPLY` (`kura-server/src/peer.rs`), or a redirect;
 - a page that says more is coming but moves nothing forward;
 - a snapshot whose docs carry a stamp newer than its vector's head for that
   replica.
 
-A stamp more than a day ahead of this device's clock is still merged, but the
-clock doesn't follow it, so one peer with a broken clock can't push every later
-edit into the far future. Serving a pull reads in a deferred transaction, so it
-never holds the write lock.
+A stamp further ahead of this device's clock than scuttle-sync's
+`MAX_DRIFT_MS` is still merged, but the clock doesn't follow it, so one peer
+with a broken clock can't push every later edit into the far future. Serving a
+pull reads in a deferred transaction, so it never holds the write lock.
 
-**Encoding.** An op's body is the edit as JSON with a `kind` tag, one of `add`,
-`delete`, `rename`, `tag` and `caption`. Kura parses names, tags and hashes
-again on the way in. It stores and passes on a kind it doesn't know, or values
+**Encoding.** An op's body is the edit as JSON (`Edit` in
+`kura-core/src/sync/doc.rs`). Kura parses names, tags and hashes again on the
+way in. It stores and passes on a kind it doesn't know, or values
 that don't check out, but doesn't apply them, and counts them in
 `PullReport::skipped`.
 
@@ -361,19 +339,16 @@ that don't check out, but doesn't apply them, and counts them in
 
 | Source | How | Gives |
 |---|---|---|
-| **mDNS** (built) | A device serving sync announces `_kura._tcp.local.` with the `mdns-sd` crate: its name as the instance, the sync port, and a TXT record with `fp`, the full 64-digit TLS fingerprint, and `v`, the record's version (`1`). Loopback is skipped. `kura sync devices` lists what answers, and `kura sync pair <name>` pairs with a nearby device by its name | Devices on the same Wi-Fi without Tailscale, like LocalSend, so nobody types an address |
-| **Tailscale** (built) | Each round runs `tailscale status --json` once and dials every online peer signed in as the same user, on the port this device's own sync listener uses (7879 by default). The connection leaves from this device's own Tailscale address. Peers with no Kura (an iPhone) back off like any failing device. See [Tailscale trust](#tailscale-trust) | Your own devices anywhere, with no code, already encrypted by WireGuard |
+| **mDNS** (built) | A device serving sync announces its name and sync port over mDNS, with a TXT record holding `fp`, its full TLS fingerprint, and `v`, the record's version (`kura-server/src/discover.rs`). Loopback is skipped. `kura sync devices` lists what answers, and `kura sync pair <name>` pairs with a nearby device by its name | Devices on the same Wi-Fi without Tailscale, like LocalSend, so nobody types an address |
+| **Tailscale** (built) | Each round runs `tailscale status --json` once and dials every online peer signed in as the same user, on the port this device's own sync listener uses. The connection leaves from this device's own Tailscale address. Peers with no Kura (an iPhone) back off like any failing device. See [Tailscale trust](#tailscale-trust) | Your own devices anywhere, with no code, already encrypted by WireGuard |
 
 `kura sync pull` and `repair` try the address kept for a paired device first. If
-that doesn't answer, or none is kept, they look the device up by its `fp` for
-3 s and retry at the address it answers from, which is then kept. Every
+that doesn't answer, or none is kept, they look the device up by its `fp` and
+retry at the address it answers from, which is then kept. Every
 connection is pinned to that fingerprint, and mDNS is unauthenticated, so a
 device that lies about itself only makes the connection fail. The TXT record
 holds the certificate fingerprint and nothing else private, and pairing still
 needs the code shown on the real device.
-
-A device that shows up both ways is reached over Tailscale first, and its code
-pairing is then skipped for that round.
 
 ## Trust
 
@@ -388,11 +363,10 @@ certificate, which `kura sync devices` shows in short form. The folder stays wit
 the machine: a library copied or restored somewhere else gets that machine's own
 key, so it pairs again.
 
-The device folder and the restore marks live in the user's state folder
-(`~/.local/state/kura` on Linux, `~/Library/Preferences/com.kura` on macOS).
-`--state <folder>`, or `KURA_STATE` for the Mac app, puts both in another
-folder instead. With it, one machine can run a second device, as tests do.
-`--library` never moves them, so a copied library can't bring a device's
+The device folder and the restore marks live in the user's state folder (see
+[Where your library lives](../README.md#where-your-library-lives)). `--state`,
+or `KURA_STATE` for the Mac app, puts both in another folder, so one machine can run a second device, as tests
+do. `--library` never moves them, so a copied library can't bring a device's
 identity along.
 
 **Who is paired.** `paired.json` in the device folder lists each paired device's
@@ -401,21 +375,21 @@ It is read on every connection, so `kura sync unpair` takes effect on a running
 server at once. Key creation and every edit to the file run under an exclusive
 lock on `lock` in the same folder.
 
-**Transport.** The sync port, `7879`, speaks TLS 1.3 and both sides send their
+**Transport.** The sync port speaks TLS 1.3 and both sides send their
 certificate. Neither side uses a certificate authority: a certificate is trusted
 when its fingerprint is in `paired.json`, or when Tailscale vouches for the
 device showing it. A client checks the server's certificate during the
 handshake, so it never sends a request to a device it didn't pair with, except
 over Tailscale (see below). The server takes any client certificate, checks
 that the client holds the key behind it, and then the `/sync/*` routes refuse
-any caller that isn't trusted. A connection that goes quiet after the handshake is dropped
-after 10 seconds, and the server holds at most 64 connections at once.
+any caller that isn't trusted. A quiet connection is dropped, and the number
+held at once is capped (`kura-server/src/tls.rs`).
 
 **Pairing.** One device shows a 6-digit code and the other types it.
 
 1. On device S, `kura sync pair` asks the running `kura serve --sync` to open a
-   window and prints the code. The window lasts two minutes, takes one code and
-   allows three wrong proofs.
+   window and prints the code. The window is short, takes one code and allows
+   a few wrong proofs (`WINDOW` and `TRIES` in `kura-server/src/pair.rs`).
 2. On device C, `kura sync pair <address of S>` asks for the code and connects
    to S's sync port. Neither side trusts the other's certificate yet.
 3. C and S run SPAKE2 over `POST /pair/hello`, using the code as the password.
@@ -429,7 +403,7 @@ after 10 seconds, and the server holds at most 64 connections at once.
 5. S saves C when C's proof checks, C saves S when S's proof checks. Nothing is
    saved on either side otherwise.
 
-Up to eight devices can be partway through pairing at once, and each one's
+Several devices can be partway through pairing at once, and each one's
 exchange is its own: another device's messages never cancel it. Only a wrong
 proof costs a try.
 
@@ -440,19 +414,8 @@ machine can start a pairing. `kura sync pair` says to start `kura serve --sync`
 when the socket is missing. The same socket is how it reaches a server the Mac
 app or the TUI started.
 
-The socket also serves everything the Mac app's Devices pane does:
-`GET /sync/device` (this device, the port its server listens on, and how it
-stands with Tailscale), `GET /sync/devices` (every device with its trust, last
-sync and last error), `DELETE /sync/devices/{fingerprint}` (remove: see below),
-`GET /sync/nearby`, `POST /sync/pairing` (open a window and get the code),
-`POST /sync/pair` (`{address, code?}`: with a code as above; without one, for a
-device of yours on Tailscale, it is Sync Again, and any other device answers
-409, `code_needed`), `PUT /sync/settings` (`{tailscale: bool}`), and
-`POST /sync/now`, which runs a round, waits for it to finish and returns the
-devices (or answers 504, `sync_round_running`, if the round is still going after
-30 s). Errors use the same `{code, message}` body as the rest of the API. When it's ready, the server prints one line for the app to
-read, `kura-server ready {"url": ..., "sync": {"control": <socket>}}`, or
-`{"off": <why>}` in place of `control`.
+The socket also serves everything the Mac app's Devices pane does. Its routes
+are in `kura-server/src/control.rs`.
 
 **Untrusted devices** get nothing from the sync port but `/pair/hello` and
 `/pair/confirm`, and those answer only while a window is open. Everything under
@@ -488,12 +451,12 @@ changes login, or leaves the tailnet, is refused at its next connection, with
 nothing to clean up. A connection already open keeps the answer it was given,
 and each pull opens its own.
 
-The `tailscale` command is looked for at `/usr/bin`, `/usr/local/bin`,
-`/opt/homebrew/bin` and the Mac app's `Tailscale.app/Contents/MacOS/Tailscale`,
-then on the search path. It runs with `TAILSCALE_BE_CLI=1` (without it the Mac
-app opens its window) and a 2 s limit. A command that is missing, fails or hangs
-means "not over Tailscale" and never grants trust. When Tailscale isn't running,
-it isn't asked again for 30 s.
+The `tailscale` command is looked for in fixed places first, including the Mac
+app's bundle (`CLI_PATHS` in `tailnet.rs`), then on the search path. Its time
+limit and how long a stopped Tailscale is left alone are `CLI_TIMEOUT` and
+`OFF_FOR`. It runs with `TAILSCALE_BE_CLI=1`, since without it the Mac app
+opens its window. A command that is missing, fails or hangs means "not over
+Tailscale" and never grants trust.
 
 **Dialing.** A round runs `status` once. Every online peer passing conditions 5
 to 8 is dialed at its Tailscale address, from this device's own Tailscale
@@ -503,11 +466,8 @@ answers an address, so the client takes any certificate that isn't on the block
 list, and the other device checks the caller on its side. The certificate and
 node seen on first contact are kept in memory, so a later Remove can block both.
 `SyncEvent::Joined` fires on the first successful pull from a device that isn't
-paired with a code, so none joins silently: the TUI footer says "Now syncing
-with arsene (Tailscale)", and `kura serve` prints a line. When Tailscale is
-installed but not running, the footer says "Tailscale isn't running: syncing
-code pairs only". A device that is paired with a code and also reached over
-Tailscale is pulled from once.
+paired with a code, so none joins silently: the TUI footer and `kura serve` say
+so. The footer also says when Tailscale is installed but not running.
 
 **Remove.** Removing a device (`DELETE /sync/devices/{fingerprint}`, the Mac
 app's Remove…, or `kura sync unpair`) puts it in `blocked.json` with its
@@ -515,28 +475,25 @@ certificate and its Tailscale node, when seen, and then drops it from
 `paired.json`. It is listed as removed and doesn't sync, even over Tailscale,
 and a reinstalled copy (a new certificate) is kept out by its node. Pairing it
 with a code, or Sync Again (`POST /sync/pair` with no code, or `kura sync pair
-<name>`, for a device of yours on Tailscale), takes it off the list. A device
+<name>`, for a device of yours on Tailscale), takes it off the list. Sync Again
+for any other device answers 409, `code_needed`. A device
 that only Tailscale vouches for doesn't sync while Tailscale is off or the
 toggle is off. Code pairs always do.
 
 **What is left open.** Any node signed in as you is you, including a stolen
 unlocked laptop: Joined and Remove are the remedy. A code pair stays trusted over
 Wi-Fi after a login change, by design. A device that backed off while it was
-refused (a removed one, or one with the toggle off) retries after at most 15
-minutes, or at once on Sync Now.
+refused (a removed one, or one with the toggle off) retries once its backoff
+runs out, or at once on Sync Now.
 
-**Commands.**
+**Commands.** `kura sync --help` lists them. Two things it doesn't say:
 
-| Command | Does |
-|---|---|
-| `kura sync pair` | Opens a pairing window on this device and shows the code |
-| `kura sync pair <address>` | Pairs with the device at `address`, asking for its code |
-| `kura sync pair <name>` | Pairs with a nearby device by the name it announces. A device of yours on Tailscale (`kura sync pair arsene`) needs no code, and a removed one is brought back |
-| `kura sync devices` | Shows this device, whether it is signed in to Tailscale, every device with how it is trusted (Tailscale, code) and when it last synced, and Kura devices nearby. Devices reached over Tailscale are known only to a running server, so it asks the control socket, and without one shows only the code pairs and the removed |
-| `kura sync unpair <device>` | Removes a device and keeps it out, named by its name or the start of its fingerprint (4 hex digits or more) |
-| `kura sync pull <device or address>` | Pulls from a paired device. A name or fingerprint prefix connects to the address kept for that device, and only that device may answer. An address connects to any paired device |
-| `kura sync repair <device>` | Gives up this library's copy of a device's history for the other device's, then pulls. For a library restored from a backup or copied |
-| `kura sync status` | Shows this library's sync ID and what it holds from each device |
+- `kura sync pull` and `repair`, given a name or fingerprint prefix, connect to
+  the address kept for that device, and only that device may answer. Given an
+  address, they connect to any paired device.
+- Devices reached over Tailscale are known only to a running server, so
+  `kura sync devices` asks the control socket. Without one it shows only the
+  code pairs and the removed.
 
 ## Who runs sync
 
@@ -548,27 +505,22 @@ minutes, or at once on Sync Now.
   last synced or why it can't and how it is trusted, with Remove… (a removed
   device stays listed as "Not syncing", with Sync Again), Sync Now and Add
   Device…. The app notices a device that starts syncing through Tailscale when
-  the list refreshes, every 10 s while the pane is open. The Mac app runs the
-  standalone Tailscale build's command, `TAILSCALE_BE_CLI=1`, and works from a
-  bare environment.
+  the list refreshes, which it does while the pane is open.
 - **Linux.** `kura tui` syncs while it's open and shows how sync is going in
   its footer. `kura pick` never syncs. `kura serve --sync` does the same
   without the TUI. Nothing runs sync in the background on Linux, by choice: no
   service and no daemon. If another Kura already holds the sync port, the TUI
-  says sync is off and works as usual. `kura tui --sync-bind ADDR` listens
-  elsewhere, as `kura serve --sync-bind` does.
+  says sync is off and works as usual. Linux has no GUI for Kura and gets none
+  for sync. It has the CLI and the server.
 - **The loop.** With `--sync`, the server pulls from your devices on Tailscale
   and then from every paired device it didn't reach that way, when it starts and
-  then every minute, one device at a time. It reads `paired.json` and
-  `blocked.json` each round, so pairing and removing take effect without a restart. A device
-  that fails is tried again after 1, 2, 4 and 8 minutes, then every 15, and a
-  success resets that. The server prints a line when a pull applied something,
-  when a device starts failing, and when it works again. It never runs `kura sync repair`: when
-  a device needs it, the line says so, and the server keeps backing off.
-- **By hand.** `kura sync pull <device>` pulls once, and `kura sync status`
-  shows this library's ID and what it holds from each device. `kura serve`
-  without `--sync` listens on `127.0.0.1` and has no sync routes. Linux has no
-  GUI for Kura and gets none for sync. It has the CLI and the server.
+  then every `DEFAULT_EVERY` (`kura-server/src/sync.rs`). It reads `paired.json`
+  and `blocked.json` each round, so pairing and removing take effect without a
+  restart. A device that fails backs off, up to `MAX_BACKOFF`, and a success
+  resets that. The server prints a line when a pull applied something, when a
+  device starts failing, and when it works again. It never runs
+  `kura sync repair`: when a device needs it, the line says so, and the server
+  keeps backing off.
 
 ---
 
@@ -590,8 +542,8 @@ after a trim and then relay to a third replica, and a replica restored from an
 old copy that notices, takes a new ID and converges. The HLC stays ahead when
 the system clock jumps backwards.
 
-The crate has 21 unit tests and a simulation in `tests/converge.rs` of 2,000
-random histories. Each history has 2 to 5 replicas, wandering clocks, paged
+The crate has unit tests and a simulation in `tests/converge.rs` of random
+histories. Each history has several replicas, wandering clocks, paged
 pulls, trims that force snapshots, and restores from backups. Breaking
 snapshot merging, skipping the rebirth after a restore, or weakening the
 last-writer-wins rule each makes it fail. Merge is `Merge::merge_from`, not
@@ -615,7 +567,7 @@ synced in both directions, list the same images, names, tags and captions. A
 deleted image doesn't come back.
 
 `kura-core/tests/sync.rs` covers two-way edits, deletes, snapshots after
-trimming, restores caught by a peer and by the mark, and six random histories
+trimming, restores caught by a peer and by the mark, and random histories
 over three libraries that edit, rename into clashes, delete and pull in any
 order. `kura-server/tests/sync.rs` checks the TLS transport, pairing and trust
 over real connections. The tests found two bugs. A re-projected image counted
@@ -648,7 +600,7 @@ backup before the first sync.
 
 ### Phase 3: Pairing, discovery and syncing by itself on one Wi-Fi
 
-**Done.** Device keys and TLS with pinned certificates, the 6-digit pairing
+**Done.** Device keys and TLS with pinned certificates, the code pairing
 flow, mDNS announcing and browsing, the pull loop with backoff, the control
 socket, the Mac app's Devices pane, and the TUI syncing while it's open.
 
@@ -707,7 +659,7 @@ cleanup should change.
   before a failure, as `receive_ops` and `fetch_waiting` now do. `kura doctor`
   reports them and `kura doctor --fix` removes them; nothing is lost. Fixing it means ending
   `receive_snapshot` through the same `settle` step.
-- **A full-library snapshot must fit in 64 MiB.** `sync_pull` sends every doc
+- **A full-library snapshot must fit in one reply.** `sync_pull` sends every doc
   in one snapshot, and the client refuses a reply over `MAX_REPLY`
   (`kura-server/src/peer.rs`). By a rough estimate that's around 200,000
   images. Paging snapshots changes the protocol, so it belongs with phases 5
