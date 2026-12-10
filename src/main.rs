@@ -15,8 +15,8 @@ use kura_server::{
 
 use clap::{CommandFactory, Parser};
 use kura_core::{
-    Added, CaptionEdit, CaptionSource, CaptionText, ConfigFile, FetchPolicy, HttpUrl, ImageFilter, ImageHash, ImageRef,
-    InvalidInput, Library, LibraryPaths, Outcome, Source,
+    Added, CaptionEdit, CaptionSource, CaptionText, Config, ConfigFile, FetchPolicy, HttpUrl, ImageFilter, ImageHash,
+    ImageName, ImageRef, InvalidInput, Library, LibraryPaths, Outcome, Source, Tag,
 };
 use miette::{IntoDiagnostic, Result, miette};
 
@@ -28,50 +28,93 @@ use crate::{
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-
     let Some(command) = cli.command else {
         Cli::command().print_help().into_diagnostic()?;
         println!();
         return Ok(());
     };
-
-    let config_file = ConfigFile::locate().into_diagnostic()?;
-    if let Commands::Config { action } = command {
-        return config(&config_file, action);
-    }
-    let config = config_file.load().into_diagnostic()?;
-    let paths = LibraryPaths::resolve(cli.library.as_deref(), cli.state.as_deref(), &config).into_diagnostic()?;
+    let setup = Setup {
+        library: cli.library,
+        state: cli.state,
+        clear_cache: cli.clear_cache,
+        config_file: ConfigFile::locate().into_diagnostic()?,
+    };
 
     match command {
-        Commands::Nuke => paths.destroy().await.into_diagnostic()?,
-        Commands::Serve(args) => kura_server::run(paths, config_file, args).await.map_err(|e| miette!("{e}"))?,
-        command => {
-            let device = paths.device.clone();
-            let lib = Library::open(paths).await.into_diagnostic()?;
-            if cli.clear_cache {
-                lib.clear_thumbnails().await.into_diagnostic()?;
-            }
-            match command {
-                Commands::Tui { .. } | Commands::Pick => {
-                    let (mode, bind) = match command {
-                        Commands::Tui { sync_bind } => (Mode::Browse, sync_bind),
-                        _ => (Mode::Pick, kura_server::sync::DEFAULT_BIND),
-                    };
-                    let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
-                    let link = Link::real(config_file);
-                    let (live, notes) = sync_for(mode, lib, device, bind, link).unzip();
-                    let ran = hako::run(app.with_sync(notes)).await;
-                    if let Some(live) = live {
-                        live.stop().await;
-                    }
-                    ran.into_diagnostic()?;
-                }
-                command => run(&lib, &device, &config_file, command).await.into_diagnostic()?,
-            }
+        Commands::Config { action } => config(&setup.config_file, action),
+        Commands::Nuke => setup.paths()?.0.destroy().await.into_diagnostic(),
+        Commands::Serve(args) => {
+            let (paths, _) = setup.paths()?;
+            kura_server::run(paths, setup.config_file, args).await.map_err(|e| miette!("{e}"))
+        }
+        Commands::Tui { sync_bind } => browse(setup, Mode::Browse, sync_bind).await,
+        Commands::Pick => browse(setup, Mode::Pick, kura_server::sync::DEFAULT_BIND).await,
+        Commands::Add { source, name, tags, created_at } => {
+            add(&setup.open().await?.lib, source, name, tags, created_at).await.into_diagnostic()
+        }
+        Commands::Remove { image, file } => remove(&setup.open().await?.lib, image, file).await.into_diagnostic(),
+        Commands::List { tag } => list(&setup.open().await?.lib, tag).await.into_diagnostic(),
+        Commands::Tags => tags(&setup.open().await?.lib).await.into_diagnostic(),
+        Commands::Tag { image, tag } => tag_image(&setup.open().await?.lib, image, tag).await.into_diagnostic(),
+        Commands::Untag { image, tag } => untag(&setup.open().await?.lib, image, tag).await.into_diagnostic(),
+        Commands::Rename { image, new_name } => {
+            let edited = setup.open().await?.lib.rename(image, new_name).await.into_diagnostic()?;
+            println!("Renamed to {}", edited.image.name());
+            Ok(())
+        }
+        Commands::Caption { image, text, none, clear, reread } => {
+            caption(&setup.open().await?.lib, image, text, none, clear, reread).await.into_diagnostic()
+        }
+        Commands::Doctor { fix } => doctor(&setup.open().await?.lib, fix).await.into_diagnostic(),
+        Commands::Sync { action } => {
+            let open = setup.open().await?;
+            sync(&open.lib, &open.device, &setup.config_file, action).await.into_diagnostic()
         }
     }
+}
 
-    Ok(())
+/// What every command starts from. `kura config` reads only the config file,
+/// so a broken config can still be fixed; the rest load it when they need it.
+struct Setup {
+    library: Option<PathBuf>,
+    state: Option<PathBuf>,
+    clear_cache: bool,
+    config_file: ConfigFile,
+}
+
+struct Opened {
+    lib: Library,
+    device: PathBuf,
+    config: Config,
+}
+
+impl Setup {
+    fn paths(&self) -> Result<(LibraryPaths, Config)> {
+        let config = self.config_file.load().into_diagnostic()?;
+        let paths = LibraryPaths::resolve(self.library.as_deref(), self.state.as_deref(), &config).into_diagnostic()?;
+        Ok((paths, config))
+    }
+
+    async fn open(&self) -> Result<Opened> {
+        let (paths, config) = self.paths()?;
+        let device = paths.device.clone();
+        let lib = Library::open(paths).await.into_diagnostic()?;
+        if self.clear_cache {
+            lib.clear_thumbnails().await.into_diagnostic()?;
+        }
+        Ok(Opened { lib, device, config })
+    }
+}
+
+async fn browse(setup: Setup, mode: Mode, bind: std::net::SocketAddr) -> Result<()> {
+    let Opened { lib, device, config } = setup.open().await?;
+    let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
+    let (live, notes) = sync_for(mode, lib, device, bind, Link::real(setup.config_file)).unzip();
+    let ran = hako::run(app.with_sync(notes)).await;
+    if let Some(live) = live {
+        live.stop().await;
+    }
+    ran.into_diagnostic()
 }
 
 /// Sync for as long as the TUI is open. `kura pick` is a quick lookup that
@@ -86,107 +129,114 @@ fn sync_for(
     (mode == Mode::Browse).then(|| live_sync::open(lib, device, bind, link))
 }
 
-async fn run(lib: &Library, device: &Path, config_file: &ConfigFile, command: Commands) -> kura_core::Result<()> {
-    match command {
-        Commands::Add { source, name, tags, created_at } => {
-            let source = match HttpUrl::parse(&source) {
-                Ok(url) => Source::fetch(&url, &FetchPolicy::trusted_local_user()).await?,
-                Err(_) => Source::path(&source).await?,
-            };
-            match lib.add(source, name, &tags, created_at).await? {
-                Added::Created(image) => println!("Added: {} ({})", image.name(), image.hash()),
-                Added::Existing(image) => {
-                    println!("Already stored as '{}' ({})", image.name(), image.hash());
-                }
+async fn add(
+    lib: &Library,
+    source: String,
+    name: Option<ImageName>,
+    tags: Vec<Tag>,
+    created_at: Option<kura_core::Timestamp>,
+) -> kura_core::Result<()> {
+    let source = match HttpUrl::parse(&source) {
+        Ok(url) => Source::fetch(&url, &FetchPolicy::trusted_local_user()).await?,
+        Err(_) => Source::path(&source).await?,
+    };
+    match lib.add(source, name, &tags, created_at).await? {
+        Added::Created(image) => println!("Added: {} ({})", image.name(), image.hash()),
+        Added::Existing(image) => println!("Already stored as '{}' ({})", image.name(), image.hash()),
+    }
+    Ok(())
+}
+
+async fn remove(lib: &Library, image: Option<ImageRef>, file: Option<PathBuf>) -> kura_core::Result<()> {
+    let target = match (image, file) {
+        (Some(image), _) => image,
+        (None, Some(path)) => ImageRef::Hash(ImageHash::of_file(&path).await?),
+        (None, None) => unreachable!("clap requires one of them"),
+    };
+    let removed = lib.delete(target).await?;
+    println!("Removed: {} ({})", removed.name(), removed.hash());
+    Ok(())
+}
+
+async fn list(lib: &Library, tag: Option<Tag>) -> kura_core::Result<()> {
+    let filter = tag.map_or_else(ImageFilter::all, |t| ImageFilter::all().tag(t));
+    let images = lib.list(&filter).await?;
+    if images.is_empty() {
+        println!("No images found.");
+    }
+    for image in images {
+        if image.tags().is_empty() {
+            println!("{}", image.name());
+        } else {
+            let tags: Vec<&str> = image.tags().iter().map(|t| t.as_str()).collect();
+            println!("{}  [{}]", image.name(), tags.join(", "));
+        }
+    }
+    Ok(())
+}
+
+async fn tags(lib: &Library) -> kura_core::Result<()> {
+    for tag in lib.tags().await? {
+        println!("{} ({})", tag.tag, tag.count);
+    }
+    Ok(())
+}
+
+async fn tag_image(lib: &Library, image: ImageRef, tag: Tag) -> kura_core::Result<()> {
+    let edited = lib.tag(image, std::slice::from_ref(&tag)).await?;
+    if edited.changed {
+        println!("Tagged {} with {tag}", edited.image.name());
+    } else {
+        println!("{} is already tagged {tag}", edited.image.name());
+    }
+    Ok(())
+}
+
+async fn untag(lib: &Library, image: ImageRef, tag: Tag) -> kura_core::Result<()> {
+    let edited = lib.untag(image, &tag).await?;
+    if edited.changed {
+        println!("Removed tag '{tag}' from {}", edited.image.name());
+    } else {
+        println!("{} isn't tagged '{tag}'", edited.image.name());
+    }
+    Ok(())
+}
+
+async fn caption(
+    lib: &Library,
+    image: ImageRef,
+    text: Option<String>,
+    none: bool,
+    clear: bool,
+    reread: bool,
+) -> kura_core::Result<()> {
+    let edit = match (text, none, clear, reread) {
+        (Some(text), ..) => match CaptionText::normalize(&text) {
+            Outcome::Blank => {
+                let reason = "can't be empty (use --none to say there is no text)".to_owned();
+                return Err(InvalidInput { field: "caption", reason }.into());
             }
-        }
-        Commands::Remove { image, file } => {
-            let target = match (image, file) {
-                (Some(image), _) => image,
-                (None, Some(path)) => ImageRef::Hash(ImageHash::of_file(&path).await?),
-                (None, None) => unreachable!("clap requires one of them"),
-            };
-            let removed = lib.delete(target).await?;
-            println!("Removed: {} ({})", removed.name(), removed.hash());
-        }
-        Commands::List { tag } => {
-            let filter = tag.map_or_else(ImageFilter::all, |t| ImageFilter::all().tag(t));
-            let images = lib.list(&filter).await?;
-            if images.is_empty() {
-                println!("No images found.");
+            outcome => CaptionEdit::Manual(outcome),
+        },
+        (None, true, ..) => CaptionEdit::Manual(Outcome::Blank),
+        (None, _, true, _) => CaptionEdit::Clear(CaptionSource::Manual),
+        (None, _, _, true) => CaptionEdit::Clear(CaptionSource::Ocr),
+        (None, false, false, false) => {
+            let image = lib.image(image).await?;
+            match image.caption().map(kura_core::Reading::outcome) {
+                None => println!("(not read yet)"),
+                Some(Outcome::Blank) => println!("(no text)"),
+                Some(Outcome::Text(text)) => println!("{text}"),
             }
-            for image in images {
-                if image.tags().is_empty() {
-                    println!("{}", image.name());
-                } else {
-                    let tags: Vec<&str> = image.tags().iter().map(|t| t.as_str()).collect();
-                    println!("{}  [{}]", image.name(), tags.join(", "));
-                }
-            }
+            return Ok(());
         }
-        Commands::Tags => {
-            for tag in lib.tags().await? {
-                println!("{} ({})", tag.tag, tag.count);
-            }
-        }
-        Commands::Tag { image, tag } => {
-            let edited = lib.tag(image, std::slice::from_ref(&tag)).await?;
-            if edited.changed {
-                println!("Tagged {} with {tag}", edited.image.name());
-            } else {
-                println!("{} is already tagged {tag}", edited.image.name());
-            }
-        }
-        Commands::Untag { image, tag } => {
-            let edited = lib.untag(image, &tag).await?;
-            if edited.changed {
-                println!("Removed tag '{tag}' from {}", edited.image.name());
-            } else {
-                println!("{} isn't tagged '{tag}'", edited.image.name());
-            }
-        }
-        Commands::Rename { image, new_name } => {
-            let edited = lib.rename(image, new_name).await?;
-            println!("Renamed to {}", edited.image.name());
-        }
-        Commands::Caption { image, text, none, clear, reread } => {
-            let edit = match (text, none, clear, reread) {
-                (Some(text), ..) => match CaptionText::normalize(&text) {
-                    Outcome::Blank => {
-                        let reason = "can't be empty (use --none to say there is no text)".to_owned();
-                        return Err(InvalidInput { field: "caption", reason }.into());
-                    }
-                    outcome => CaptionEdit::Manual(outcome),
-                },
-                (None, true, ..) => CaptionEdit::Manual(Outcome::Blank),
-                (None, _, true, _) => CaptionEdit::Clear(CaptionSource::Manual),
-                (None, _, _, true) => CaptionEdit::Clear(CaptionSource::Ocr),
-                (None, false, false, false) => {
-                    let image = lib.image(image).await?;
-                    match image.caption().map(kura_core::Reading::outcome) {
-                        None => println!("(not read yet)"),
-                        Some(Outcome::Blank) => println!("(no text)"),
-                        Some(Outcome::Text(text)) => println!("{text}"),
-                    }
-                    return Ok(());
-                }
-            };
-            let edited = lib.set_caption(image, edit).await?;
-            let name = edited.image.name();
-            println!(
-                "{}",
-                if edited.changed {
-                    format!("Updated the caption of {name}")
-                } else {
-                    format!("{name} already has that caption")
-                }
-            );
-        }
-        Commands::Doctor { fix } => doctor(lib, fix).await?,
-        Commands::Sync { action } => sync(lib, device, config_file, action).await?,
-        Commands::Tui { .. } | Commands::Pick | Commands::Nuke | Commands::Serve(_) | Commands::Config { .. } => {
-            unreachable!("handled in main")
-        }
+    };
+    let edited = lib.set_caption(image, edit).await?;
+    let name = edited.image.name();
+    if edited.changed {
+        println!("Updated the caption of {name}");
+    } else {
+        println!("{name} already has that caption");
     }
     Ok(())
 }
