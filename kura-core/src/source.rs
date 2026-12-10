@@ -1,6 +1,6 @@
 use std::{
     io,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     pin::Pin,
     time::Duration,
@@ -47,11 +47,16 @@ impl Source {
     pub async fn fetch(url: &HttpUrl, policy: &FetchPolicy) -> Result<Self> {
         let fail = |reason| Error::Fetch { url: url.as_str().to_owned(), reason };
 
+        let mut client = reqwest::Client::builder();
         if !policy.allow_private {
-            ensure_public(&url.0).await.map_err(fail)?;
+            // Connect to the addresses that were checked. Resolving the name
+            // again would let a hostile DNS server answer public for the
+            // check and private for the request.
+            let (host, addrs) = public_addresses(&url.0).await.map_err(fail)?;
+            client = client.resolve_to_addrs(host, &addrs);
         }
 
-        let client = reqwest::Client::builder()
+        let client = client
             .timeout(policy.timeout)
             .redirect(if policy.allow_private {
                 reqwest::redirect::Policy::limited(5)
@@ -135,20 +140,20 @@ impl FetchPolicy {
     }
 }
 
-async fn ensure_public(url: &Url) -> std::result::Result<(), FetchFailure> {
+async fn public_addresses(url: &Url) -> std::result::Result<(&str, Vec<SocketAddr>), FetchFailure> {
     let host = url.host_str().ok_or(FetchFailure::Forbidden)?;
     let port = url.port_or_known_default().unwrap_or(80);
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    let addrs = tokio::net::lookup_host((host, port)).await.map_err(|e| FetchFailure::Network(e.to_string()))?;
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let addrs: Vec<_> =
+        tokio::net::lookup_host((bare, port)).await.map_err(|e| FetchFailure::Network(e.to_string()))?.collect();
 
-    let mut any = false;
-    for addr in addrs {
-        any = true;
-        if !is_public(addr.ip()) {
-            return Err(FetchFailure::Forbidden);
-        }
+    if addrs.is_empty() {
+        return Err(FetchFailure::Network("host has no addresses".into()));
     }
-    if any { Ok(()) } else { Err(FetchFailure::Network("host has no addresses".into())) }
+    if addrs.iter().any(|addr| !is_public(addr.ip())) {
+        return Err(FetchFailure::Forbidden);
+    }
+    Ok((host, addrs))
 }
 
 fn is_public(ip: IpAddr) -> bool {
