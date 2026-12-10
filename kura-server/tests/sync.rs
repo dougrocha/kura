@@ -112,6 +112,17 @@ fn ts_node(n: u8, name: &str) -> TsNode {
     }
 }
 
+/// Whether this machine answers on 127.0.0.2 to 127.0.0.9, where the tailnet
+/// tests put their devices. Linux answers on all of 127.0.0.0/8; macOS only on
+/// 127.0.0.1 until `just loopback` adds the rest, so there those tests skip.
+fn loopback_aliases() -> bool {
+    if cfg!(target_os = "macos") && std::net::TcpListener::bind("127.0.0.9:0").is_err() {
+        eprintln!("skipped: 127.0.0.2-9 aren't on lo0; run `just loopback` to run this test");
+        return false;
+    }
+    true
+}
+
 /// A port that is free on 127.0.0.2 to 127.0.0.9: the tailnet dials every peer on its own port.
 fn shared_port() -> u16 {
     loop {
@@ -780,6 +791,9 @@ async fn rows(node: &Node) -> Vec<serde_json::Value> {
 
 #[tokio::test]
 async fn devices_signed_in_as_you_sync_with_no_code_and_say_so_once() {
+    if !loopback_aliases() {
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let (arsene_ts, macbook_ts, port) = (ts_node(2, "arsene"), ts_node(3, "macbook"), shared_port());
     let arsene =
@@ -823,6 +837,9 @@ async fn devices_signed_in_as_you_sync_with_no_code_and_say_so_once() {
 
 #[tokio::test]
 async fn a_removed_device_stays_removed_across_rounds_and_restarts_until_synced_again() {
+    if !loopback_aliases() {
+        return;
+    }
     use reqwest::Method;
     let mut pair = Pair::start().await;
     add(&pair.arsene, "cat", 1).await;
@@ -871,6 +888,9 @@ async fn a_removed_device_stays_removed_across_rounds_and_restarts_until_synced_
 
 #[tokio::test]
 async fn a_device_that_changes_login_is_refused_at_its_next_connection_on_every_route() {
+    if !loopback_aliases() {
+        return;
+    }
     let pair = Pair::start().await;
     add(&pair.arsene, "cat", 1).await;
     settle(&pair).await;
@@ -906,6 +926,9 @@ async fn a_device_that_changes_login_is_refused_at_its_next_connection_on_every_
 
 #[tokio::test]
 async fn with_sync_over_tailscale_off_nothing_gets_in_through_tailscale_and_on_brings_it_back() {
+    if !loopback_aliases() {
+        return;
+    }
     use reqwest::Method;
     let pair = Pair::start().await;
     add(&pair.arsene, "cat", 1).await;
@@ -946,6 +969,9 @@ async fn with_sync_over_tailscale_off_nothing_gets_in_through_tailscale_and_on_b
 
 #[tokio::test]
 async fn each_of_the_eight_conditions_broken_alone_refuses() {
+    if !loopback_aliases() {
+        return;
+    }
     let pair = Pair::start().await;
     let (macbook, arsene) = (&pair.macbook, &pair.arsene);
     let from = pair.arsene_ts.ips[0];
@@ -1023,6 +1049,9 @@ async fn each_of_the_eight_conditions_broken_alone_refuses() {
 
 #[tokio::test]
 async fn a_code_pair_still_syncs_with_tailscale_off_and_tailscale_adds_nothing_to_it() {
+    if !loopback_aliases() {
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let (arsene_ts, macbook_ts, port) = (ts_node(2, "arsene"), ts_node(3, "macbook"), shared_port());
     let mut arsene =
@@ -1075,6 +1104,9 @@ async fn a_code_pair_still_syncs_with_tailscale_off_and_tailscale_adds_nothing_t
 
 #[tokio::test]
 async fn a_node_without_kura_on_the_tailnet_is_left_alone_quietly() {
+    if !loopback_aliases() {
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let (arsene_ts, macbook_ts, iphone, port) =
         (ts_node(2, "arsene"), ts_node(3, "macbook"), ts_node(4, "iphone"), shared_port());
@@ -1098,6 +1130,9 @@ async fn a_node_without_kura_on_the_tailnet_is_left_alone_quietly() {
 
 #[tokio::test]
 async fn syncing_again_without_a_code_works_only_for_your_own_devices() {
+    if !loopback_aliases() {
+        return;
+    }
     use reqwest::Method;
     let pair = Pair::start().await;
     let mut stranger = ts_node(5, "stranger");

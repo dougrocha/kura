@@ -83,6 +83,10 @@ debug-serve:
 test *args:
     cargo test --workspace {{args}}
 
+# Add 127.0.0.2-9 to lo0 so the tailnet sync tests run on macOS (needs sudo; lasts until reboot)
+loopback:
+    for n in 2 3 4 5 6 7 8 9; do sudo ifconfig lo0 alias 127.0.0.$n up; done
+
 # The Mac app's tests (search, clipboard)
 mac-test:
     cargo build {{profile_flag}} -q -p kura --bin kura
