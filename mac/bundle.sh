@@ -20,7 +20,11 @@ if bad=$(otool -L "$app/Contents/MacOS/kura-server" | tail -n +2 | grep -E '^[[:
     echo "$bad" >&2
     exit 1
 fi
-cp mac/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+# The Liquid Glass icon: actool compiles the Icon Composer file into
+# Assets.car (read through CFBundleIconName) and an AppIcon.icns fallback.
+xcrun actool mac/Resources/AppIcon.icon --compile "$app/Contents/Resources" \
+    --app-icon AppIcon --platform macosx --minimum-deployment-target 26.0 \
+    --output-partial-info-plist /dev/null --output-format human-readable-text >/dev/null
 build=$(date +%Y%m%d%H%M%S)
 sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" mac/Info.plist > "$app/Contents/Info.plist"
 
