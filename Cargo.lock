@@ -1465,7 +1465,7 @@ dependencies = [
 [[package]]
 name = "hako"
 version = "0.1.0"
-source = "git+ssh://git@github.com/dougrocha/hako.git?rev=d732a24#d732a243caa01fc607db2135db5bd06ccbce64e9"
+source = "git+ssh://git@github.com/dougrocha/hako.git?rev=b6ea976#b6ea976083d6a024502016adf2573cfc02df79b2"
 dependencies = [
  "crossterm",
  "futures",
@@ -3264,7 +3264,6 @@ dependencies = [
  "base64-simd",
  "icy_sixel",
  "image",
- "pkg-config",
  "rand 0.8.6",
  "ratatui",
  "rustix 0.38.44",
