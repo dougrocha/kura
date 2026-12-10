@@ -29,7 +29,7 @@ clipboard.
 | `kura-core/` | The library: SQLite database, image files, thumbnails, change feed |
 | `kura-server/` | HTTP API over `kura-core` (axum), with live updates over SSE (`GET /events`) |
 | `src/` | The `kura` binary: CLI commands, the TUI and the picker |
-| `mac/` | The SwiftUI Mac app; it starts its own `kura-server` |
+| `mac/` | The SwiftUI Mac app; it starts its own `kura serve` |
 
 ## Where your library lives
 

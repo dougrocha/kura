@@ -537,7 +537,7 @@ minutes, or at once on Sync Now.
 
 ## Who runs sync
 
-- **Mac.** The app's `kura-server` child gets `--sync`, so the Mac syncs while
+- **Mac.** The app's `kura serve` child gets `--sync`, so the Mac syncs while
   the app is open. Settings' **Server** pane has a Tailscale card: who this Mac
   is signed in as, the **Sync over Tailscale** switch, and the Remote Address
   with **Pair…**, which shows the code for a device that isn't on your

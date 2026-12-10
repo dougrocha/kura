@@ -3,15 +3,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-cargo build --release -p kura-server --bin kura-server
+cargo build --release -p kura --bin kura
 swift build -c release --package-path mac
 
 app=mac/build/Kura.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "mac/.build/release/Kura" "$app/Contents/MacOS/Kura"
-# Not `kura`: it would overwrite `Kura`, since the filesystem ignores case.
-cp target/release/kura-server "$app/Contents/MacOS/kura-server"
+# The `kura` CLI, which the app runs as `kura serve`. Not named `kura`: it
+# would overwrite `Kura`, since the filesystem ignores case.
+cp target/release/kura "$app/Contents/MacOS/kura-server"
 cp mac/Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 build=$(date +%Y%m%d%H%M%S)
 sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" mac/Info.plist > "$app/Contents/Info.plist"
