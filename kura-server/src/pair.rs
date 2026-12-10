@@ -41,8 +41,8 @@ use serde::{Deserialize, Serialize};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use crate::{
-    HttpPeer, SYNC_PORT,
-    device::{self, BlockedDevices, Device, Fingerprint, PairedDevice, PairedDevices, clean_name},
+    HttpPeer, SYNC_PORT, control,
+    device::{Device, Fingerprint, PairedDevice, clean_name},
     error::{ApiError, ApiResult, blocking},
     peer::host_and_port,
     tailnet::{self, Link, NodeId, Tailnet},
@@ -163,10 +163,7 @@ pub(crate) struct Confirm {
 pub(crate) struct Pairing(Arc<Inner>);
 
 struct Inner {
-    me: Fingerprint,
-    name: String,
-    paired: PairedDevices,
-    blocked: BlockedDevices,
+    device: Arc<Device>,
     window: Mutex<Option<Window>>,
 }
 
@@ -185,14 +182,8 @@ struct Pending {
 }
 
 impl Pairing {
-    pub(crate) fn new(device: &Device) -> Self {
-        Self(Arc::new(Inner {
-            me: device.key.fingerprint(),
-            name: device.key.name().to_owned(),
-            paired: device.paired.clone(),
-            blocked: device.blocked.clone(),
-            window: Mutex::new(None),
-        }))
+    pub(crate) fn new(device: Arc<Device>) -> Self {
+        Self(Arc::new(Inner { device, window: Mutex::new(None) }))
     }
 
     /// Opens a window with a fresh code, closing any earlier one.
@@ -228,7 +219,7 @@ impl Pairing {
         let key = spake.finish(&message).map_err(|_| refused("bad_pairing", "that isn't a pairing message"))?;
         let port = hello.port.filter(|&p| p != 0);
         open.pending.insert(caller.fingerprint, Pending { name: clean_name(&hello.name), key, port });
-        Ok(Hello { spake: hex::encode(reply), name: self.0.name.clone(), port: None })
+        Ok(Hello { spake: hex::encode(reply), name: self.0.device.key.name().to_owned(), port: None })
     }
 
     fn confirm(&self, caller: &Caller, confirm: &Confirm) -> ApiResult<Confirm> {
@@ -242,7 +233,8 @@ impl Pairing {
         let Some(pending) = open.pending.remove(&caller.fingerprint) else {
             return Err(refused("bad_pairing", "pair again from the start"));
         };
-        let seen = transcript(self.0.me, caller.fingerprint, &self.0.name, &pending.name);
+        let seen =
+            transcript(self.0.device.key.fingerprint(), caller.fingerprint, self.0.device.key.name(), &pending.name);
         if !proves(&pending.key, Side::Client, &seen, &confirm.proof) {
             open.tries_left -= 1;
             if open.tries_left == 0 {
@@ -259,8 +251,8 @@ impl Pairing {
             address: Some(SocketAddr::new(caller.address.ip(), pending.port.unwrap_or(SYNC_PORT)).to_string()),
         };
         // A code is the user's say-so: it brings back a device that was removed.
-        self.0.blocked.lift_certificate(caller.fingerprint)?;
-        self.0.paired.add(device)?;
+        self.0.device.blocked.lift_certificate(caller.fingerprint)?;
+        self.0.device.paired.add(device)?;
         Ok(Confirm { proof: proof(&pending.key, Side::Server, &seen) })
     }
 }
@@ -313,36 +305,27 @@ async fn confirm(
 /// Asks the `kura serve --sync` using the device folder `dir` to open a pairing
 /// window, over the Unix socket it keeps there.
 pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
-    let not_running = |why: &dyn fmt::Display| {
-        Error::Sync(format!(
-            "couldn't reach this device's sync server: is `kura serve --sync` running on this device? ({why})"
-        ))
-    };
-    let client = reqwest::Client::builder()
-        .unix_socket(device::socket_path(dir))
-        .no_proxy()
-        .build()
-        .map_err(|e| not_running(&e))?;
-    let response = client.post("http://kura/sync/pairing").send().await.map_err(|e| not_running(&e))?;
-    match response.status() {
-        status if status.is_success() => response.json().await.map_err(|e| not_running(&e)),
-        status => Err(Error::Sync(format!(
-            "this device's sync server answered {status}: {}",
-            response.text().await.unwrap_or_default()
-        ))),
-    }
+    let window = control::ask(dir, reqwest::Method::POST, "/sync/pairing").await?;
+    window.ok_or_else(|| {
+        Error::Sync(
+            "couldn't reach this device's sync server: is `kura serve --sync` running on this device? \
+             (error sending request for url (http://kura/sync/pairing))"
+                .into(),
+        )
+    })
 }
 
 /// Pairs this device with the one at `address`, which shows `code`, and saves it.
 /// `port` is where this device listens for sync, when it does, so the other
 /// side can reach it there.
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
-    let server = HttpPeer::with_pin(address, device, Pin::FirstSeen)?;
+    let server = HttpPeer::build(address, device, Pin::FirstSeen, None)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
-    let reply: Hello =
-        server.post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned(), port }).await?;
+    let reply: Hello = server
+        .post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned(), port })
+        .await?;
     let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
     let key = spake.finish(&message).map_err(|_| garbled())?;
     let them = server.fingerprint().expect("a reply means TLS showed a certificate");
@@ -396,7 +379,7 @@ pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port
     let (blocked, id) = (device.blocked.clone(), node.id.clone());
     blocking(move || blocked.lift_node(&id)).await?;
     let remote = remote.to_string();
-    let peer = HttpPeer::with_pin_from(&remote, device, Pin::FirstSeen, local)?;
+    let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Some(local))?;
     kura_core::Peer::hello(&peer).await?;
     let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
     // It may be a reinstall that was removed under its old certificate too.
@@ -432,8 +415,8 @@ mod tests {
     #[test]
     fn another_devices_confirm_leaves_a_pairing_alone() {
         let tmp = tempfile::tempdir().unwrap();
-        let server = Device::open(tmp.path()).unwrap();
-        let pairing = Pairing::new(&server);
+        let server = Arc::new(Device::open(tmp.path()).unwrap());
+        let pairing = Pairing::new(server.clone());
         let code = pairing.open();
         let caller = |n: u8| Caller {
             fingerprint: format!("{n:02x}").repeat(32).parse().unwrap(),
