@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use scuttle_sync::{Lww, LwwSet, Merge, Stamp};
+use scuttle_sync::{Lww, LwwSet, Merge, ReplicaId, Stamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -134,35 +134,45 @@ impl ImageDoc {
         })
     }
 
-    pub(crate) fn reassert(&self, image: &ImageHash, stamps: &std::collections::BTreeSet<Stamp>) -> Vec<Edit> {
+    pub(crate) fn reassert(
+        &self,
+        image: &ImageHash,
+        stamps: &std::collections::BTreeSet<Stamp>,
+        me: ReplicaId,
+    ) -> Vec<(Edit, Stamp)> {
         let ours = |stamp: Stamp| stamps.contains(&stamp);
+        let just_after = |stamp: Stamp| Stamp::new(stamp.wall_ms(), stamp.counter().saturating_add(1), me);
         let mut edits = Vec::new();
         let mut named = false;
         if let Some(present) = self.present.as_ref().filter(|p| ours(p.stamp())) {
             match (*present.value(), &self.fixed, &self.name) {
                 (true, Some(fixed), Some(name)) => {
-                    edits.push(Edit::Add {
+                    let add = Edit::Add {
                         image: image.clone(),
                         name: name.value().clone(),
                         extension: fixed.extension.clone(),
                         created_at: fixed.created_at,
                         tags: Vec::new(),
-                    });
+                    };
+                    edits.push((add, just_after(present.stamp().max(name.stamp()))));
                     named = true;
                 }
-                (false, ..) => edits.push(Edit::Delete { image: image.clone() }),
+                (false, ..) => edits.push((Edit::Delete { image: image.clone() }, just_after(present.stamp()))),
                 _ => {}
             }
         }
         if let Some(name) = self.name.as_ref().filter(|n| !named && ours(n.stamp())) {
-            edits.push(Edit::Rename { image: image.clone(), name: name.value().clone() });
+            let rename = Edit::Rename { image: image.clone(), name: name.value().clone() };
+            edits.push((rename, just_after(name.stamp())));
         }
         for (tag, entry) in self.tags.entries().filter(|(_, e)| ours(e.stamp())) {
-            edits.push(Edit::Tag { image: image.clone(), tag: tag.clone(), present: *entry.value() });
+            let edit = Edit::Tag { image: image.clone(), tag: tag.clone(), present: *entry.value() };
+            edits.push((edit, just_after(entry.stamp())));
         }
         for (source, field) in [(CaptionSource::Ocr, &self.ocr), (CaptionSource::Manual, &self.manual)] {
             if let Some(value) = field.as_ref().filter(|c| ours(c.stamp())) {
-                edits.push(Edit::Caption { image: image.clone(), source, value: value.value().clone() });
+                let edit = Edit::Caption { image: image.clone(), source, value: value.value().clone() };
+                edits.push((edit, just_after(value.stamp())));
             }
         }
         edits
@@ -329,6 +339,28 @@ mod tests {
         assert!(wire.starts_with(r#"{"kind":"tag","#), "{wire}");
         assert_eq!(serde_json::from_str::<Edit>(&wire).unwrap(), edit);
         assert!(serde_json::from_str::<Edit>(r#"{"kind":"delete","image":"../etc"}"#).is_err());
+    }
+
+    #[test]
+    fn a_re_sent_value_is_stamped_just_after_the_original_and_never_below_the_name_it_carries() {
+        const ME: ReplicaId = ReplicaId::from_bytes([3; 32]);
+        let mut doc = add("cat", 100, MAC);
+        doc.merge_from(
+            &Edit::Rename { image: hash(), name: ImageName::parse("kitty").unwrap() }.delta(Stamp::new(120, 4, MAC)),
+        );
+        doc.merge_from(
+            &Edit::Tag { image: hash(), tag: Tag::parse("new").unwrap(), present: true }.delta(Stamp::new(130, 0, MAC)),
+        );
+        let queued = doc.stamps().filter(|s| s.replica() == MAC).collect();
+
+        let edits = doc.reassert(&hash(), &queued, ME);
+
+        let stamps: Vec<_> = edits.iter().map(|(_, stamp)| *stamp).collect();
+        assert!(stamps.iter().all(|s| s.replica() == ME));
+        assert!(matches!(edits[0].0, Edit::Add { .. }));
+        assert_eq!(stamps[0], Stamp::new(120, 5, ME), "the add carries the later name's time");
+        assert_eq!(stamps[1], Stamp::new(100, 1, ME), "the tag the add made");
+        assert_eq!(stamps[2], Stamp::new(130, 1, ME));
     }
 
     #[test]

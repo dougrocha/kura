@@ -480,13 +480,7 @@ mod tests {
     fn peers_are_found_by_name_domain_or_address_and_dialed_over_the_same_family() {
         let Tailnet::Running { me, peers, .. } = parse_status(STATUS) else { panic!("not running") };
         let found = |host: &str| find_peer(&peers, host).map(|n| n.name.as_str());
-        for host in [
-            "laptop",
-            "Laptop",
-            "laptop.example.ts.net.",
-            "100.64.0.1",
-            "[fd7a:115c:a1e0::1]",
-        ] {
+        for host in ["laptop", "Laptop", "laptop.example.ts.net.", "100.64.0.1", "[fd7a:115c:a1e0::1]"] {
             assert_eq!(found(host), Some("laptop"), "{host}");
         }
         for host in ["lap", "100.64.0.9", "192.168.0.59", ""] {
@@ -494,10 +488,7 @@ mod tests {
         }
         let laptop = find_peer(&peers, "laptop").unwrap();
         let Route { remote, local } = route(&me, laptop, 17879).unwrap();
-        assert_eq!(
-            (remote.to_string().as_str(), local.to_string().as_str()),
-            ("100.64.0.1:17879", "100.64.0.2")
-        );
+        assert_eq!((remote.to_string().as_str(), local.to_string().as_str()), ("100.64.0.1:17879", "100.64.0.2"));
         let v6_only = Node { ips: vec!["fd7a:115c:a1e0::1".parse().unwrap()], ..laptop.clone() };
         let Route { remote, local } = route(&me, &v6_only, 7879).unwrap();
         assert_eq!(

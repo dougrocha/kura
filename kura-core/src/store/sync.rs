@@ -102,6 +102,11 @@ impl Tx {
         if let Some(o) = op {
             return Ok(Some(op_row(origin, o.seq, &o.stamp, &o.prev, o.body)?.head()));
         }
+        self.base_of(origin).await
+    }
+
+    async fn base_of(&mut self, origin: ReplicaId) -> Result<Option<Head>> {
+        let key = origin.to_string();
         let base = sqlx::query!(
             r#"SELECT base_seq AS "seq!: i64", base_stamp AS "stamp!", base_content AS "content!"
                FROM sync_runs WHERE origin = ?"#,
@@ -111,6 +116,87 @@ impl Tx {
         .await
         .internal("loading log head")?;
         base.map(|b| Ok(Head { seq: seq(b.seq), stamp: parse(&b.stamp)?, content: parse(&b.content)? })).transpose()
+    }
+
+    pub(crate) async fn vector(&mut self) -> Result<VersionVector> {
+        let origins = sqlx::query_scalar!(r#"SELECT origin AS "origin!" FROM sync_origins"#)
+            .fetch_all(&mut *self.tx)
+            .await
+            .internal("loading origins")?;
+        let mut heads = Vec::with_capacity(origins.len());
+        for origin in origins {
+            let origin: ReplicaId = parse(&origin)?;
+            if let Some(head) = self.head_of(origin).await? {
+                heads.push((origin, head));
+            }
+        }
+        Ok(heads.into_iter().collect())
+    }
+
+    pub(crate) async fn ops_held(&mut self) -> Result<usize> {
+        let held = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "held!: i64" FROM sync_ops"#)
+            .fetch_one(&mut *self.tx)
+            .await
+            .internal("counting ops")?;
+        Ok(usize::try_from(held).unwrap_or(usize::MAX))
+    }
+
+    async fn ops_between(&mut self, origin: ReplicaId, from: u64, to: u64) -> Result<Vec<Op<RawEdit>>> {
+        let (key, from, to) = (origin.to_string(), int(from), int(to));
+        let rows = sqlx::query!(
+            r#"SELECT seq AS "seq!: i64", stamp AS "stamp!", prev AS "prev!", body AS "body!"
+               FROM sync_ops WHERE origin = ? AND seq BETWEEN ? AND ? ORDER BY seq"#,
+            key,
+            from,
+            to
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .internal("loading ops")?;
+        rows.into_iter().map(|o| op_row(origin, o.seq, &o.stamp, &o.prev, o.body)).collect()
+    }
+
+    pub(crate) async fn load_log_around(
+        &mut self,
+        replica: ReplicaRow,
+        page: &[Op<RawEdit>],
+    ) -> Result<LogParts<RawEdit>> {
+        let mut spans: BTreeMap<ReplicaId, (u64, u64)> = BTreeMap::new();
+        for op in page {
+            let span = spans.entry(op.origin).or_insert((op.seq, op.seq));
+            *span = (span.0.min(op.seq), span.1.max(op.seq));
+        }
+        let mut runs = Vec::with_capacity(spans.len());
+        for (origin, (lowest, highest)) in spans {
+            if let Some(head) = self.head_of(origin).await? {
+                runs.push(self.run_around(origin, head, lowest, highest).await?);
+            }
+        }
+        Ok(LogParts { me: replica.me, restored: replica.restored, runs })
+    }
+
+    async fn run_around(
+        &mut self,
+        origin: ReplicaId,
+        head: Head,
+        lowest: u64,
+        highest: u64,
+    ) -> Result<RunParts<RawEdit>> {
+        if lowest > head.seq {
+            return Ok(RunParts { origin, base: Some(head), ops: Vec::new() });
+        }
+        let base = self.base_of(origin).await?;
+        let floor = base.map_or(1, |b| b.seq + 1);
+        let from = lowest.saturating_sub(1).max(floor);
+        let mut ops = self.ops_between(origin, from, highest.min(head.seq)).await?;
+        if from == floor {
+            return Ok(RunParts { origin, base, ops });
+        }
+        if ops.is_empty() {
+            return Err(internal("loading log", format!("op {from} from {origin} is missing")));
+        }
+        let before = ops.remove(0);
+        Ok(RunParts { origin, base: Some(before.head()), ops })
     }
 
     pub(crate) async fn insert_op(&mut self, op: &Op<RawEdit>) -> Result<()> {
@@ -127,10 +213,20 @@ impl Tx {
         .execute(&mut *self.tx)
         .await
         .internal("storing op")?;
+        self.note_origin(op.origin).await
+    }
+
+    async fn note_origin(&mut self, origin: ReplicaId) -> Result<()> {
+        let origin = origin.to_string();
+        sqlx::query!("INSERT OR IGNORE INTO sync_origins (origin) VALUES (?)", origin)
+            .execute(&mut *self.tx)
+            .await
+            .internal("noting origin")?;
         Ok(())
     }
 
     pub(crate) async fn load_log(&mut self, replica: ReplicaRow) -> Result<LogParts<RawEdit>> {
+        self.log_loads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let bases = sqlx::query!(
             r#"SELECT origin AS "origin!", base_seq AS "base_seq!: i64", base_stamp AS "base_stamp!",
                       base_content AS "base_content!" FROM sync_runs"#
@@ -189,6 +285,7 @@ impl Tx {
             if before.bases.get(&origin) == Some(&base) {
                 continue;
             }
+            self.note_origin(origin).await?;
             let (origin, base_seq, base_stamp) = (origin.to_string(), int(base.seq), base.stamp.to_string());
             let content = base.content.to_string();
             sqlx::query!(
@@ -235,6 +332,24 @@ impl Tx {
             .fetch_all(&mut *self.tx)
             .await
             .internal("loading image docs")?;
+        rows.into_iter().map(|r| doc_row(r.hash, &r.doc)).collect()
+    }
+
+    pub(crate) async fn docs_after(
+        &mut self,
+        after: Option<&ImageHash>,
+        limit: usize,
+    ) -> Result<Vec<(ImageHash, ImageDoc)>> {
+        let (after, limit) = (after.map_or("", ImageHash::as_str), int(limit as u64));
+        let rows = sqlx::query!(
+            r#"SELECT image_hash AS "hash!", doc AS "doc!" FROM sync_docs
+               WHERE image_hash > ? ORDER BY image_hash LIMIT ?"#,
+            after,
+            limit
+        )
+        .fetch_all(&mut *self.tx)
+        .await
+        .internal("loading image docs")?;
         rows.into_iter().map(|r| doc_row(r.hash, &r.doc)).collect()
     }
 

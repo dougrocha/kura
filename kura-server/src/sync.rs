@@ -632,7 +632,7 @@ async fn hello(State(lib): State<Library>) -> ApiResult<Json<Hello>> {
 }
 
 async fn pull(State(lib): State<Library>, JsonBody(body): JsonBody<PullRequest>) -> ApiResult<Json<PullReply>> {
-    Ok(Json(lib.sync_pull(&body.have, body.limit).await?))
+    Ok(Json(lib.sync_pull_paged(&body.have, body.limit, body.snapshot_after.as_ref()).await?))
 }
 
 async fn poke(State(ctx): State<Arc<Context>>, Extension(caller): Extension<Caller>) -> StatusCode {

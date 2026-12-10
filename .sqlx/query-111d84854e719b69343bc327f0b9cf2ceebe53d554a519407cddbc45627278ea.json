@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT image_hash AS \"hash!\", doc AS \"doc!\" FROM sync_docs\n               WHERE image_hash > ? ORDER BY image_hash LIMIT ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "hash!",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "doc!",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "111d84854e719b69343bc327f0b9cf2ceebe53d554a519407cddbc45627278ea"
+}
