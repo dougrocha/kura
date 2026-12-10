@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use scuttle_sync::{Head, LogParts, Op, ReplicaId, RunParts, Stamp, VersionVector};
 
-use super::WriteTx;
+use super::Tx;
 use crate::{
     error::{Result, ResultExt, internal},
     model::ImageHash,
@@ -40,7 +40,7 @@ fn int(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-impl WriteTx {
+impl Tx {
     pub(crate) async fn replica(&mut self) -> Result<Option<ReplicaRow>> {
         let row =
             sqlx::query!(r#"SELECT id AS "id!", clock AS "clock!", restored AS "restored!: bool" FROM sync_replica"#)

@@ -18,7 +18,7 @@ use crate::{
     search::{SearchCache, SearchQuery, SearchResults},
     source::Source,
     store::{
-        Query, Store, WriteTx,
+        Query, Store, Tx,
         files::{Layout, LockGuard},
         upgrade,
     },
@@ -396,7 +396,7 @@ impl Library {
         Ok(Edited { image: self.image(&hash).await?, changed: true })
     }
 
-    async fn commit_edits(&self, mut tx: WriteTx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
+    async fn commit_edits(&self, mut tx: Tx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
         let mut dropped = Vec::new();
         for edit in edits {
             dropped.append(&mut record_local(&mut tx, &self.inner.layout, edit).await?.dropped);
