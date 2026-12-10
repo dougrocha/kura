@@ -129,7 +129,7 @@ struct Node {
     address: String,
     /// The control socket.
     control: PathBuf,
-    /// Set when the node pulls from its paired devices by itself.
+    /// The node's sync, which pulls from its paired devices by itself only when started with `start`.
     syncing: Option<Syncing>,
     /// Its view of the tailnet, and the settings file `sync.tailscale` is in.
     tailscale: Fake,
@@ -147,8 +147,8 @@ impl Node {
             lib,
             device,
             address: server.address.to_string(),
-            control: server.control,
-            syncing: None,
+            control: server.control.clone(),
+            syncing: Some(server),
             tailscale,
             settings,
         }
@@ -188,8 +188,8 @@ impl Node {
         Self {
             lib,
             device: syncing.device().clone(),
-            address: syncing.address().to_string(),
-            control: syncing.control().to_owned(),
+            address: syncing.address.to_string(),
+            control: syncing.control.clone(),
             syncing: Some(syncing),
             tailscale,
             settings,
