@@ -10,27 +10,46 @@ struct PairingCodeSheet: View {
     @State private var remaining = 0
     @State private var failure: String?
     @State private var joined: String?
+    @State private var typing = false
 
     private static let side: CGFloat = 200
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text("Add Device").font(.headline)
-            content
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+        VStack(spacing: 16) {
+            Text(typing ? "Enter Code" : "Add Device").font(.headline)
+            #if os(macOS)
+            if typing {
+                CodeEntry(model: model, back: { typing = false }, paired: { dismiss() })
+            } else {
+                content
+                buttons
             }
+            #else
+            content
+            buttons
+            #endif
         }
         .padding(20)
-        .frame(width: 280)
+        .frame(width: 300)
         .task(id: issue) { await start() }
+    }
+
+    private var buttons: some View {
+        HStack {
+            #if os(macOS)
+            if joined == nil {
+                Button("Enter Code…") { typing = true }
+            }
+            #endif
+            Spacer()
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
+        }
     }
 
     @ViewBuilder private var content: some View {
         if let joined {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 56))
                     .foregroundStyle(.green)
@@ -48,25 +67,27 @@ struct PairingCodeSheet: View {
                         .opacity(expired ? 0.25 : 1)
                     if expired { renew }
                 }
-                Text("Scan with Kura on your phone.")
-                    .foregroundStyle(.secondary)
-                if !expired {
-                    Text("Or type \(Text(code.code).monospaced().fontWeight(.semibold))")
-                        .textSelection(.enabled)
-                }
             } else {
                 Text(code.code)
                     .font(.system(size: 40, weight: .semibold, design: .monospaced))
                     .textSelection(.enabled)
                     .opacity(expired ? 0.25 : 1)
-                Text("Type this code in Kura on your phone.")
-                    .foregroundStyle(.secondary)
                 if expired { renew }
             }
-            Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.tertiary)
+            VStack(spacing: 4) {
+                if qr != nil {
+                    Text("Scan with Kura on your phone.").foregroundStyle(.secondary)
+                }
+                if !expired, let address = code.link?.address {
+                    Text("Or type \(Text(code.code).monospaced().fontWeight(.semibold)) at \(address)")
+                        .textSelection(.enabled)
+                }
+                Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+            .multilineTextAlignment(.center)
         } else if let failure {
             ErrorLabel(message: failure)
             Button("Try Again") { issue += 1 }
@@ -134,3 +155,84 @@ private extension CIImage {
         return composited(over: white)
     }
 }
+
+#if os(macOS)
+/// Pairing from this Mac: the address and code another device shows.
+private struct CodeEntry: View {
+    let model: DevicesModel
+    let back: () -> Void
+    let paired: () -> Void
+    @State private var address = ""
+    @State private var code = ""
+    @State private var working = false
+    @State private var failure: String?
+    @FocusState private var focus: Field?
+
+    private enum Field { case address, code }
+
+    private var target: String { address.trimmingCharacters(in: .whitespaces) }
+    private var digits: String { code.filter(\.isNumber) }
+    private var ready: Bool { !target.isEmpty && (digits.isEmpty || digits.count == 6) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Address", text: $address, prompt: Text("Address"))
+                .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: .address)
+                .disabled(working)
+                .onSubmit(pair)
+                .onChange(of: address) {
+                    if let link = PairLink(target) {
+                        address = link.address
+                        code = link.code
+                    }
+                }
+            TextField("Code", text: $code, prompt: Text("6-digit code"))
+                .font(.title3.monospaced())
+                .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: .code)
+                .disabled(working)
+                .onSubmit(pair)
+            DeviceWords.pairHint
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let failure {
+                ErrorLabel(message: failure)
+            }
+            HStack {
+                if working { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Back", action: back)
+                    .keyboardShortcut(.cancelAction)
+                Button("Pair", action: pair)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!ready || working)
+            }
+        }
+        .onAppear { focus = .address }
+    }
+
+    private func pair() {
+        guard ready, !working else { return }
+        working = true
+        failure = nil
+        Task {
+            defer { working = false }
+            do {
+                if digits.isEmpty {
+                    try await model.pairOverTailscale(target)
+                } else {
+                    try await model.pair(target, code: digits)
+                }
+                paired()
+            } catch let error as KuraError where error.needsCode && digits.isEmpty {
+                failure = "\(target) needs a code."
+                focus = .code
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+}
+#endif

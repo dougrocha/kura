@@ -429,6 +429,24 @@ async fn an_edit_reaches_a_paired_device_at_once_when_neither_would_pull_for_an_
 }
 
 #[tokio::test]
+async fn an_edit_made_by_another_process_on_the_same_library_pokes_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hour = Duration::from_secs(3600);
+    let (mac, mac_sync) = start_syncing(&tmp.path().join("mac"), hour).await;
+    let (server, mut arsene_sync) = start_syncing(&tmp.path().join("server"), hour).await;
+    pair_both_ways(&mac_sync, &arsene_sync);
+    mac_sync.status().sync_now().await.unwrap();
+    arsene_sync.status().sync_now().await.unwrap();
+
+    let (paths, _) = Node::open(&tmp.path().join("mac"));
+    let cli = Library::open_with(paths, quick()).await.unwrap();
+    let _ = cli.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
+
+    assert_eq!(next_synced(&mut arsene_sync).await, (1, 1));
+    assert_eq!(names(&server).await, names(&mac).await);
+}
+
+#[tokio::test]
 async fn applying_pulled_edits_is_not_a_local_edit_so_it_pokes_nobody_back() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;

@@ -73,7 +73,8 @@ struct TagBar: View {
                     .padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
             }
-            GlassEffectContainer(spacing: 6) {
+            ScrollView(.horizontal) {
+              GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "tag")
                         .foregroundStyle(.secondary)
@@ -125,7 +126,11 @@ struct TagBar: View {
                         .accessibilityLabel("Add tag")
                     }
                 }
+              }
+              .padding(.vertical, 2)
             }
+            .scrollIndicators(.never)
+            .defaultScrollAnchor(.center)
         }
         .onChange(of: focused) {
             if !focused && adding && draft.trimmingCharacters(in: .whitespaces).isEmpty { cancel() }
@@ -204,9 +209,10 @@ struct CaptionSection: View {
                 ScrollView {
                     Text(caption.text)
                         .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: 72)
+                .frame(maxWidth: .infinity, maxHeight: 72)
                 .help(caption.isManual ? "Edited by you" : "Read from the image")
             }
         } else {
@@ -273,3 +279,4 @@ struct CaptionEditSheet: View {
         }
     }
 }
+

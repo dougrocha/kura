@@ -37,6 +37,7 @@
 //! Hash file URLs send `ETag` and `Cache-Control: immutable`, and honor
 //! `If-None-Match` (304) and single `Range` requests (206).
 
+mod clock;
 mod config;
 pub mod control;
 pub mod device;

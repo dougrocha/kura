@@ -22,6 +22,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 8)
                 .animation(.snappy, value: columns)
             }
+            .refreshable { await library.refresh() }
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             .simultaneousGesture(
                 MagnifyGesture().onEnded { pinch in
@@ -47,6 +48,9 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                }
+                if library.isRefreshing {
+                    ToolbarItem(placement: .topBarLeading) { ProgressView() }
                 }
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.fixed, placement: .bottomBar)

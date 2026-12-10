@@ -137,7 +137,9 @@ final class DevicesModel {
 }
 
 extension DeviceRow {
-    var symbol: String {
+    var symbol: String { Self.symbol(for: name) }
+
+    static func symbol(for name: String) -> String {
         let name = name.lowercased()
         if name.contains("iphone") { return "iphone" }
         if name.contains("ipad") { return "ipad" }
@@ -151,13 +153,34 @@ extension DeviceRow {
         return lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
     }
 
-    var pairedBy: String {
-        switch (viaTailscale, viaCode) {
-        case (true, true): "Tailscale and code"
-        case (true, false): "Tailscale"
-        case (false, true): "Code"
-        case (false, false): "Not paired"
-        }
+    /// What a device's details show, in order, on both apps.
+    @MainActor func facts(now: Date = .now) -> [DeviceFact] {
+        let lastSync = lastSynced.map { Self.ago($0, now: now) }.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return [
+            DeviceFact(label: "Address", value: address ?? "Unknown"),
+            DeviceFact(label: "Last Sync", value: lastSync ?? "Never"),
+            DeviceFact(label: "Fingerprint", value: short, monospaced: true),
+        ]
+    }
+}
+
+struct DeviceFact: Identifiable {
+    let label: String
+    let value: String
+    var monospaced = false
+
+    var id: String { label }
+}
+
+enum DeviceWords {
+    static let removeButton = "Remove Device…"
+    static let removeMessage = "Stops syncing until you pair again."
+    static let emptyTitle = "No Devices"
+    static let emptyMessage = "Pair a phone or computer."
+    static var pairHint: Text { Text("Mac: Settings › Devices › Add Device. Linux: `kura sync pair`.") }
+
+    static func removeTitle(_ device: DeviceRow?) -> String {
+        "Remove \(device?.name ?? "Device")?"
     }
 }
 
@@ -169,6 +192,54 @@ struct ErrorLabel: View {
     }
 }
 
+struct DeviceGlyph: View {
+    let symbol: String
+    var dimmed = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.title2)
+            .foregroundStyle(dimmed ? .secondary : .primary)
+            .accessibilityHidden(true)
+    }
+}
+
+/// One device in the Devices list: glyph, name, address, status, then the platform's details button.
+struct DeviceLine<Accessory: View>: View {
+    let device: DeviceRow
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RowLabel(title: device.name, subtitle: device.address, prominent: true) {
+                DeviceGlyph(symbol: device.symbol, dimmed: !device.isSyncing)
+            }
+            Spacer(minLength: 4)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Text(device.status(now: context.date))
+                    .font(.subheadline)
+                    .foregroundStyle(device.isFailing ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            accessory
+        }
+    }
+}
+
+struct InfoButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Details", systemImage: "info.circle", action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .imageScale(.large)
+            .help("Details")
+    }
+}
+
+#if os(macOS)
 struct DeviceInfo: View {
     let device: DeviceRow
     let remove: () -> Void
@@ -176,41 +247,33 @@ struct DeviceInfo: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(device.name, systemImage: device.symbol).font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow {
-                    Text("Address").foregroundStyle(.secondary)
-                    Text(device.address ?? "Not known yet").monospaced().textSelection(.enabled)
-                }
-                GridRow {
-                    Text("Fingerprint").foregroundStyle(.secondary)
-                    Text(device.short).monospaced().textSelection(.enabled)
-                }
-                GridRow {
-                    Text("Paired by").foregroundStyle(.secondary)
-                    Text(device.pairedBy)
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    ForEach(device.facts(now: context.date)) { fact in
+                        GridRow {
+                            Text(fact.label).foregroundStyle(.secondary)
+                            Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
+                        }
+                    }
                 }
             }
-            .font(.callout)
             if let error = device.lastError {
                 Text(error)
-                    .font(.callout)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button("Remove…", role: .destructive, action: remove)
+            Button(DeviceWords.removeButton, role: .destructive, action: remove)
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
     }
 }
 
-#if os(macOS)
 struct DevicesPane: View {
     @State private var model: DevicesModel
     @State private var removing: DeviceRow?
     @State private var adding = false
-    @State private var enteringCode = false
     private let polling: Bool
 
     init(model: DevicesModel, polling: Bool = true) {
@@ -225,18 +288,12 @@ struct DevicesPane: View {
     var body: some View {
         Form {
             Section("This Mac") {
-                HStack(spacing: 10) {
-                    Image(systemName: "laptopcomputer")
-                        .font(.title2)
-                        .frame(width: 32)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.thisDevice?.name ?? "This Mac").font(.headline)
-                        Text(model.thisDevice.map { $0.tailscale.account?.address ?? $0.short } ?? "Loading…")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
+                RowLabel(
+                    title: model.thisDevice?.name ?? "This Mac",
+                    subtitle: model.thisDevice?.tailscale.account?.address,
+                    prominent: true
+                ) {
+                    DeviceGlyph(symbol: model.thisDevice.map { DeviceRow.symbol(for: $0.name) } ?? "laptopcomputer")
                 }
             }
 
@@ -257,31 +314,32 @@ struct DevicesPane: View {
                 }
             }
 
-            Section {
-                if model.devices.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("No devices yet")
-                        Text("Add your iPhone or another computer.").font(.callout).foregroundStyle(.secondary)
+            if model.devices.isEmpty {
+                Section {
+                    ContentUnavailableView {
+                        Label(DeviceWords.emptyTitle, systemImage: "laptopcomputer.and.iphone")
+                    } description: {
+                        Text(DeviceWords.emptyMessage)
+                    } actions: {
+                        addButton
                     }
                 }
-                ForEach(model.devices) { device in
-                    DeviceRowView(model: model, device: device) { removing = device }
-                }
-            } header: {
-                Text("Devices")
-            } footer: {
-                HStack {
-                    if model.isSyncing { ProgressView().controlSize(.small) }
-                    Spacer()
-                    if model.devices.contains(where: \.isSyncing) {
-                        Button("Sync Now") { Task { await model.syncNow() } }
-                            .disabled(model.isSyncing)
+            } else {
+                Section {
+                    ForEach(model.devices) { device in
+                        DeviceRowView(model: model, device: device) { removing = device }
                     }
-                    Button("Enter Code…") { enteringCode = true }
-                    Button("Add Device…") { adding = true }
-                        .buttonStyle(.borderedProminent)
+                } header: {
+                    Text("Devices")
+                } footer: {
+                    HStack {
+                        Spacer()
+                        addButton
+                    }
                 }
             }
+
+            TailscaleSection(model: model)
         }
         .formStyle(.grouped)
         .task {
@@ -292,16 +350,20 @@ struct DevicesPane: View {
             }
         }
         .sheet(isPresented: $adding) { PairingCodeSheet(model: model) }
-        .sheet(isPresented: $enteringCode) { EnterCodeSheet(model: model) }
         .confirmationDialog(
-            "Remove \(removing?.name ?? "this device")?",
+            DeviceWords.removeTitle(removing),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { device in
             Button("Remove", role: .destructive) { Task { await model.remove(device) } }
         } message: { _ in
-            Text("It stops syncing with this Mac until you pair the two again.")
+            Text(DeviceWords.removeMessage)
         }
+    }
+
+    private var addButton: some View {
+        Button("Add Device…") { adding = true }
+            .buttonStyle(.borderedProminent)
     }
 }
 
@@ -319,36 +381,12 @@ private struct DeviceRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: device.symbol)
-                    .font(.title2)
-                    .foregroundStyle(device.isSyncing ? .primary : .secondary)
-                    .frame(width: 32)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(device.name).font(.headline).lineLimit(1)
-                    if let address = device.address {
-                        Text(address)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                Spacer()
+            DeviceLine(device: device) {
                 if working { ProgressView().controlSize(.small) }
-                TimelineView(.periodic(from: .now, by: 15)) { context in
-                    Text(device.status(now: context.date))
-                        .foregroundStyle(device.isFailing ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                        .help(device.lastError ?? "")
-                }
                 if !device.isSyncing {
                     Button("Pair", action: pairAgain).disabled(working || asking)
                 }
-                Button("Details", systemImage: "info.circle") { showingInfo = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Details")
+                InfoButton { showingInfo = true }
                     .popover(isPresented: $showingInfo, arrowEdge: .trailing) {
                         DeviceInfo(device: device) {
                             showingInfo = false
@@ -356,6 +394,7 @@ private struct DeviceRowView: View {
                         }
                     }
             }
+            .help(device.lastError ?? "")
             if asking {
                 HStack {
                     TextField("Code", text: $code, prompt: Text("6-digit code from \(device.name)"))
@@ -376,7 +415,6 @@ private struct DeviceRowView: View {
                 ErrorLabel(message: failure)
             }
         }
-        .padding(.vertical, 2)
     }
 
     private func pairAgain() {
@@ -400,86 +438,6 @@ private struct DeviceRowView: View {
                 asking = false
             } catch let error as KuraError where error.needsCode && ifCodeNeeded != nil {
                 ifCodeNeeded?()
-            } catch {
-                failure = error.localizedDescription
-            }
-        }
-    }
-}
-
-private struct EnterCodeSheet: View {
-    let model: DevicesModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var address = ""
-    @State private var code = ""
-    @State private var working = false
-    @State private var failure: String?
-    @FocusState private var focus: Field?
-
-    private enum Field { case address, code }
-
-    private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var digits: String { code.filter(\.isNumber) }
-    private var ready: Bool { !target.isEmpty && (digits.isEmpty || digits.count == 6) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Enter Code").font(.headline)
-            TextField("Address", text: $address, prompt: Text("arsene or 192.168.1.5:7879"))
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .address)
-                .disabled(working)
-                .onSubmit(pair)
-                .onChange(of: address) {
-                    if let link = PairLink(target) {
-                        address = link.address
-                        code = link.code
-                    }
-                }
-            TextField("Code", text: $code, prompt: Text("6-digit code"))
-                .font(.title3.monospaced())
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .code)
-                .disabled(working)
-                .onSubmit(pair)
-            Text("Shown under Add Device on a Mac, or by `kura sync pair` on Linux.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let failure {
-                ErrorLabel(message: failure)
-            }
-            HStack {
-                if working { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Pair", action: pair)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!ready || working)
-            }
-        }
-        .padding(20)
-        .frame(width: 340)
-        .onAppear { focus = .address }
-    }
-
-    private func pair() {
-        guard ready, !working else { return }
-        working = true
-        failure = nil
-        Task {
-            defer { working = false }
-            do {
-                if digits.isEmpty {
-                    try await model.pairOverTailscale(target)
-                } else {
-                    try await model.pair(target, code: digits)
-                }
-                dismiss()
-            } catch let error as KuraError where error.needsCode && digits.isEmpty {
-                failure = "\(target) needs a code."
-                focus = .code
             } catch {
                 failure = error.localizedDescription
             }

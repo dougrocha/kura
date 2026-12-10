@@ -11,7 +11,13 @@ struct KuraPhoneApp: App {
                 .environment(library)
                 .task { await library.run() }
                 .onChange(of: phase) { _, now in
-                    if now == .active { Task { await library.reviveIfNeeded() } }
+                    if now == .active {
+                        Task {
+                            await library.reviveIfNeeded()
+                            await library.importShared()
+                            await library.refresh()
+                        }
+                    }
                 }
         }
     }

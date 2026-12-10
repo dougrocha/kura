@@ -19,6 +19,8 @@
 		D89861807EDB7513A6BC2680 /* ImageEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */; };
 		497819307542602BD6567900 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B61A33538951D56F5A76F56 /* AddDeviceView.swift */; };
 		C94FFD021CF9059B581B0791 /* TailnetStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 377A02BC50DBD6B48932DC79 /* TailnetStatus.swift */; };
+		57884EC12CE350CDB7F179B9 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1010F83D3DA1A01D7134A40F /* ShareInbox.swift */; };
+		C03915D2F4E80BC371D4C609 /* InboxImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F699773323D970512FEDD33 /* InboxImport.swift */; };
 		0754CD1A6AACC4DB96CB9562 /* KuraClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0707B3B970F9427DEB694C06 /* KuraClient.swift */; };
 		5D112224EBC7DC66928F6098 /* NewImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C919FEEB99201F431CF40FDD /* NewImage.swift */; };
 		DF26A73E6781C3409AE8B10D /* VideoGIF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB6C97364C8BA9CC962005C /* VideoGIF.swift */; };
@@ -33,8 +35,35 @@
 		825FBE7CE14E20F9A245412C /* TailscaleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01DC6ECA593E0FAB48A6104 /* TailscaleCard.swift */; };
 		A6CA853E3D3DEF8EF7C59540 /* PairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FE2133C5A228956CC4C5D7 /* PairingSheet.swift */; };
 		26BB56C89F38FD92071E5F36 /* AppIconImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4258904B3F85B9BD2A249B53 /* AppIconImage.swift */; };
+		08DA985C1E88615F32CF3F4B /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1010F83D3DA1A01D7134A40F /* ShareInbox.swift */; };
+		7CB64DAC08895E4CC1ABD95F /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D6AB3D9DF38B65B80036F05 /* ShareViewController.swift */; };
+		29E0DEB5E0E1E4834073E496 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A013639E13B5CFBCEF1D43D7 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F792D0EFB1418B626276BBF4 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 3AECC07DAA4BDAEB39CA36DA /* AppIcon.icon */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D799BAE6088A90139B415FCC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E9AAE873372BDB57E44EE412;
+			remoteInfo = ShareExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7269C94C20DF3B26E51CB8EB /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				29E0DEB5E0E1E4834073E496,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		3E54A3E0736E77B8855CDA4C /* KuraPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KuraPhoneApp.swift; sourceTree = "<group>"; };
@@ -49,6 +78,8 @@
 		4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEditor.swift; sourceTree = "<group>"; };
 		4B61A33538951D56F5A76F56 /* AddDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDeviceView.swift; sourceTree = "<group>"; };
 		377A02BC50DBD6B48932DC79 /* TailnetStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailnetStatus.swift; sourceTree = "<group>"; };
+		1010F83D3DA1A01D7134A40F /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareInbox.swift; sourceTree = "<group>"; };
+		6F699773323D970512FEDD33 /* InboxImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxImport.swift; sourceTree = "<group>"; };
 		0707B3B970F9427DEB694C06 /* KuraClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KuraClient.swift; sourceTree = "<group>"; };
 		C919FEEB99201F431CF40FDD /* NewImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewImage.swift; sourceTree = "<group>"; };
 		6CB6C97364C8BA9CC962005C /* VideoGIF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoGIF.swift; sourceTree = "<group>"; };
@@ -63,6 +94,11 @@
 		E01DC6ECA593E0FAB48A6104 /* TailscaleCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailscaleCard.swift; sourceTree = "<group>"; };
 		D8FE2133C5A228956CC4C5D7 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
 		4258904B3F85B9BD2A249B53 /* AppIconImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconImage.swift; sourceTree = "<group>"; };
+		1D6AB3D9DF38B65B80036F05 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		28C51CFD6B79FC8122D0D479 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A5D845E50CB4ACA4CB32ABD4 /* Kura.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Kura.entitlements; sourceTree = "<group>"; };
+		1452D5436BFD8D81AE4D7EF8 /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
+		A013639E13B5CFBCEF1D43D7 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		3AECC07DAA4BDAEB39CA36DA /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		A341DFF75DC558F46D77246E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E8E306DCD5BFEC80896EA28D /* kura.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kura.h; sourceTree = "<group>"; };
@@ -77,6 +113,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4579FAF97CF4A11E02028EE3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -84,10 +127,12 @@
 			isa = PBXGroup;
 			children = (
 				7FEF08511E91E53AA4E6147A,
+				23EAEC7CC55F6A77AC112EFC,
 				1465F0D5689E092E86009941,
 				FE327CA3B2E41EE1F9D34690,
 				182D883481617DB79A71993F,
 				A341DFF75DC558F46D77246E,
+				A5D845E50CB4ACA4CB32ABD4,
 				EEFB3105186C0CA196E6B430,
 			);
 			sourceTree = "<group>";
@@ -107,8 +152,20 @@
 				4BB8A3B38A96E4E6E89C4BD2,
 				4B61A33538951D56F5A76F56,
 				377A02BC50DBD6B48932DC79,
+				1010F83D3DA1A01D7134A40F,
+				6F699773323D970512FEDD33,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		23EAEC7CC55F6A77AC112EFC = {
+			isa = PBXGroup;
+			children = (
+				1D6AB3D9DF38B65B80036F05,
+				28C51CFD6B79FC8122D0D479,
+				1452D5436BFD8D81AE4D7EF8,
+			);
+			path = ShareExtension;
 			sourceTree = "<group>";
 		};
 		1465F0D5689E092E86009941 /* Shared with the Mac */ = {
@@ -155,6 +212,7 @@
 			isa = PBXGroup;
 			children = (
 				EFE6E52CDBFD93F5D5BCA124,
+				A013639E13B5CFBCEF1D43D7,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -170,15 +228,33 @@
 				022F2255C58947B85A640D36,
 				0A489DC6C5C2EFC10E442565,
 				A0A9D3F8E5CC26D7889184E6,
+				7269C94C20DF3B26E51CB8EB,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E9FAD0C6CD43534327C0AF90,
 			);
 			name = Kura;
 			productName = Kura;
 			productReference = EFE6E52CDBFD93F5D5BCA124;
 			productType = "com.apple.product-type.application";
+		};
+		E9AAE873372BDB57E44EE412 /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 77C5E6F29E5407694A723CEE;
+			buildPhases = (
+				EB54DE36C8A48083F5F40E4A,
+				4579FAF97CF4A11E02028EE3,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ShareExtension;
+			productName = ShareExtension;
+			productReference = A013639E13B5CFBCEF1D43D7;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -202,6 +278,7 @@
 			projectRoot = "";
 			targets = (
 				0E8A3AD980EC179856012B7E,
+				E9AAE873372BDB57E44EE412,
 			);
 		};
 /* End PBXProject section */
@@ -253,6 +330,8 @@
 				D89861807EDB7513A6BC2680,
 				497819307542602BD6567900,
 				C94FFD021CF9059B581B0791,
+				57884EC12CE350CDB7F179B9,
+				C03915D2F4E80BC371D4C609,
 				0754CD1A6AACC4DB96CB9562,
 				5D112224EBC7DC66928F6098,
 				DF26A73E6781C3409AE8B10D,
@@ -270,7 +349,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EB54DE36C8A48083F5F40E4A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				08DA985C1E88615F32CF3F4B,
+				7CB64DAC08895E4CC1ABD95F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E9FAD0C6CD43534327C0AF90 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E9AAE873372BDB57E44EE412 /* ShareExtension */;
+			targetProxy = D799BAE6088A90139B415FCC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		B05BEBB064D0A38CFA49E7B1 /* Debug */ = {
@@ -390,11 +486,13 @@
 				"KURA_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
 				"KURA_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Kura.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_PREVIEWS = NO;
 				INFOPLIST_FILE = Info.plist;
+				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -426,11 +524,13 @@
 				"KURA_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
 				"KURA_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Kura.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_PREVIEWS = NO;
 				INFOPLIST_FILE = Info.plist;
+				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -455,6 +555,62 @@
 			};
 			name = Release;
 		};
+		9D5C7CB827B30A0FF093F266 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone.share;
+				PRODUCT_NAME = ShareExtension;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		CC3200198639F65AB8499A08 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone.share;
+				PRODUCT_NAME = ShareExtension;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -472,6 +628,15 @@
 			buildConfigurations = (
 				258A38BC256D3BE0936BEE7F,
 				AF08645F33FB7E7450F93573,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		77C5E6F29E5407694A723CEE = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9D5C7CB827B30A0FF093F266,
+				CC3200198639F65AB8499A08,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

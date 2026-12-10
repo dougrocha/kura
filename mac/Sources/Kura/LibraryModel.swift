@@ -31,6 +31,7 @@ final class LibraryModel {
     private(set) var configError: String?
     private(set) var serverStartedAt: Date?
     private(set) var sync = SyncStatus.unknown
+    private(set) var isRefreshing = false
 
     #if os(macOS)
     @ObservationIgnored private let server = ServerProcess()
@@ -333,6 +334,13 @@ final class LibraryModel {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    func refresh() async {
+        guard case .control(let address) = sync, !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await Task { _ = try? await SyncControl(address: address).syncNow() }.value
     }
 
     func refreshConfig() async {

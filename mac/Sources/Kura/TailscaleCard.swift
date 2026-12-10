@@ -2,22 +2,11 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
-#endif
 
-/// The Mac's Tailscale status and its sync switch. Pairing lives in Devices, Add Device.
+/// The Mac's Tailscale status and its sync switch, at the end of Devices.
 struct TailscaleSection: View {
-    @State private var model: DevicesModel
+    let model: DevicesModel
     @State private var pending: Bool?
-    private let polling: Bool
-
-    init(model: DevicesModel, polling: Bool = true) {
-        _model = State(initialValue: model)
-        self.polling = polling
-    }
-
-    init(control: SyncControl) {
-        self.init(model: DevicesModel(control: control))
-    }
 
     private var status: TailscaleStatus? { model.thisDevice?.tailscale }
 
@@ -35,25 +24,19 @@ struct TailscaleSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 10) {
-                TailscaleIcon(size: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(headline)
-                    if let detail {
-                        Text(detail)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                    }
-                }
-                Spacer()
-                #if os(macOS)
-                if case .off = status?.state {
+            LabeledContent {
+                switch status?.state {
+                case .signedIn(let account):
+                    Text(account.address).textSelection(.enabled)
+                case .off:
                     Button("Open Tailscale", action: openTailscale)
+                case nil:
+                    EmptyView()
                 }
-                #endif
+            } label: {
+                RowLabel(title: headline, subtitle: reason) {
+                    TailscaleIcon(size: RowIcon.side)
+                }
             }
             .contextMenu {
                 if let address = status?.account?.address {
@@ -63,20 +46,9 @@ struct TailscaleSection: View {
 
             Toggle(isOn: enabled) {
                 Text("Sync over Tailscale")
-                Text("Devices signed in as you sync on their own.")
+                Text("Your Tailscale devices sync without a code.")
             }
             .disabled(status == nil)
-
-            if let message = model.error {
-                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-            }
-        }
-        .task {
-            guard polling else { return }
-            while !Task.isCancelled {
-                await model.refresh()
-                try? await Task.sleep(for: .seconds(10))
-            }
         }
     }
 
@@ -88,15 +60,14 @@ struct TailscaleSection: View {
         }
     }
 
-    private var detail: String? {
+    private var reason: String? {
         switch status?.state {
-        case .signedIn(let account): [account.login, account.address].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .signedIn: nil
         case .off(let why): why
         case nil: model.error == nil ? "Checking…" : nil
         }
     }
 
-    #if os(macOS)
     private func openTailscale() {
         let app = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"].lazy
             .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
@@ -107,8 +78,8 @@ struct TailscaleSection: View {
             NSWorkspace.shared.open(download)
         }
     }
-    #endif
 }
+#endif
 
 struct TailscaleIcon: View {
     var size: CGFloat = 40

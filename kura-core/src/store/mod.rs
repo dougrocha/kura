@@ -270,6 +270,21 @@ impl Store {
         Ok(batch)
     }
 
+    pub(crate) async fn local_head(&self) -> Result<u64> {
+        let seq = sqlx::query_scalar!(
+            r#"SELECT COALESCE(
+                   (SELECT MAX(seq) FROM sync_ops WHERE origin = replica.id),
+                   (SELECT base_seq FROM sync_runs WHERE origin = replica.id),
+                   0
+               ) AS "seq!: i64"
+               FROM sync_replica AS replica"#
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .internal("loading the local log head")?;
+        Ok(seq.unwrap_or(0).unsigned_abs())
+    }
+
     pub(crate) async fn head_seq(&self) -> Result<ChangeSeq> {
         Ok(ChangeSeq(self.change_bounds().await?.1))
     }

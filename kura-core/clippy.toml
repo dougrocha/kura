@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "wait on the event itself; bound a hang with tokio::time::timeout or nextest's slow-timeout" },
+    { path = "tokio::time::sleep", reason = "wait on the event itself; bound a hang with tokio::time::timeout or nextest's slow-timeout" },
+    { path = "std::time::Instant::now", reason = "pass the time in, so tests don't depend on the clock" },
+]

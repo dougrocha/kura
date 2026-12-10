@@ -20,15 +20,17 @@ struct SettingsView: View {
                     NavigationLink {
                         PhoneDevicesDetail().navigationTitle("Devices")
                     } label: {
-                        Label {
-                            Text("Devices")
-                        } icon: {
-                            SettingsIcon(symbol: "laptopcomputer.and.iphone", color: .green, size: 30)
+                        LabeledContent {
+                            if let paired, paired > 0 { Text(paired, format: .number) }
+                        } label: {
+                            Label {
+                                Text("Devices")
+                            } icon: {
+                                SettingsIcon(symbol: "laptopcomputer.and.iphone", color: .green)
+                            }
                         }
                     }
-                    .badge(paired ?? 0)
                 }
-                TailnetStatusSection()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

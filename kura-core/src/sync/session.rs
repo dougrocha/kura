@@ -216,7 +216,7 @@ impl Library {
             let mut tx = self.store().begin_read().await?;
             let mut loaded = load(&mut tx).await?;
             if hello.replica == loaded.replica.me && hello.vector == loaded.log.vector() {
-                return Err(Error::Sync("that peer is this library, or an identical copy of it".into()));
+                return Err(Error::Sync("that peer is this library or a copy of it; if it's a copy that has been edited since, run `kura sync repair` on it".into()));
             }
             loaded.log.check_peer(&hello.vector)
         };
