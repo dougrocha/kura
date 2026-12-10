@@ -5,8 +5,8 @@ use scuttle_sync::{
 };
 
 use super::{
-    Edit, Hello, ImageDoc, PROTOCOL, Peer, PullReply, PullReport, RawEdit, Snapshot, SyncStatus, project::Projected,
-    record, sync_error,
+    Edit, Hello, PROTOCOL, Peer, PullReply, PullReport, RawEdit, Snapshot, SyncStatus, project::Projected, record,
+    sync_error,
 };
 use crate::{
     error::{Error, Result},
@@ -23,20 +23,21 @@ struct Loaded {
     replica: ReplicaRow,
     parts: LogParts<RawEdit>,
     log: OpLog<RawEdit>,
+    clock: Clock,
 }
 
 async fn load(tx: &mut WriteTx) -> Result<Loaded> {
     let replica = tx.replica().await?.ok_or_else(|| Error::Setup("the library has no replica ID".into()))?;
     let parts = tx.load_log(replica).await?;
     let log = OpLog::from_parts(parts.clone()).map_err(sync_error)?;
-    Ok(Loaded { replica, parts, log })
+    Ok(Loaded { replica, parts, log, clock: Clock::resume(replica.clock) })
 }
 
 impl Loaded {
-    async fn save(self, tx: &mut WriteTx, clock: &Clock) -> Result<ReplicaRow> {
+    async fn save(self, tx: &mut WriteTx) -> Result<ReplicaRow> {
         let after = self.log.into_parts();
         tx.save_log(&self.parts, &after).await?;
-        let replica = ReplicaRow { me: after.me, clock: clock.last(), restored: after.restored };
+        let replica = ReplicaRow { me: after.me, clock: self.clock.last(), restored: after.restored };
         tx.put_replica(replica).await?;
         Ok(replica)
     }
@@ -47,6 +48,11 @@ impl Library {
         let mut tx = self.store().begin_read().await?;
         let loaded = load(&mut tx).await?;
         Ok(Hello { protocol: PROTOCOL, replica: loaded.replica.me, vector: loaded.log.vector() })
+    }
+
+    async fn vector(&self) -> Result<VersionVector> {
+        let mut tx = self.store().begin_read().await?;
+        Ok(load(&mut tx).await?.log.vector())
     }
 
     pub async fn sync_pull(&self, have: &VersionVector, limit: usize) -> Result<PullReply> {
@@ -116,7 +122,11 @@ impl Library {
         match check {
             Ok(()) => {}
             Err(LogError::Restored { .. }) => {
-                self.recover_from_restore(peer, &hello.vector).await?;
+                let me = {
+                    let mut tx = self.store().begin_read().await?;
+                    load(&mut tx).await?.replica.me
+                };
+                self.cut_fork(peer, me, &hello.vector).await?;
                 report.reborn = true;
             }
             Err(LogError::Forked { .. }) if repair => {}
@@ -136,7 +146,7 @@ impl Library {
         let page = self.limits().pull_page.clamp(1, MAX_PAGE);
         let mut complete = false;
         for _ in 0..MAX_PAGES {
-            let have = self.sync_hello().await?.vector;
+            let have = self.vector().await?;
             match peer.pull(&have, page).await? {
                 PullReply::Ops { ops, complete: last } => {
                     if ops.len() > page {
@@ -148,7 +158,7 @@ impl Library {
                         complete = true;
                         break;
                     }
-                    if empty || self.sync_hello().await?.vector == have {
+                    if empty || self.vector().await? == have {
                         return Err(Error::Sync("the peer keeps saying it has more but sends nothing new".into()));
                     }
                 }
@@ -176,8 +186,7 @@ impl Library {
             let acked = peers.iter().map(|p| loaded.log.acked_by(origin, p)).min().unwrap_or(0);
             loaded.log.trim_through(origin, acked.min(head.seq.saturating_sub(keep)));
         }
-        let clock = Clock::resume(loaded.replica.clock);
-        loaded.save(&mut tx, &clock).await?;
+        loaded.save(&mut tx).await?;
         tx.commit().await?;
         Ok(report)
     }
@@ -217,10 +226,9 @@ impl Library {
         report: &mut PullReport,
     ) -> Result<Vec<(ImageHash, String)>> {
         let mut loaded = load(tx).await?;
-        let mut clock = Clock::resume(loaded.replica.clock);
         let mut projected = Projected::default();
         for op in ops {
-            clock.observe(&op.stamp);
+            loaded.clock.observe(&op.stamp);
             let (body, stamp) = (op.body.clone(), op.stamp);
             match loaded.log.receive(op).map_err(sync_error)? {
                 Received::Duplicate => {}
@@ -234,7 +242,7 @@ impl Library {
                 },
             }
         }
-        loaded.save(tx, &clock).await?;
+        loaded.save(tx).await?;
         Ok(projected.dropped)
     }
 
@@ -251,7 +259,6 @@ impl Library {
 
         let mut tx = self.store().begin_write().await?;
         let mut loaded = load(&mut tx).await?;
-        let mut clock = Clock::resume(loaded.replica.clock);
         // A run the snapshot replaces may have held a fork. Its origin's values newer
         // than the snapshot's head of it have no edit behind them any more: queue them,
         // to be re-sent after the pull. A peer's view showing a value doesn't count, as
@@ -261,7 +268,7 @@ impl Library {
             tx.queue_values_of(origin, |stamp| head.is_none_or(|h| stamp > h.stamp)).await?;
         }
         for stamp in snapshot.docs.iter().flat_map(|(_, doc)| doc.stamps()) {
-            clock.observe(&stamp);
+            loaded.clock.observe(&stamp);
         }
         let promoted = self.promote_all(staged, report).await?;
         let mut dropped = Vec::new();
@@ -273,7 +280,7 @@ impl Library {
                 report.applied += 1;
             }
         }
-        loaded.save(&mut tx, &clock).await?;
+        loaded.save(&mut tx).await?;
         tx.commit().await?;
         self.tidy(dropped, promoted).await;
         Ok(())
@@ -284,11 +291,11 @@ impl Library {
             let mut tx = self.store().begin_write().await?;
             tx.waiting_for_files().await?
         };
-        let mut found: Vec<(ImageHash, ImageDoc, Staged, String)> = Vec::new();
+        let mut found = Vec::new();
         for (hash, doc) in waiting {
             let Some(extension) = doc.fixed.as_ref().map(|f| f.extension.clone()) else { continue };
             if let Some(file) = self.fetch_file(peer, &hash).await? {
-                found.push((hash, doc, file, extension));
+                found.push((file, extension));
             }
         }
         if found.is_empty() {
@@ -296,12 +303,7 @@ impl Library {
         }
 
         let mut tx = self.store().begin_write().await?;
-        let mut promoted = Vec::new();
-        for (hash, _, file, extension) in found {
-            self.layout().promote_as(file, &extension).await?;
-            report.files += 1;
-            promoted.push((hash, extension));
-        }
+        let promoted = self.promote_all(found, report).await?;
         for (hash, _) in &promoted {
             if let Some(doc) = tx.doc(hash).await? {
                 record::project(&mut tx, self.layout(), hash, &doc).await?;
@@ -419,24 +421,14 @@ impl Library {
         // A concurrent recovery may have taken the new ID already; then this one
         // finds nothing left to cut and doesn't take another.
         let reborn = origin == loaded.replica.me;
-        let mut clock = Clock::resume(loaded.replica.clock);
         if reborn {
             let new = ReplicaId::random();
             loaded.log.rebirth(new);
-            clock.rename(new);
+            loaded.clock.rename(new);
         }
-        loaded.save(&mut tx, &clock).await?;
+        loaded.save(&mut tx).await?;
         tx.commit().await?;
         Ok(cut)
-    }
-
-    async fn recover_from_restore(&self, peer: &impl Peer, theirs: &VersionVector) -> Result<()> {
-        let me = {
-            let mut tx = self.store().begin_read().await?;
-            load(&mut tx).await?.replica.me
-        };
-        self.cut_fork(peer, me, theirs).await?;
-        Ok(())
     }
 
     /// Cut every origin the peer holds differently, other than this library's own.
