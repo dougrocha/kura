@@ -8,12 +8,11 @@ pub struct Config {
     pub library: Option<PathBuf>,
     pub close_after_copy: bool,
     pub relaunch_when_hidden: bool,
-    pub sync_tailscale: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { library: None, close_after_copy: true, relaunch_when_hidden: true, sync_tailscale: true }
+        Self { library: None, close_after_copy: true, relaunch_when_hidden: true }
     }
 }
 
@@ -113,9 +112,8 @@ impl ConfigFile {
         if let Some(value) = self.bool_at(&doc, "mac.relaunch_when_hidden")? {
             config.relaunch_when_hidden = value;
         }
-        if let Some(value) = self.bool_at(&doc, "sync.tailscale")? {
-            config.sync_tailscale = value;
-        }
+        // Read by the sync settings, not here; checked so a bad value fails the load.
+        self.bool_at(&doc, "sync.tailscale")?;
         Ok(config)
     }
 
