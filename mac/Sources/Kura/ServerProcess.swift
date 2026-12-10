@@ -28,7 +28,7 @@ final class ServerProcess {
             throw Failure(message: "Can't find Kura's server. Reinstall Kura.")
         }
 
-        var arguments = ["--bind", "127.0.0.1:0", "--exit-with-stdin", "--config-api"]
+        var arguments = ["serve", "--bind", "127.0.0.1:0", "--exit-with-stdin", "--config-api"]
         if let library { arguments += ["--library", library] }
         if sync { arguments.append("--sync") }
 

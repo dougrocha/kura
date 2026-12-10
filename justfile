@@ -39,8 +39,8 @@ events:
 
 # The Mac app from source (`swift run`); it starts its own server for this environment
 mac:
-    cargo build {{profile_flag}} -q -p kura-server --bin kura-server
-    cd mac && KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura-server" KURA_LIBRARY="{{library_path}}" swift run
+    cargo build {{profile_flag}} -q -p kura --bin kura
+    cd mac && KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura" KURA_LIBRARY="{{library_path}}" swift run
 
 # Build mac/build/Kura.app (release, server inside)
 bundle:
@@ -85,8 +85,8 @@ test *args:
 
 # The Mac app's tests (search, clipboard)
 mac-test:
-    cargo build {{profile_flag}} -q -p kura-server --bin kura-server
-    KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura-server" swift test --package-path mac
+    cargo build {{profile_flag}} -q -p kura --bin kura
+    KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura" swift test --package-path mac
 
 # Formatting and clippy
 lint:

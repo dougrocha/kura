@@ -30,7 +30,7 @@ load() { # load <dir>: source the instance's env file
 
 cmd_build() {
   export DATABASE_URL="sqlite://$REPO/dev.db"
-  (cd "$REPO" && cargo build -p kura -p kura-server)
+  (cd "$REPO" && cargo build -p kura)
 }
 
 cmd_up() { # up [name] [--sync]

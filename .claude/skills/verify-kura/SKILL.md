@@ -22,7 +22,7 @@ The user runs their real Kura on this machine, usually on port 7879, with their 
 Build once (the checkout needs `dev.db` in the repo root for sqlx):
 
 ```sh
-.claude/skills/verify-kura/kv.sh build        # DATABASE_URL=sqlite://$PWD/dev.db cargo build -p kura -p kura-server
+.claude/skills/verify-kura/kv.sh build        # DATABASE_URL=sqlite://$PWD/dev.db cargo build -p kura
 ```
 
 Start instances. Each call prints the instance's env (`KV_URL`, `KV_SOCK`, `KV_SYNC`, ...) and writes it to `/tmp/kv-<run>/<name>/env`. The first `up` invents the run id and prints `KV_RUN=...`. Export it, because every later call needs it:
@@ -66,7 +66,7 @@ The per-feature recipes, with real commands and expected output, are in `feature
 | Sync between two devices | `features/sync.md` |
 | Terminal UI | `features/tui.md` |
 
-The SwiftUI Mac app (`mac/`) only runs on the user's Mac. It starts its own `kura-server` from the app bundle. Its unit tests run there with `just mac-test`, which builds `kura-server` and runs `swift test --package-path mac`. This skill does not drive it. From this Linux box, reach a Mac command through whatever Rex helper the session has (a small script that runs a shell command on the user's Mac through the `rex` CLI and returns its output), and report anything you could not run as unverified.
+The SwiftUI Mac app (`mac/`) only runs on the user's Mac. It starts its own `kura serve` from the `kura` binary in the app bundle. Its unit tests run there with `just mac-test`, which builds `kura` and runs `swift test --package-path mac`. This skill does not drive it. From this Linux box, reach a Mac command through whatever Rex helper the session has (a small script that runs a shell command on the user's Mac through the `rex` CLI and returns its output), and report anything you could not run as unverified.
 
 ## Evidence
 
@@ -95,7 +95,7 @@ Run it after every attempt, including failed ones, so no instance or port is str
 
 | Command | Does |
 | --- | --- |
-| `build` | `cargo build -p kura -p kura-server` with the right `DATABASE_URL` |
+| `build` | `cargo build -p kura` with the right `DATABASE_URL` |
 | `up [name] [--sync]` | start an isolated instance; print URL, socket, sync address |
 | `doctor [name]` | read-only health and isolation check, exit 0 only when OK |
 | `cli <name> <args>` | run `kura` against that instance's library, state and config |
