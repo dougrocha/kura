@@ -142,15 +142,15 @@ pub async fn run(paths: LibraryPaths, args: ServeArgs) -> Result<(), Box<dyn std
             Ok(started) => {
                 println!(
                     "kura-server: sync on {} for paired devices, as {} ({})",
-                    started.address(),
+                    started.address,
                     started.name(),
                     started.short()
                 );
-                println!("kura-server: sync control at {}", started.control().display());
+                println!("kura-server: sync control at {}", started.control.display());
                 if let Some(e) = started.not_announced() {
                     eprintln!("kura-server: devices nearby can't find this one: {e}");
                 }
-                sync_ready = Some(SyncReady::Control(started.control().display().to_string()));
+                sync_ready = Some(SyncReady::Control(started.control.display().to_string()));
                 syncing = Some(started);
             }
             Err(e) => {
