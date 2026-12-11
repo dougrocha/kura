@@ -14,38 +14,49 @@ struct ImageEditor: View {
     @State private var deleting = false
     @State private var replacing = false
     @State private var finished = false
+    @State private var duration: Double?
     @FocusState private var focused: Field?
 
     private enum Field { case name, tag, text }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let image = library.image(hash: hash) {
-                    form(image)
-                } else {
-                    ContentUnavailableView("Image Deleted", systemImage: "trash")
-                }
+        Group {
+            if let image = library.image(hash: hash) {
+                form(image)
+            } else {
+                ContentUnavailableView("Image Deleted", systemImage: "trash")
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        commitAll()
-                        finished = true
-                        dismiss()
-                    }
-                }
-            }
-            .notice(library.notice, at: .bottom) { library.dismissNotice() }
         }
+        // The close button floats over the sheet, over the picture's corner, outside the form's rows.
+        .overlay(alignment: .topTrailing) {
+            Button(action: done) {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 36, height: 36)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .padding(.top, 26)
+            .padding(.trailing, 26)
+            .accessibilityLabel("Done")
+        }
+        .notice(library.notice, at: .bottom) { library.dismissNotice() }
         .onDisappear { if !finished { commitAll() } }
+    }
+
+    private func done() {
+        commitAll()
+        finished = true
+        dismiss()
     }
 
     private func form(_ image: KuraImage) -> some View {
         Form {
+            // The picture starts right under the grabber.
             Section {
                 preview(image)
+                    .frame(maxWidth: .infinity, maxHeight: 320)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
@@ -54,58 +65,75 @@ struct ImageEditor: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
-            Section("Name") {
-                TextField("Name", text: $name)
-                    .focused($focused, equals: .name)
-                    .submitLabel(.done)
-                    .onSubmit { commitName(image) }
-                    .onAppear { name = image.name }
-                    .onChange(of: image.name) { if focused != .name { name = image.name } }
-            }
-            Section("Tags") {
-                if !image.tags.isEmpty {
-                    FlowLayout(spacing: 8) {
+            // One card, as on the Mac: a title on the left of each row, its content after it.
+            Section {
+                row("Name") {
+                    TextField("Name", text: $name)
+                        .focused($focused, equals: .name)
+                        .submitLabel(.done)
+                        .onSubmit { commitName(image) }
+                        .onAppear { name = image.name }
+                        .onChange(of: image.name) { if focused != .name { name = image.name } }
+                }
+                row("Tags") {
+                    FlowLayout(spacing: 6) {
                         ForEach(image.tags, id: \.self) { tag in
                             chip(tag, image)
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
+                        TextField("Add tag", text: $newTag)
+                            .focused($focused, equals: .tag)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit { addTag(image) }
+                            .frame(width: 100, height: Self.line)
                     }
-                    .padding(.vertical, 4)
+                    .animation(.snappy(duration: 0.25), value: image.tags)
                 }
-                TextField("Add tag", text: $newTag)
-                    .focused($focused, equals: .tag)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit { addTag(image) }
-            }
-            Section("Text in Image") {
-                if library.captions.isScanning(image.hash) {
-                    HStack {
-                        ProgressView()
-                        Text("Scanning for text…").foregroundStyle(.secondary)
-                    }
-                } else {
-                    TextField("No text", text: $text, axis: .vertical)
-                        .focused($focused, equals: .text)
-                        .lineLimit(1...8)
-                        .onAppear { text = image.caption?.text ?? "" }
-                        .onChange(of: image.caption?.text) { if focused != .text { text = image.caption?.text ?? "" } }
-                    if let outcome = library.captions.outcomes[image.hash] {
-                        Text(outcome.words).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                Button(scanTitle(image), systemImage: "text.viewfinder") {
-                    if image.caption?.isManual == true, hasText(image) {
-                        replacing = true
+                row("Text") {
+                    if library.captions.isScanning(image.hash) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Scanning…").foregroundStyle(.secondary)
+                        }
                     } else {
-                        Task { failure = await library.scanForText(image) }
+                        TextField(library.captions.outcomes[image.hash]?.words ?? "None", text: $text, axis: .vertical)
+                            .focused($focused, equals: .text)
+                            .lineLimit(1...6)
+                            .onAppear { text = image.caption?.text ?? "" }
+                            .onChange(of: image.caption?.text) { if focused != .text { text = image.caption?.text ?? "" } }
+                    }
+                } trailing: {
+                    if library.captions.isScanning(image.hash) {
+                        EmptyView()
+                    } else if hasText(image) {
+                        Menu {
+                            Button(scanTitle(image), systemImage: "text.viewfinder") {
+                                if image.caption?.isManual == true { replacing = true } else {
+                                    Task { failure = await library.scanForText(image) }
+                                }
+                            }
+                            Button("Remove", systemImage: "xmark", role: .destructive) {
+                                Task { failure = await library.removeText(image) }
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: Self.line)
+                                .contentShape(.rect)
+                        }
+                        .accessibilityLabel("Text in this image")
+                    } else {
+                        Button("Scan") { Task { failure = await library.scanForText(image) } }
+                            .buttonStyle(.bordered)
+                            .tint(.primary)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                     }
                 }
-                .disabled(library.captions.isScanning(image.hash))
-                if hasText(image) {
-                    Button("Remove Text", systemImage: "xmark", role: .destructive) {
-                        Task { failure = await library.removeText(image) }
-                    }
+                row("Info") {
+                    Text(info(image)).foregroundStyle(.secondary)
                 }
             }
             if let failure {
@@ -113,7 +141,12 @@ struct ImageEditor: View {
                     Text(failure.message(for: name)).font(.footnote).foregroundStyle(.red)
                 }
             }
+            Section {
+                Button("Delete Image", role: .destructive) { deleting = true }
+            }
         }
+        .contentMargins(.top, 16, for: .scrollContent)
+        .listSectionSpacing(20)
         .onChange(of: focused) { old, _ in
             switch old {
             case .name: commitName(image)
@@ -146,41 +179,73 @@ struct ImageEditor: View {
         return image.caption?.isManual == true ? "Replace with Scan" : "Scan Again"
     }
 
+    /// Copy is what you came for; Share sits beside it. Delete is the last row of the sheet.
     private func actions(_ image: KuraImage) -> some View {
-        HStack(spacing: 8) {
-            Button { Task { _ = await library.copy(image) } } label: { pill("Copy") }
-            if let data {
-                ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
-                    pill("Share")
-                }
-            } else {
-                Button {} label: { pill("Share") }.disabled(true)
+        HStack(spacing: 10) {
+            Button { Task { _ = await library.copy(image) } } label: {
+                actionLabel("Copy", "doc.on.doc")
             }
-            Button(role: .destructive) { deleting = true } label: { pill("Delete") }
-                .tint(.red)
+            .buttonStyle(.borderedProminent)
+            Group {
+                if let data {
+                    ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
+                        actionLabel("Share", "square.and.arrow.up")
+                    }
+                } else {
+                    Button {} label: { actionLabel("Share", "square.and.arrow.up") }.disabled(true)
+                }
+            }
+            .buttonStyle(.bordered)
         }
-        .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
         .controlSize(.large)
     }
 
-    private func pill(_ title: String) -> some View {
-        Text(title).lineLimit(1).frame(maxWidth: .infinity)
+    private func actionLabel(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+            Text(title)
+        }
+        .fontWeight(.semibold)
+        .frame(maxWidth: .infinity)
+    }
+
+    private static let line: CGFloat = 28
+
+    /// A card row: the title in a fixed column, then the content, then an optional control.
+    private func row<Content: View, Trailing: View>(
+        _ title: String, @ViewBuilder content: () -> Content, @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(title).frame(width: 48, height: Self.line, alignment: .leading)
+            content().frame(maxWidth: .infinity, minHeight: Self.line, alignment: .leading)
+            trailing().frame(height: Self.line)
+        }
+    }
+
+    /// "PNG, 1200 × 800" or "GIF, 4 s, 480 × 270".
+    private func info(_ image: KuraImage) -> String {
+        let gif = image.showsGIFBadge
+        var parts = [gif ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
+        if gif, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
+        if let size = data.flatMap(PixelSize.of) { parts.append("\(Int(size.width)) × \(Int(size.height))") }
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder private func preview(_ image: KuraImage) -> some View {
         if loadFailed {
             ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
         } else {
-            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, togglable: true) {
+            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, togglable: true,
+                          loaded: { duration = $0.duration }) {
                 StillImage(source: library.thumbnail(image, size: .preview))
             }
         }
     }
 
     private func chip(_ tag: String, _ image: KuraImage) -> some View {
-        HStack(spacing: 6) {
-            Text(tag).font(.subheadline)
+        HStack(spacing: 4) {
+            Text(tag)
             Button {
                 Task {
                     failure = await library.removeTag(image, tag)
@@ -191,14 +256,15 @@ struct ImageEditor: View {
                     }
                 }
             } label: {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                Image(systemName: "xmark.circle.fill").font(.footnote).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Remove tag \(tag)")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: Self.line)
+        .background(Color(.tertiarySystemFill), in: .capsule)
     }
 
     private func load(_ image: KuraImage) async {

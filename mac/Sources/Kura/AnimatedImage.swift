@@ -11,6 +11,29 @@ extension KuraImage {
     }
 }
 
+/// A picture's size in pixels, read from its file's header and remembered.
+@MainActor
+enum PixelSize {
+    private static var known: [String: CGSize] = [:]
+
+    nonisolated static func of(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    static func load(_ image: KuraImage, client: KuraClient?) async -> CGSize? {
+        if let hit = known[image.hash] { return hit }
+        guard let client, let data = try? await client.file(image) else { return nil }
+        let size = await Task.detached(priority: .utility) { PixelSize.of(data) }.value
+        known[image.hash] = size
+        return size
+    }
+}
+
 /// The frames of one animation, already shrunk to the size they are shown at.
 struct Animation: @unchecked Sendable {
     var hash = ""
@@ -141,6 +164,9 @@ struct AnimatedImage<Still: View>: View {
     @State private var animation: Animation?
     @State private var started = Date()
     @State private var choice: Bool?
+    @State private var hovering = false
+
+    private var paused: Bool { togglable && choice == false }
 
     init(
         _ image: KuraImage, client: KuraClient?, maxPixel: Int, playing: Bool, fill: Bool = false,
@@ -181,20 +207,35 @@ struct AnimatedImage<Still: View>: View {
             .animation(reduceMotion ? nil : .easeIn(duration: 0.12), value: shows)
             .overlay(alignment: .bottomLeading) {
                 if let badgeInset, image.showsGIFBadge {
-                    Text("GIF")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .glassEffect(.regular, in: .capsule)
+                    GIFBadge()
                         .padding(badgeInset)
                         .opacity(shows ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: shows)
                 }
             }
-            .contentShape(.rect)
-            .onTapGesture {
-                if togglable, image.showsGIFBadge { choice = !shows }
+            .overlay {
+                if togglable, image.showsGIFBadge, hovering || (paused && animation?.hash == image.hash) {
+                    Image(systemName: shows ? "pause.fill" : "play.fill")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 40, height: 40)
+                        #if os(macOS)
+                        .background(.regularMaterial, in: .circle)
+                        #else
+                        .glassEffect(.regular, in: .circle)
+                        #endif
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
+            .animation(.easeOut(duration: 0.15), value: hovering)
+            #if os(macOS)
+            .onHover { hovering = $0 }
+            #endif
+            .contentShape(.rect)
+            // Only a togglable picture takes taps: an always-on tap here would swallow the tap
+            // of the view around it, such as the iPhone grid's tap to copy.
+            .gesture(TapGesture().onEnded { if image.showsGIFBadge { choice = !shows } }, isEnabled: togglable)
             .task(id: "\(image.hash) \(playing)") {
                 guard playing, image.isAnimatable else { return }
                 if animation?.hash != image.hash {
@@ -235,19 +276,28 @@ struct CopyPlaying<Content: View>: View {
     }
 }
 
+/// The "GIF" mark on a tile: one size and one frosted capsule everywhere.
+struct GIFBadge: View {
+    var body: some View {
+        Text("GIF")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            #if os(macOS)
+            .background(.regularMaterial, in: .capsule)
+            #else
+            .glassEffect(.regular, in: .capsule)
+            #endif
+            .accessibilityHidden(true)
+    }
+}
+
 extension View {
     /// A small "GIF" tag in the bottom-leading corner of an animated picture's tile.
     func animatedBadge(_ animated: Bool, inset: CGFloat = 4) -> some View {
         overlay(alignment: .bottomLeading) {
-            if animated {
-                Text("GIF")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(inset)
-                    .accessibilityHidden(true)
-            }
+            if animated { GIFBadge().padding(inset) }
         }
     }
 }
