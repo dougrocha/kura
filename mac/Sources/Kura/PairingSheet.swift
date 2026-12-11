@@ -46,7 +46,7 @@ struct PairingCodeSheet: View {
     private var buttons: some View {
         HStack {
             if joined == nil {
-                Button("Enter Code…") { typing = true }
+                Button("Enter Another Device's Code…") { typing = true }
                     .help("Pair with a code shown on another device")
             }
             Spacer()
@@ -107,7 +107,8 @@ struct PairingCodeSheet: View {
         if expired { return "Code expired" }
         let left = Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond))
         guard let address = code.link?.address else { return "Expires in \(left)" }
-        return "By hand: \(address). Expires in \(left)."
+        let host = address.hasSuffix(":7879") ? String(address.dropLast(5)) : address
+        return "Or enter \(host) and this code on your iPhone. Expires in \(left)."
     }
 
     private var renew: some View {
