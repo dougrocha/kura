@@ -315,6 +315,7 @@ impl Library {
         );
 
         self.inner.layout.promote_as(staged, extension).await?;
+        self.inner.layout.sync_pictures_dir().await;
         if let Err(e) = self.commit_edits(tx, edits).await {
             self.collect(&hash, extension).await;
             return Err(e);
