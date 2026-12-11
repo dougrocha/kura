@@ -5,8 +5,8 @@ struct AddDeviceView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var access = CodeScanner.access
-    @State private var typing = false
-    @State private var address = ""
+    @State private var typing: Bool
+    @State private var address: String
     @State private var code = ""
     @State private var pairing = false
     @State private var paired = false
@@ -16,34 +16,31 @@ struct AddDeviceView: View {
 
     private enum Field { case address, code }
 
+    init(model: DevicesModel, enterCodeFor name: String? = nil) {
+        self.model = model
+        _typing = State(initialValue: name != nil)
+        _address = State(initialValue: name ?? "")
+    }
+
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var ready: Bool { !target.isEmpty && code.count == 6 && !pairing }
+    private var ready: Bool { !target.isEmpty && (code.isEmpty || code.count == 6) && !pairing }
     private var scanning: Bool { access.canScan && !typing }
 
     var body: some View {
         Form {
             if scanning { scanner } else { fields }
-            if let failure {
-                Section {
-                    ErrorLabel(message: failure)
-                }
+            if !scanning, let failure {
+                Section { ErrorLabel(message: failure) }
             }
-            if access == .off {
+            if access.canScan || typing {
                 Section {
-                    Button("Allow Camera", systemImage: "camera") {
-                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                    }
-                }
-            }
-            if access.canScan {
-                Section {
-                    Button(typing ? "Scan Code Instead" : "Type Code Instead", action: switchMode)
+                    Button(typing ? "Scan Code" : "Enter Code", action: switchMode)
                         .frame(maxWidth: .infinity)
                 }
                 .listRowBackground(Color.clear)
             }
         }
-        .navigationTitle("Add Device")
+        .navigationTitle(typing || !access.canScan ? "Enter Code" : "Add Device")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -66,8 +63,8 @@ struct AddDeviceView: View {
 
     private var scanner: some View {
         Section {
-            Group {
-                if access == .ready {
+            ZStack {
+                if access == .ready, failure == nil {
                     CodeScanner { link in
                         guard !pairing else { return }
                         address = link.address
@@ -78,17 +75,34 @@ struct AddDeviceView: View {
                 } else {
                     Color.black
                 }
+                if let failure {
+                    VStack(spacing: 12) {
+                        ErrorLabel(message: failure)
+                        Button("Scan Again") {
+                            self.failure = nil
+                            scans += 1
+                        }
+                    }
+                    .padding(16)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                    .padding(16)
+                } else if access == .off {
+                    Button("Allow Camera", systemImage: "camera") {
+                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                    }
+                    .buttonStyle(.glass)
+                }
             }
             .aspectRatio(1, contentMode: .fit)
             .listRowInsets(EdgeInsets())
         } footer: {
-            DeviceWords.pairHint
+            Text("Open Add Device on your Mac and scan its code.")
         }
     }
 
     private var fields: some View {
         Section {
-            TextField("Address", text: $address)
+            TextField("Address", text: $address, prompt: Text("Name or address"))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
@@ -96,7 +110,7 @@ struct AddDeviceView: View {
                 .focused($focus, equals: .address)
                 .submitLabel(.next)
                 .onSubmit { focus = .code }
-                .task { if typing { focus = .address } }
+                .task { focus = address.isEmpty ? .address : .code }
             TextField("Code", text: $code, prompt: Text("6-digit code"))
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
@@ -124,12 +138,17 @@ struct AddDeviceView: View {
         pairing = true
         Task {
             do {
-                try await model.pair(target, code: code)
+                if code.isEmpty {
+                    try await model.pairOverTailscale(target)
+                } else {
+                    try await model.pair(target, code: code)
+                }
                 paired = true
                 dismiss()
+            } catch let error as KuraError where error.needsCode && code.isEmpty {
+                failure = "\(target) needs a code."
             } catch {
                 failure = error.localizedDescription
-                scans += 1
             }
             pairing = false
         }

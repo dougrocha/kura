@@ -142,7 +142,12 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     }
 
     var trustLabel: String {
-        [viaTailscale ? "Tailscale" : nil, viaCode ? "code" : nil].compactMap(\.self).joined(separator: ", ")
+        switch (viaTailscale, viaCode) {
+        case (true, true): "Tailscale and code"
+        case (true, false): "Tailscale"
+        case (false, true): "Code"
+        case (false, false): ""
+        }
     }
 }
 
