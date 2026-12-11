@@ -236,7 +236,7 @@ final class SampleLibrary {
         for image in samples.images {
             if let file = samples.files[image.hash] { server.set(image.fileUrl, type: file.type, file.data) }
         }
-        server.set("/sync/pairing", json: #"{"code": "428913", "seconds": 300, "link": "kura://pair?address=192.168.1.20%3A7890&code=428913"}"#)
+        server.set("/sync/pairing", json: #"{"code": "428913", "seconds": 300, "link": "kura://pair?address=192.168.1.20%3A7879&code=428913"}"#)
         server.set("/sync/device", json: "{}")
         server.set("/sync/devices", json: #"{"paired": []}"#)
         let store = SnapshotStore(url: directory.appending(path: "snapshot.json"))
