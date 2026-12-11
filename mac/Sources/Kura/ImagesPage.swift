@@ -3,11 +3,11 @@ import Observation
 
 @MainActor
 @Observable
-final class MemesPage: LauncherPage {
+final class ImagesPage: LauncherPage {
     static let limit = 60
 
     let title = "Images"
-    let placeholder = "Search images"
+    let placeholder = "Search"
     let layout = LauncherLayout.grid(columns: 5)
     var emptyTitle: String { query.isEmpty ? "No Images Yet" : "No Matches" }
 

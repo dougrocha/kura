@@ -109,6 +109,8 @@ final class LibraryModel {
         rebuildVisible()
     }
 
+    func retrySearch() { refreshVisible() }
+
     private func finishSearch(_ result: Result<SearchResponse, Error>) {
         switch result {
         case .success(let response):

@@ -24,7 +24,7 @@ struct LauncherView: View {
                 } else {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 22))
-                        .foregroundStyle(launcher.query.isEmpty ? Color.secondary : .accentColor)
+                        .foregroundStyle(launcher.query.isEmpty ? Color(nsColor: .secondaryLabelColor) : .accentColor)
                 }
                 TextField(launcher.page.placeholder, text: $launcher.query)
                     .textFieldStyle(.plain)
@@ -47,7 +47,7 @@ struct LauncherView: View {
                         Image(systemName: "xmark.circle.fill")
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(nsColor: .tertiaryLabelColor))
                 }
             }
             .padding(.horizontal, 18)
@@ -66,8 +66,8 @@ struct LauncherView: View {
         .overlay(alignment: .bottomTrailing) {
             if launcher.actionsOpen {
                 LauncherActionPanel(launcher: launcher)
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 48)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 44)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
         }
@@ -87,7 +87,8 @@ private struct LauncherResults: View {
                     launcher.page.emptyTitle, systemImage: "photo.on.rectangle.angled",
                     description: Text("Images you add to Kura show up here."))
             } else {
-                ContentUnavailableView.search(text: launcher.query)
+                ContentUnavailableView(launcher.page.emptyTitle, systemImage: "magnifyingglass")
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
         } else {
             ScrollViewReader { scroller in
@@ -163,18 +164,14 @@ private struct LauncherTile: View {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                 }
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14)
+                    RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: highlighted ? 2 : 0)
-                        .padding(-4)
                 }
-                .shadow(color: .black.opacity(highlighted ? 0.25 : 0), radius: 8, y: 3)
             Text(item.title)
-                .font(.caption.weight(highlighted ? .semibold : .regular))
+                .font(.caption)
                 .lineLimit(1)
-                .foregroundStyle(highlighted ? .primary : .secondary)
+                .foregroundStyle(Color(nsColor: highlighted ? .labelColor : .secondaryLabelColor))
         }
-        .scaleEffect(highlighted ? 1.03 : 1)
-        .animation(.snappy, value: highlighted)
     }
 }
 
@@ -233,7 +230,7 @@ private struct LauncherActionPanel: View {
                     .lineLimit(1)
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 4)
             }
             ForEach(Array(launcher.actions.enumerated()), id: \.element.id) { offset, action in
                 let highlighted = offset == launcher.actionHighlighted
@@ -245,16 +242,18 @@ private struct LauncherActionPanel: View {
                         Keycap(label)
                     }
                 }
-                .foregroundStyle(highlighted ? .white : action.isDestructive ? .red : .primary)
+                .foregroundStyle(action.isDestructive ? .red : .primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(highlighted ? Color.accentColor : .clear, in: .rect(cornerRadius: 8))
+                .background(highlighted ? Color.accentColor.opacity(0.18) : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect)
                 .onTapGesture { launcher.run(offset) }
             }
         }
         .padding(6)
         .frame(width: 300)
-        .glassEffect(.regular, in: .rect(cornerRadius: 16))
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.9), in: .rect(cornerRadius: 12))
+        .background(.thickMaterial, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
     }
 }

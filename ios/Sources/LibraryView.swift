@@ -69,19 +69,34 @@ struct LibraryView: View {
             )
             .onChange(of: liveColumns) { if pinch != nil { probe.holding = true } }
             .overlay { status }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let message = library.searchError {
+                    HStack {
+                        Text(message).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button("Try Again") { library.retrySearch() }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                }
+            }
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
                 ImageEditor(hash: edited.id)
                     .presentationDetents([.medium, .large], selection: $detent)
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: editing) { detent = .large }
-            .searchable(text: $library.searchText, prompt: "Name, tags, text in image, #tag")
+            .searchable(text: $library.searchText, prompt: "Search")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .bottomBar) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
+                ToolbarSpacer(.fixed, placement: .bottomBar)
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.fixed, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
@@ -107,8 +122,6 @@ struct LibraryView: View {
             }
         } else if library.isOpening {
             ProgressView("Opening library…")
-        } else if let message = library.searchError {
-            ContentUnavailableView("Can't Search", systemImage: "exclamationmark.triangle", description: Text(message))
         } else if !library.searchText.isEmpty && library.visibleImages.isEmpty {
             ContentUnavailableView.search(text: library.searchText)
         } else if library.images.isEmpty {
