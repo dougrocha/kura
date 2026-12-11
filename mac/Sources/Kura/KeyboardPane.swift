@@ -55,7 +55,7 @@ struct KeyboardPane: View {
                 Text("In Kura")
             } footer: {
                 HStack {
-                    Text("Click a shortcut, then press keys. Esc cancels, Delete clears. Use ⌘, ⌃ or ⌥.")
+                    Text("Click a shortcut, then press keys. Right-click to reset.")
                     Spacer()
                     Button("Restore Defaults") { keys.resetAll() }
                         .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault))
@@ -88,26 +88,20 @@ struct KeyboardPane: View {
     }
 
     private func recorder(_ command: KeyCommand) -> some View {
-        HStack(spacing: 6) {
-            ShortcutRecorder(
-                title: command.title,
-                combo: keys.combo(for: command),
-                isRecording: Binding(
-                    get: { recording == command },
-                    set: { recording = $0 ? command : nil })
-            ) { combo in
-                assign(combo, to: command)
-            }
-            Button {
-                keys.reset(command)
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-            }
-            .buttonStyle(.borderless)
-            .help("Use Default (\(command.defaultCombo.label))")
-            .accessibilityLabel("Use Default")
-            .opacity(keys.isDefault(command) ? 0 : 1)
-            .disabled(keys.isDefault(command))
+        ShortcutRecorder(
+            title: command.title,
+            combo: keys.combo(for: command),
+            isRecording: Binding(
+                get: { recording == command },
+                set: { recording = $0 ? command : nil })
+        ) { combo in
+            assign(combo, to: command)
+        }
+        .contextMenu {
+            Button("Use Default (\(command.defaultCombo.label))") { keys.reset(command) }
+                .disabled(keys.isDefault(command))
+            Button("Clear") { keys.set(command, to: nil) }
+                .disabled(keys.combo(for: command) == nil)
         }
     }
 
@@ -136,7 +130,8 @@ private struct ShortcutRecorder: View {
             isRecording.toggle()
         } label: {
             content
-                .frame(width: 124, height: 28, alignment: .trailing)
+                .padding(.horizontal, 8)
+                .frame(minWidth: 44, minHeight: 26)
                 .background(background)
                 .overlay { outline }
                 .contentShape(.rect)
