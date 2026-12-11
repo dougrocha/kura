@@ -32,7 +32,9 @@ struct KeyboardPane: View {
             Section {
                 ForEach(KeyCommand.allCases.filter { !$0.isGlobal }) { row($0) }
             } header: {
-                SectionTitle("App", detail: "Click a shortcut, then press keys. Right-click to reset.")
+                SectionTitle("App")
+            } footer: {
+                Text("Click a shortcut, then press keys. Right-click to reset.")
             }
         }
         .formStyle(.grouped)
@@ -46,6 +48,7 @@ struct KeyboardPane: View {
                     .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault) && keys.quickPickEnabled)
                 }
                 .menuIndicator(.hidden)
+                .help("More")
             }
         }
         .alert(
@@ -141,7 +144,14 @@ private struct ShortcutRecorder: View {
             content
                 .frame(width: Self.width, height: 26)
                 .background(Self.shape.fill(fill))
-                .overlay { if isRecording { Self.shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5) } }
+                .overlay {
+                    if isRecording {
+                        Self.shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5)
+                    } else if combo == nil {
+                        // An empty field is drawn as a dashed outline, so it never reads as a set shortcut.
+                        Self.shape.strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
+                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -168,14 +178,16 @@ private struct ShortcutRecorder: View {
         if isRecording {
             Text(held.isEmpty ? "Press keys…" : held.joined()).foregroundStyle(Color.accentColor)
         } else if let combo {
-            Text(combo.label)
+            Text(combo.label).fontWeight(.medium).foregroundStyle(.primary)
         } else {
-            Text("Record Shortcut").foregroundStyle(.secondary)
+            Text("Record Shortcut").foregroundStyle(.tertiary)
         }
     }
 
     private var fill: Color {
-        isRecording ? Color.accentColor.opacity(0.12) : Color.primary.opacity(hovering ? 0.1 : 0.06)
+        if isRecording { return Color.accentColor.opacity(0.12) }
+        if combo == nil { return hovering ? Color.primary.opacity(0.04) : .clear }
+        return Color.primary.opacity(hovering ? 0.12 : 0.08)
     }
 
     private func start() {

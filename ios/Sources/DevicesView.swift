@@ -6,6 +6,7 @@ struct SettingsList: View {
     @State private var model: DevicesModel?
     @State private var adding: AddRequest?
     @State private var removing: DeviceRow?
+    @AppStorage(Appearance.key, store: ShareInbox.defaults) private var appearance = Appearance.system
 
     init(sync: SyncStatus) {
         self.sync = sync
@@ -19,12 +20,12 @@ struct SettingsList: View {
             LibraryErrorSection()
             if let model {
                 devices(model)
-                TailscaleSection(model: model)
             } else {
-                Section {
+                Section("Devices") {
                     if case .off(let why) = sync {
-                        RowLabel(title: "Sync is off", subtitle: why, tone: .grey) {
-                            SettingsIcon(symbol: "arrow.triangle.2.circlepath", color: .gray)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Sync is off")
+                            Text(why).font(.subheadline).foregroundStyle(.secondary)
                         }
                     } else {
                         Text("Starting…").foregroundStyle(.secondary)
@@ -32,6 +33,12 @@ struct SettingsList: View {
                 }
             }
             thisPhone
+            Section("General") {
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                }
+            }
+            if let model { TailscaleSection(model: model) }
             AboutSection()
         }
         .listSectionSpacing(24)
@@ -59,12 +66,7 @@ struct SettingsList: View {
             if model.devices.isEmpty {
                 Text("No devices yet").foregroundStyle(.secondary)
             }
-            Button { adding = AddRequest() } label: {
-                RowLabel(title: "Add Device") {
-                    Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(.tint)
-                }
-            }
-            .tint(.primary)
+            Button("Add Device") { adding = AddRequest() }
             if let error = model.error {
                 ErrorLabel(message: error).font(.footnote)
             }
@@ -116,9 +118,12 @@ private struct DeviceDetail: View {
         List {
             Section {
                 LabeledContent("Status") { DeviceStatus(device: device) }
-                ForEach(device.facts) { fact in
-                    LabeledContent(fact.label) {
-                        if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
+                LabeledContent("Last synced", value: device.lastSyncedText)
+                DisclosureGroup("Details") {
+                    ForEach(device.details) { fact in
+                        LabeledContent(fact.label) {
+                            if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
+                        }
                     }
                 }
             } footer: {

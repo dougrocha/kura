@@ -4,11 +4,13 @@ import SwiftUI
 struct KuraPhoneApp: App {
     @State private var library = LibraryModel()
     @Environment(\.scenePhase) private var phase
+    @AppStorage(Appearance.key, store: ShareInbox.defaults) private var appearance = Appearance.system
 
     var body: some Scene {
         WindowGroup {
             LibraryView()
                 .environment(library)
+                .preferredColorScheme(appearance.colorScheme)
                 .task { await library.run() }
                 .onChange(of: phase) { _, now in
                     if now == .active {

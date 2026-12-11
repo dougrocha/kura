@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 #if os(iOS)
 /// The library's error and the one button that fixes it. Nothing when all is well. The Mac shows it in its Server card.
@@ -19,15 +22,59 @@ struct LibraryErrorSection: View {
     }
 }
 
-/// Kura's icon, name and version: the last section of the iPhone's Settings. The Mac shows them in its update card.
+/// Kura's version: the last section of the iPhone's Settings. The Mac shows it in its update card.
 struct AboutSection: View {
     var body: some View {
         Section("About") {
-            RowLabel(title: "Kura", subtitle: "Version \(AppVersion.text)") { AppIconImage(size: RowIcon.side) }
+            LabeledContent("Version", value: AppVersion.text)
         }
     }
 }
 #endif
+
+/// System, Light or Dark. One setting with one key and the same words on the Mac and the iPhone.
+enum Appearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    static let key = "appearance"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    #if os(macOS)
+    var appearanceName: NSAppearance.Name? {
+        switch self {
+        case .system: nil
+        case .light: .aqua
+        case .dark: .darkAqua
+        }
+    }
+
+    /// Sets the whole app, Quick Pick and Settings included.
+    @MainActor func apply() {
+        NSApp.appearance = appearanceName.flatMap(NSAppearance.init(named:))
+    }
+
+    @MainActor static func applySaved() {
+        (UserDefaults.standard.string(forKey: key).flatMap(Appearance.init(rawValue:)) ?? .system).apply()
+    }
+    #endif
+}
 
 enum AppVersion {
     static var text: String {
@@ -102,34 +149,4 @@ enum RowIcon {
     #else
     static let side: CGFloat = 30
     #endif
-}
-
-struct RowLabel<Icon: View>: View {
-    let title: String
-    var subtitle: String? = nil
-    var tone: StatusDot.Tone? = nil
-    var prominent = false
-    @ViewBuilder let icon: Icon
-
-    var body: some View {
-        HStack(spacing: 12) {
-            icon.frame(width: RowIcon.side)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(prominent ? .headline : .body)
-                    .lineLimit(1)
-                if let subtitle {
-                    HStack(spacing: 6) {
-                        if let tone { StatusDot(tone: tone) }
-                        Text(subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
 }

@@ -219,17 +219,13 @@ extension DeviceRow {
 
     var hasProblem: Bool { action != nil }
 
-    var facts: [DeviceFact] {
-        var rows = [
-            DeviceFact(
-                label: "Last synced",
-                value: lastSynced?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "Never"),
-        ]
-        // Where it is only matters when it can't be reached.
-        if tone != .green { rows.append(DeviceFact(label: "Address", value: address ?? "Unknown")) }
-        if isSyncing { rows.append(DeviceFact(label: "Via", value: trustLabel)) }
-        rows.append(DeviceFact(label: "Fingerprint", value: short, monospaced: true))
-        return rows
+    var lastSyncedText: String {
+        lastSynced?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "Never"
+    }
+
+    /// What only matters when something is wrong: where the device is and which key it holds.
+    var details: [DeviceFact] {
+        [DeviceFact(label: "Address", value: address ?? "Unknown"), DeviceFact(label: "Fingerprint", value: short, monospaced: true)]
     }
 }
 
@@ -313,7 +309,7 @@ struct DeviceStatus: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            StatusDot(tone: device.tone)
+            if device.tone != .grey { StatusDot(tone: device.tone) }
             if device.tone == .red { Text(device.state).foregroundStyle(.red) } else { Text(device.state) }
         }
     }
@@ -350,7 +346,8 @@ struct DeviceLine<Accessory: View>: View {
         DeviceGlyph(symbol: device.symbol, dimmed: !device.isSyncing)
             .frame(width: RowIcon.side)
             .overlay(alignment: .bottomTrailing) {
-                StatusDot(tone: device.tone).offset(x: 2, y: 2)
+                // Only green and red say something; a grey dot would only repeat the words.
+                if device.tone != .grey { StatusDot(tone: device.tone).offset(x: 2, y: 2) }
             }
     }
 
@@ -362,7 +359,6 @@ struct DeviceLine<Accessory: View>: View {
                 .foregroundStyle(device.tone.text)
                 .lineLimit(1)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -443,25 +439,13 @@ struct AddRequest: Identifiable, Hashable {
 }
 
 #if os(macOS)
-struct InfoButton: View {
-    let name: String
-    let action: () -> Void
-
-    var body: some View {
-        Button("Details for \(name)", systemImage: "info.circle", action: action)
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .imageScale(.large)
-            .help("Details")
-    }
-}
-
 struct DeviceInfo: View {
     let device: DeviceRow
     let thisDevice: String
     let pairAgain: () -> Void
     let remove: () -> Void
     var tryAgain: () -> Void = {}
+    @State private var showingDetails = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -471,15 +455,24 @@ struct DeviceInfo: View {
                     Text("Status").foregroundStyle(.secondary)
                     DeviceStatus(device: device)
                 }
-                ForEach(device.facts) { fact in
-                    GridRow {
-                        Text(fact.label).foregroundStyle(.secondary)
-                        if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
-                    }
+                GridRow {
+                    Text("Last synced").foregroundStyle(.secondary)
+                    Text(device.lastSyncedText)
                 }
             }
             if let why = device.explanation(thisDevice: thisDevice) ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
                 Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            DisclosureGroup("Details", isExpanded: $showingDetails) {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    ForEach(device.details) { fact in
+                        GridRow {
+                            Text(fact.label).foregroundStyle(.secondary)
+                            if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
+                        }
+                    }
+                }
+                .padding(.top, 6)
             }
             HStack {
                 if let action = device.action {
@@ -528,9 +521,8 @@ struct DevicesPane: View {
                     ErrorLabel(message: message).font(.footnote)
                 }
             } header: {
-                SectionTitle("Your Devices")
-            } footer: {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
+                    SectionTitle("Devices")
                     Spacer()
                     Button("Add Device…") { adding = AddRequest() }
                 }
@@ -571,25 +563,29 @@ private struct DeviceRowView: View {
             if let action = device.action {
                 Button(action.title) { run(action) }.disabled(working)
             }
-            InfoButton(name: device.name) { showingInfo = true }
-                .popover(isPresented: $showingInfo, arrowEdge: .trailing) {
-                    DeviceInfo(
-                        device: device, thisDevice: model.thisDevice?.name ?? "this Mac",
-                        pairAgain: {
-                            showingInfo = false
-                            run(.pair)
-                        },
-                        remove: {
-                            showingInfo = false
-                            remove()
-                        },
-                        tryAgain: {
-                            showingInfo = false
-                            run(.tryAgain)
-                        })
-                }
         }
-        .help(device.lastError ?? "")
+        // The whole row opens its details; the Pair or Try Again button keeps its own click.
+        .contentShape(.rect)
+        .onTapGesture { showingInfo = true }
+        .popover(isPresented: $showingInfo, arrowEdge: .trailing) {
+            DeviceInfo(
+                device: device, thisDevice: model.thisDevice?.name ?? "this Mac",
+                pairAgain: {
+                    showingInfo = false
+                    run(.pair)
+                },
+                remove: {
+                    showingInfo = false
+                    remove()
+                },
+                tryAgain: {
+                    showingInfo = false
+                    run(.tryAgain)
+                })
+        }
+        .help(device.lastError ?? "Click for details")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Details") { showingInfo = true }
     }
 
     private func run(_ action: DeviceRow.Action) {

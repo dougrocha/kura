@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // as a background tool.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        Appearance.applySaved()
         Task { [library] in await library.run() }
         updater.relaunchWhenHidden = { [library] in library.config?.relaunchWhenHidden ?? true }
         Task { [updater] in
