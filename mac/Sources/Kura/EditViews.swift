@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The picture's name, in its own words. A click or Rename turns it into a field in place:
-/// Return or clicking away saves, Escape puts it back.
 struct NameField: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
@@ -66,8 +64,6 @@ struct NameField: View {
     }
 }
 
-/// Under the picture: Copy, its tags, then Add Tag, then the text in it, as one centred row of
-/// pills that wraps to a second line only when it has to.
 struct DetailPills: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
@@ -79,7 +75,6 @@ struct DetailPills: View {
     var body: some View {
         VStack(spacing: 8) {
             FlowLayout(spacing: 8, centered: true) {
-                // Copying plays the burst on the picture, as every other copy does.
                 ActionPill("Copy", systemImage: "doc.on.doc") { Task { await library.copy(image) } }
                     .help("Copy the image (⌘C)")
                 ForEach(image.tags, id: \.self) { tag in
@@ -143,13 +138,10 @@ struct DetailPills: View {
     }
 }
 
-/// The pills under the picture are 28 pt capsules with callout text. A tag is filled with a tint
-/// of the accent colour; an action has no fill, a hairline outline, a leading symbol and accent text.
 enum Pill {
     static let height: CGFloat = 28
 }
 
-/// An action under the picture, such as Add Tag: a plain button in the outlined shape.
 struct ActionPill: View {
     let title: String
     let systemImage: String
@@ -173,7 +165,6 @@ struct ActionPill: View {
     }
 }
 
-/// A symbol and a title, 6 pt apart.
 private struct PillLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
@@ -184,20 +175,17 @@ private struct PillLabelStyle: LabelStyle {
 }
 
 extension View {
-    /// The outlined action shape, for a button or for a state such as Scanning.
     func actionPill(fill: Double = 0) -> some View {
         font(.callout)
             .foregroundStyle(Color.accentColor)
             .padding(.horizontal, 12)
             .frame(height: Pill.height)
             .background(Color.primary.opacity(fill), in: .capsule)
-            // A stroked path rather than a border: drawn the same in the app and in screenshots.
             .overlay { Capsule(style: .circular).inset(by: 0.5).stroke(Color.primary.opacity(0.16), lineWidth: 1) }
             .contentShape(.capsule)
     }
 }
 
-/// One tag. Its remove button shows while the pointer is on it.
 private struct TagPill: View {
     let tag: String
     let remove: () -> Void
@@ -226,7 +214,6 @@ private struct TagPill: View {
     }
 }
 
-/// "Scan for Text" until the image has text, then "Text": a popover shows it, with Copy, Edit and Scan Again.
 private struct TextPill: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
@@ -304,22 +291,32 @@ private struct TextPill: View {
     }
 }
 
-/// Lays its children out in rows, wrapping when a row is full.
 struct FlowLayout: Layout {
     var spacing: CGFloat
     var centered = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(proposal.width ?? .infinity, subviews).size
+        arrange(balanced(proposal.width ?? .infinity, subviews), subviews).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let result = arrange(bounds.width, subviews)
+        let result = arrange(balanced(bounds.width, subviews), subviews)
         for (index, (subview, point)) in zip(subviews, result.points).enumerated() {
-            // Centred: each line is shifted by half of the room it leaves.
             let shift = centered ? (bounds.width - result.lineWidths[result.lines[index]]) / 2 : 0
             subview.place(at: CGPoint(x: bounds.minX + shift + point.x, y: bounds.minY + point.y), proposal: .unspecified)
         }
+    }
+
+    private func balanced(_ width: CGFloat, _ subviews: Subviews) -> CGFloat {
+        guard width.isFinite else { return width }
+        let lines = arrange(width, subviews).lineWidths.count
+        guard lines > 1 else { return width }
+        var low: CGFloat = 0, high = width
+        while high - low > 1 {
+            let mid = (low + high) / 2
+            if arrange(mid, subviews).lineWidths.count > lines { low = mid } else { high = mid }
+        }
+        return high
     }
 
     private func arrange(_ width: CGFloat, _ subviews: Subviews)

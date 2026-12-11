@@ -39,13 +39,10 @@ struct TailscaleSection: View {
 
     private static let app = URL(string: "tailscale://")!
 
-    /// Where other devices reach this one: the tailnet address, with the sync port when known. The card
-    /// shows the address alone, as the iPhone does; Copy Address copies it with the port.
     private func syncAddress(_ address: String) -> String {
         model.thisDevice.map { "\(address):\($0.port)" } ?? address
     }
 
-    /// One line per state, and the one button that state needs, then the caption the iPhone shows too.
     var body: some View {
         Section {
             HStack(spacing: 12) {
@@ -56,11 +53,11 @@ struct TailscaleSection: View {
                     Spacer(minLength: 8)
                     CopyButton("Copy Address") { Pasteboard.copy(syncAddress(address)) }
                 case .off:
-                    titles("Tailscale is off")
+                    titles("Tailscale is off", TailscaleWords.offHint)
                     Spacer(minLength: 8)
                     Button("Open Tailscale", action: openTailscale).fixedSize()
                 case .notInstalled:
-                    titles("Tailscale isn't installed")
+                    titles("Tailscale isn't installed", TailscaleWords.offHint)
                     Spacer(minLength: 8)
                     Button("Get Tailscale", action: getTailscale).fixedSize()
                 case .checking:
@@ -79,7 +76,7 @@ struct TailscaleSection: View {
             }
             #endif
         } footer: {
-            Text(TailscaleWords.caption)
+            if case .on = reading { Text(TailscaleWords.caption) }
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
@@ -145,9 +142,9 @@ struct TailscaleSection: View {
     #endif
 }
 
-/// Tailscale's words, the same on the Mac and the iPhone.
 enum TailscaleWords {
     static let caption = "Pairs with a code once, then syncs anywhere."
+    static let offHint = "Syncs your devices away from home"
 }
 
 enum Tailnet {

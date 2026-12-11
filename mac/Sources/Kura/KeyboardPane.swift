@@ -21,7 +21,6 @@ struct KeyboardPane: View {
             } header: {
                 SectionTitle("Global")
             } footer: {
-                // A taken shortcut says so in place of the footer, so nothing moves.
                 if let taken = keys.quickPickEnabled ? status.taken : nil {
                     Text("\(taken.label) is in use by another app. Pick another.").foregroundStyle(.orange)
                 } else {
@@ -35,7 +34,7 @@ struct KeyboardPane: View {
                 SectionTitle("App")
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Click a shortcut, then press keys. Right-click to reset.")
+                    Text("Click a shortcut, then press keys.")
                     Spacer(minLength: 12)
                     Button("Restore Defaults") {
                         keys.resetAll()
@@ -75,7 +74,6 @@ struct KeyboardPane: View {
         LabeledContent(command.title) { recorder(command) }
     }
 
-    /// Quick Pick is on while it has a shortcut: clearing it turns Quick Pick off.
     private func shown(_ command: KeyCommand) -> KeyCombo? {
         command.isGlobal && !keys.quickPickEnabled ? nil : keys.combo(for: command)
     }
@@ -129,7 +127,6 @@ private struct ShortcutRecorder: View {
     @State private var held: [String] = []
     @State private var hovering = false
 
-    /// Every shortcut sits in a field of the same width, so all rows end on one edge.
     private static let width: CGFloat = 120
     private static let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
@@ -144,7 +141,6 @@ private struct ShortcutRecorder: View {
                     if isRecording {
                         Self.shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5)
                     } else if combo == nil {
-                        // An empty field is drawn as a dashed outline, so it never reads as a set shortcut.
                         Self.shape.strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     }
                 }
@@ -153,7 +149,6 @@ private struct ShortcutRecorder: View {
         .buttonStyle(.plain)
         .help("Click to record a different shortcut.")
         .overlay(alignment: .leading) {
-            // Reset shows only on hover, outside the field, so it holds no space.
             if hovering, canReset, !isRecording {
                 Button("Use Default", systemImage: "arrow.counterclockwise", action: onReset)
                     .labelStyle(.iconOnly)

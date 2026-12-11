@@ -6,10 +6,8 @@ struct LauncherView: View {
     @FocusState private var focused: Bool
     @State private var panelSize = CGSize(width: 300, height: 120)
 
-    /// How many match, only while a query narrows the list.
     private var countLabel: String {
         let count = launcher.page.items.count
-        // "No Matches" in the middle already says none.
         guard !launcher.query.isEmpty, count > 0 else { return "" }
         let noun = launcher.page.title.lowercased()
         return "\(count) \(count == 1 && noun.hasSuffix("s") ? String(noun.dropLast()) : noun)"
@@ -123,7 +121,6 @@ private struct LauncherResults: View {
                         .padding(.bottom, 12)
                     }
                 }
-                // The last row fades softly into the footer instead of being cut by it.
                 .mask {
                     VStack(spacing: 0) {
                         Color.black
@@ -182,7 +179,6 @@ private struct LauncherTile: View {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: highlighted ? 2 : 0)
                 }
-            // One weight for every name; only the colour marks the highlighted one.
             Text(item.title)
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
@@ -191,7 +187,6 @@ private struct LauncherTile: View {
     }
 }
 
-/// Where the highlighted tile's picture is, so the actions open beside it.
 private struct HighlightedTile: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
@@ -199,9 +194,6 @@ private struct HighlightedTile: PreferenceKey {
     }
 }
 
-/// The actions open beside the highlighted picture, top edges level, on its trailing side when they fit
-/// there and on its leading side otherwise. They are no taller than a picture, so they cover only
-/// neighbouring pictures, never a name. In a list, or with nothing highlighted, they sit over the footer's right end.
 struct ActionPanelPlacement {
     let origin: CGPoint
     let anchor: UnitPoint
@@ -225,14 +217,12 @@ struct ActionPanelPlacement {
     }
 }
 
-/// A full-width rule, as faint in dark mode as in light.
 private struct Hairline: View {
     var body: some View {
         Color(nsColor: .separatorColor).frame(height: 1)
     }
 }
 
-/// Footer and hint text: always the system's secondary label colour, which reads on the glass in both modes.
 private let hintColor = Color(nsColor: .secondaryLabelColor)
 
 private struct LauncherFooter: View {
@@ -240,26 +230,18 @@ private struct LauncherFooter: View {
     let count: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 18) {
             Text(launcher.message ?? count).foregroundStyle(hintColor).lineLimit(1)
             Spacer()
             if let primary = launcher.actions.first {
                 KeyHint(title: primary.title, keys: LauncherShortcut.primary.label)
-                HintDivider()
                 KeyHint(title: "Actions", keys: LauncherShortcut.actions.label)
-                HintDivider()
             }
             KeyHint(title: "Close", keys: "esc")
         }
         .font(.caption)
         .padding(.horizontal, 18)
         .padding(.vertical, 9)
-    }
-}
-
-private struct HintDivider: View {
-    var body: some View {
-        Color(nsColor: .separatorColor).frame(width: 1, height: 12)
     }
 }
 

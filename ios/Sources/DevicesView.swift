@@ -7,6 +7,7 @@ struct SettingsList: View {
     @State private var model: DevicesModel?
     @State private var removing: DeviceRow?
     @AppStorage(Appearance.key, store: ShareInbox.defaults) private var appearance = Appearance.system
+    @AppStorage(GridLayout.key) private var grid = GridLayout.large
 
     init(sync: SyncStatus, path: Binding<NavigationPath>) {
         self.sync = sync
@@ -41,6 +42,9 @@ struct SettingsList: View {
             Section("General") {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Grid", selection: $grid) {
+                    ForEach(GridLayout.allCases) { Text($0.title).tag($0) }
                 }
                 LabeledContent("Version", value: AppVersion.text)
             }
@@ -85,7 +89,6 @@ struct SettingsList: View {
     }
 }
 
-/// Paired devices for the screenshot run (`KURA_SAMPLE_DEVICES=1`), which has no real peer to pair with.
 private enum SampleDevices {
     static let enabled = ProcessInfo.processInfo.environment["KURA_SAMPLE_DEVICES"] == "1"
 
@@ -120,7 +123,6 @@ private struct Polling: ViewModifier {
                 .refreshable { await model.syncNow() }
                 .joinedNotice(model)
                 .task {
-                    // Sample rows stay put: the server would replace them with its own empty list.
                     while !Task.isCancelled, !SampleDevices.enabled {
                         await model.refresh()
                         try? await Task.sleep(for: .seconds(5))
@@ -143,7 +145,6 @@ private struct DeviceDetail: View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
         List {
             Section {
-                // The row's words ("Synced 3 min ago", "Offline, synced 3 days ago"), as on the Mac.
                 LabeledContent("Status") { DeviceStatus(device: device) }
                 DisclosureGroup("Details") {
                     ForEach(device.details) { fact in
