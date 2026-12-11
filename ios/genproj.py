@@ -28,7 +28,7 @@ write_plist(os.path.join(here, "ShareExtension", "Info.plist"), {
     "NSExtension": {
         "NSExtensionPointIdentifier": "com.apple.share-services",
         "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).ShareViewController",
-        "NSExtensionAttributes": {"NSExtensionActivationRule": {"NSExtensionActivationSupportsImageWithMaxCount": 20}},
+        "NSExtensionAttributes": {"NSExtensionActivationRule": {"NSExtensionActivationSupportsImageWithMaxCount": 20, "NSExtensionActivationSupportsMovieWithMaxCount": 20}},
     },
 })
 L = []
