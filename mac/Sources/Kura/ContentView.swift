@@ -39,18 +39,28 @@ struct ContentView: View {
                 add(providers)
             }
             .overlay {
-                if let message = library.searchError {
-                    ContentUnavailableView("Can't Search", systemImage: "exclamationmark.triangle", description: Text(message))
-                        .background(.background)
-                } else if !library.searchText.isEmpty && library.visibleImages.isEmpty {
+                if !library.searchText.isEmpty && library.visibleImages.isEmpty {
                     ContentUnavailableView.search(text: library.searchText)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let message = library.searchError {
+                    HStack {
+                        Text(message).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Button("Try Again") { library.retrySearch() }.buttonStyle(.link)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                 }
             }
             .onKeyPress("/") {
                 library.focusSearch()
                 return .handled
             }
-            .searchable(text: $library.searchText, placement: .sidebar, prompt: "Name, tags, text in image, #tag")
+            .searchable(text: $library.searchText, placement: .sidebar, prompt: "Search")
             .searchFocused($searchFocused)
             .onSubmit(of: .search) { Task { await library.pickBestMatch() } }
             .onChange(of: library.searchRequests) { searchFocused = true }
@@ -188,14 +198,13 @@ struct ImageRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(image.name).lineLimit(1)
-                if let subtitle = image.subtitle(library.snippets[image.id]) {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                Text(image.subtitle(library.snippets[image.id]) ?? " ")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
+        .frame(height: 40)
         .padding(.vertical, 2)
         .onHover { hovering = $0 }
         .task(id: hovering) {
@@ -255,8 +264,13 @@ struct ImageDetail: View {
     let image: KuraImage
     @State private var duration: Double?
 
+    private var kind: String {
+        guard image.showsGIFBadge else { return image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? " " }
+        return duration.map { "GIF · \(max(1, Int($0.rounded()))) s" } ?? "GIF"
+    }
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 16) {
             AnimatedImage(
                 image, client: library.client, maxPixel: 1000, playing: true, togglable: true,
                 loaded: { duration = $0.duration }
@@ -265,18 +279,13 @@ struct ImageDetail: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .burstOnCopy(image)
-            if let duration, image.showsGIFBadge {
-                Text("GIF · \(max(1, Int(duration.rounded()))) s").font(.footnote).foregroundStyle(.secondary)
-            }
+            Text(kind).font(.footnote).foregroundStyle(.secondary)
 
+            TagBar(image: image).id(image.hash)
             CaptionSection(image: image).id(image.hash)
         }
         .padding(24)
-        .padding(.bottom, 44)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .bottom) {
-            TagBar(image: image).id(image.hash).padding(14)
-        }
         .onChange(of: image.hash) { duration = nil }
         .navigationTitle(image.name)
     }

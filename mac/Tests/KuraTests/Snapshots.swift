@@ -70,7 +70,7 @@ struct Snapshots {
         let sample = try await SampleLibrary(in: folder)
         defer { sample.close() }
         for appearance in Self.appearances {
-            let launcher = Launcher(root: MemesPage(library: sample.library))
+            let launcher = Launcher(root: ImagesPage(library: sample.library))
             try await render(LauncherView(launcher: launcher), size: LauncherView.size, appearance: appearance, name: "mac-quick-pick")
         }
     }
@@ -151,8 +151,8 @@ struct Snapshots {
 
 @MainActor
 private final class SamplePage: LauncherPage {
-    let title = "Memes"
-    let placeholder = "Find a meme by name, tag or the words in it"
+    let title = "Images"
+    let placeholder = "Search"
     let layout = LauncherLayout.grid(columns: 5)
     var query = ""
     private let all: [LauncherItem]
@@ -166,7 +166,7 @@ private final class SamplePage: LauncherPage {
     }
 
     var items: [LauncherItem] { query.isEmpty ? all : all.filter { $0.title.contains(query) } }
-    var emptyTitle: String { query.isEmpty ? "No Memes Yet" : "No Matches" }
+    var emptyTitle: String { query.isEmpty ? "No Images Yet" : "No Matches" }
 
     func actions(for item: LauncherItem) -> [LauncherAction] {
         [

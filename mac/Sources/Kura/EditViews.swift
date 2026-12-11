@@ -80,21 +80,14 @@ struct TagBar: View {
                         .foregroundStyle(.secondary)
                         .padding(8)
                         .glassEffect(.regular, in: .circle)
-                    if image.tags.isEmpty && !adding {
-                        Text("No tags")
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .glassEffect(.regular, in: .capsule)
-                    }
                     ForEach(image.tags, id: \.self) { tag in
                         HStack(spacing: 6) {
                             Text(tag)
                             Button { remove(tag) } label: {
-                                Image(systemName: "xmark").font(.caption2.bold())
+                                Image(systemName: "xmark").font(.system(size: 9, weight: .medium))
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.tertiary)
                             .help("Remove “\(tag)”")
                             .accessibilityLabel("Remove tag \(tag)")
                         }
@@ -118,10 +111,14 @@ struct TagBar: View {
                             adding = true
                             focused = true
                         } label: {
-                            Image(systemName: "plus").padding(8)
+                            Label("Add Tag", systemImage: "plus")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassEffect(.regular.interactive(), in: .capsule)
                         .help("Add a tag")
                         .accessibilityLabel("Add tag")
                     }
@@ -177,13 +174,14 @@ struct CaptionSection: View {
         VStack(spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 content
+                if hasText || library.captions.outcomes[image.hash] != nil {
                 Menu {
                     Button(hasText ? "Edit Text…" : "Add Text…") { editing = true }
-                    Button(scanTitle) {
-                        if isManual { replacing = true } else { run { await library.scanForText(image) } }
-                    }
-                    .disabled(scanning)
                     if hasText {
+                        Button(scanTitle) {
+                            if isManual { replacing = true } else { run { await library.scanForText(image) } }
+                        }
+                        .disabled(scanning)
                         Button("Remove Text", role: .destructive) { run { await library.removeText(image) } }
                     }
                 } label: {
@@ -194,6 +192,7 @@ struct CaptionSection: View {
                 .fixedSize()
                 .help("Text in this image")
                 .accessibilityLabel("Text in this image")
+                }
             }
             if let failure {
                 Text(failure).font(.caption).foregroundStyle(.red)

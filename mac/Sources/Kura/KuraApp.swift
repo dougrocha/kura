@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let updater = Updater()
     let keybindings = Keybindings()
     let hotKeyStatus = HotKeyStatus()
-    lazy var launcher = LauncherPanel(launcher: Launcher(root: MemesPage(library: library)))
+    lazy var launcher = LauncherPanel(launcher: Launcher(root: ImagesPage(library: library)))
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Under `swift run` there's no app bundle, so macOS treats the process
