@@ -421,6 +421,12 @@ impl Library {
         changes::watch(self.inner.store.clone(), since).await
     }
 
+    /// Changes whenever this process commits an edit, local or pulled. Another
+    /// process's edits don't show here: look at `local_head` now and then too.
+    pub fn edited(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.store.notifier().subscribe()
+    }
+
     pub async fn local_head(&self) -> Result<u64> {
         self.inner.store.local_head().await
     }

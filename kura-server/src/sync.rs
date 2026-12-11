@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
+use futures::{StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
 use kura_core::{Hello, ImageHash, Library, Problem, PullReply, PullReport, PullRequest};
 use tokio::{
@@ -49,9 +49,9 @@ const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
-const EDIT_BURST: Duration = Duration::from_millis(500);
-const EDITS_CHECKED_EVERY: Duration = Duration::from_secs(1);
-const POKES_COALESCED_FOR: Duration = Duration::from_secs(1);
+const EDIT_BURST: Duration = Duration::from_millis(50);
+const EDITS_CHECKED_EVERY: Duration = Duration::from_millis(250);
+const POKE_RETRIED_AFTER: Duration = Duration::from_secs(1);
 const STAMP_WRITTEN_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
 
 pub struct Context {
@@ -725,11 +725,7 @@ fn spawn_sync_loop(library: Library, ctx: Arc<Context>, every: Duration) -> Abor
             let asked = tokio::select! {
                 biased;
                 () = ctx.status.0.now.notified() => true,
-                () = ctx.status.0.poked.notified() => {
-                    crate::clock::sleep(POKES_COALESCED_FOR).await;
-                    ctx.status.0.poked.notified().now_or_never();
-                    false
-                }
+                () = ctx.status.0.poked.notified() => false,
                 _ = rounds.tick() => false,
             };
             if asked {
@@ -746,10 +742,15 @@ fn spawn_sync_loop(library: Library, ctx: Arc<Context>, every: Duration) -> Abor
 
 async fn poke_when_edited(library: Library, ctx: Arc<Context>) {
     let mut seen = library.local_head().await.ok();
+    let mut edits = library.edited();
     let mut look = tokio::time::interval(EDITS_CHECKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        look.tick().await;
+        // Edits made here wake it at once; another process's (the CLI) are found by looking.
+        tokio::select! {
+            _ = edits.changed() => {}
+            _ = look.tick() => {}
+        }
         match library.local_head().await {
             Ok(head) if Some(head) != seen => {}
             _ => continue,
@@ -792,13 +793,26 @@ async fn routes_to_poke(ctx: &Context, blocked: &[Blocked]) -> Vec<Route> {
 async fn poke_node(device: &Device, route: Route) {
     let pin = tls::Pin::Tailnet(device.blocked.clone());
     if let Ok(peer) = HttpPeer::build(&route.remote.to_string(), device, pin, Bind::Tailnet(route.local)) {
-        let _ = peer.poke().await;
+        poke_with_retry(|| peer.poke(), crate::clock::sleep).await;
+    }
+}
+
+/// A poke that failed is tried once more shortly after: the other device may have been busy
+/// starting, and nothing else would tell it before the next round.
+async fn poke_with_retry<P, W, E>(poke: impl Fn() -> P, wait: impl FnOnce(Duration) -> W)
+where
+    P: Future<Output = Result<(), E>>,
+    W: Future<Output = ()>,
+{
+    if poke().await.is_err() {
+        wait(POKE_RETRIED_AFTER).await;
+        let _ = poke().await;
     }
 }
 
 async fn poke_address(device: &Device, address: &str, fingerprint: Fingerprint) {
     if let Ok(peer) = HttpPeer::connect_pinned(address, device, fingerprint) {
-        let _ = peer.poke().await;
+        poke_with_retry(|| peer.poke(), crate::clock::sleep).await;
     }
 }
 
@@ -988,6 +1002,7 @@ fn wait_after(failures: u32) -> Duration {
 
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt;
     use kura_core::LibraryPaths;
 
     use super::*;
@@ -1247,6 +1262,63 @@ mod tests {
         };
         assert_eq!(wanted(&|node| node.id != backing_off), ["device9 100.64.0.9:7879"]);
         assert_eq!(wanted(&|_| true), ["device8 100.64.0.8:7879", "device9 100.64.0.9:7879"]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_poke_is_retried_once_after_a_second_and_a_good_one_is_not() {
+        use std::cell::{Cell, RefCell};
+        let tries = Cell::new(0);
+        let waited = RefCell::new(Vec::new());
+        let log = &waited;
+        let wait = move |how_long| async move { log.borrow_mut().push(how_long) };
+
+        poke_with_retry(
+            || async {
+                tries.set(tries.get() + 1);
+                if tries.get() == 1 { Err(unreachable()) } else { Ok(()) }
+            },
+            wait,
+        )
+        .await;
+        assert_eq!((tries.get(), waited.borrow().clone()), (2, vec![Duration::from_secs(1)]));
+
+        tries.set(0);
+        waited.borrow_mut().clear();
+        poke_with_retry(
+            || async {
+                tries.set(tries.get() + 1);
+                Err(unreachable())
+            },
+            wait,
+        )
+        .await;
+        assert_eq!(tries.get(), 2, "only once more");
+
+        tries.set(0);
+        waited.borrow_mut().clear();
+        poke_with_retry(
+            || async {
+                tries.set(tries.get() + 1);
+                Ok::<(), Failed>(())
+            },
+            wait,
+        )
+        .await;
+        assert_eq!((tries.get(), waited.borrow().len()), (1, 0));
+    }
+
+    #[test]
+    fn pokes_during_a_pull_are_one_follow_up_pull_and_the_first_is_not_delayed() {
+        let status = SyncStatus::default();
+        let device = other(1);
+        status.poked_by(device);
+        assert!(status.0.poked.notified().now_or_never().is_some(), "the first poke wakes the loop at once");
+
+        for _ in 0..5 {
+            status.poked_by(device);
+        }
+        assert!(status.0.poked.notified().now_or_never().is_some(), "pokes during the pull ask for one more");
+        assert!(status.0.poked.notified().now_or_never().is_none(), "and only one");
     }
 
     #[tokio::test]
