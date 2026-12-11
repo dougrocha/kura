@@ -16,6 +16,32 @@ enum LauncherMetrics {
     static let rowHeight = tileSide + labelSpacing + labelHeight
     static let gridHeight = 2 * gridInset + CGFloat(visibleRows) * rowHeight + CGFloat(visibleRows - 1) * gridSpacing
     static let height = (searchHeight + 2 * hairline + gridHeight + footerHeight).rounded(.up)
+    static let listRowHeight: CGFloat = 56
+    static let listSpacing: CGFloat = 2
+    static let listInset: CGFloat = 8
+    static let emptyResultsHeight: CGFloat = 120
+
+    static func height(count: Int, layout: LauncherLayout) -> CGFloat {
+        guard count > 0 else { return chrome + emptyResultsHeight }
+        let results: CGFloat
+        switch layout {
+        case .list:
+            let rows = CGFloat(min(count, Int((gridHeight - 2 * listInset + listSpacing) / (listRowHeight + listSpacing))))
+            results = 2 * listInset + rows * listRowHeight + (rows - 1) * listSpacing
+        case .grid(let columns):
+            let rows = CGFloat(min(visibleRows, (count + columns - 1) / columns))
+            results = 2 * gridInset + rows * rowHeight + (rows - 1) * gridSpacing
+        }
+        return min(height, (chrome + results).rounded(.up))
+    }
+
+    private static let chrome = searchHeight + 2 * hairline + footerHeight
+}
+
+extension Launcher {
+    var height: CGFloat {
+        actionsOpen ? LauncherMetrics.height : LauncherMetrics.height(count: page.items.count, layout: page.layout)
+    }
 }
 
 struct LauncherView: View {
@@ -77,7 +103,7 @@ struct LauncherView: View {
             Hairline()
             LauncherFooter(launcher: launcher, count: countLabel)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: Self.size.width)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .overlayPreferenceValue(HighlightedTile.self) { tile in
             GeometryReader { proxy in

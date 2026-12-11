@@ -13,15 +13,15 @@ struct Snapshots {
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             let page = SamplePage(folder: folder)
             let launcher = Launcher(root: page)
-            try await render(LauncherView(launcher: launcher), size: LauncherView.size, appearance: appearance, name: "launcher")
+            try await render(LauncherView(launcher: launcher), size: CGSize(width: LauncherView.size.width, height: launcher.height), appearance: appearance, name: "launcher")
             page.query = "cat"
             launcher.highlight(2)
-            try await render(LauncherView(launcher: launcher), size: LauncherView.size, appearance: appearance, name: "launcher-query")
+            try await render(LauncherView(launcher: launcher), size: CGSize(width: LauncherView.size.width, height: launcher.height), appearance: appearance, name: "launcher-query")
             page.query = "zzz"
-            try await render(LauncherView(launcher: launcher), size: LauncherView.size, appearance: appearance, name: "launcher-empty")
+            try await render(LauncherView(launcher: launcher), size: CGSize(width: LauncherView.size.width, height: launcher.height), appearance: appearance, name: "launcher-empty")
             page.query = ""
             launcher.handle(.toggleActions)
-            try await render(LauncherView(launcher: launcher), size: LauncherView.size, appearance: appearance, name: "launcher-actions")
+            try await render(LauncherView(launcher: launcher), size: CGSize(width: LauncherView.size.width, height: launcher.height), appearance: appearance, name: "launcher-actions")
         }
     }
 
@@ -82,7 +82,7 @@ struct Snapshots {
         defer { sample.close() }
         for appearance in Self.appearances {
             let launcher = Launcher(root: ImagesPage(library: sample.library))
-            try await render(LauncherView(launcher: launcher), size: LauncherView.size, appearance: appearance, name: "mac-quick-pick")
+            try await render(LauncherView(launcher: launcher), size: CGSize(width: LauncherView.size.width, height: launcher.height), appearance: appearance, name: "mac-quick-pick")
         }
     }
 

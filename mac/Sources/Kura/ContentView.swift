@@ -62,7 +62,7 @@ struct ContentView: View {
             .onSubmit(of: .search) { Task { await library.pickBestMatch() } }
             .onChange(of: library.searchRequests) { searchFocused = true }
             .onChange(of: searchFocused) { library.isSearching = searchFocused }
-            .navigationSplitViewColumnWidth(min: 220, ideal: 280)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 320)
         } detail: {
             ZStack {
                 if let image = library.selected {
