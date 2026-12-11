@@ -46,7 +46,7 @@ struct PairingCodeSheet: View {
     private var buttons: some View {
         HStack {
             if joined == nil {
-                Button("Enter Another Device's Code…") { typing = true }
+                Button("Enter a Code…") { typing = true }
                     .help("Pair with a code shown on another device")
             }
             Spacer()
@@ -86,6 +86,12 @@ struct PairingCodeSheet: View {
                         .font(.largeTitle.weight(.semibold))
                         .monospacedDigit()
                         .textSelection(.enabled)
+                    if let host = host(code) {
+                        HStack(spacing: 8) {
+                            Text("Address").foregroundStyle(.secondary)
+                            Text(host).monospacedDigit().textSelection(.enabled)
+                        }
+                    }
                 }
                 Text(footer(code, expired: expired))
                     .font(.footnote)
@@ -103,12 +109,15 @@ struct PairingCodeSheet: View {
         }
     }
 
+    private func host(_ code: PairingCode) -> String? {
+        guard let address = code.link?.address else { return nil }
+        return address.hasSuffix(":7879") ? String(address.dropLast(5)) : address
+    }
+
     private func footer(_ code: PairingCode, expired: Bool) -> String {
         if expired { return "Code expired" }
         let left = Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond))
-        guard let address = code.link?.address else { return "Expires in \(left)" }
-        let host = address.hasSuffix(":7879") ? String(address.dropLast(5)) : address
-        return "Or enter \(host) and this code on your iPhone. Expires in \(left)."
+        return "Expires in \(left)"
     }
 
     private var renew: some View {
