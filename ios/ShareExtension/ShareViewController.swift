@@ -7,11 +7,7 @@ final class ShareViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = switch ShareInbox.defaults.string(forKey: "appearance") {
-        case "light": .light
-        case "dark": .dark
-        default: .unspecified
-        }
+        overrideUserInterfaceStyle = (ShareInbox.defaults.string(forKey: Appearance.key).flatMap(Appearance.init(rawValue:)) ?? .system).interfaceStyle
         view.backgroundColor = .systemBackground
         icon.tintColor = .label
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .regular)

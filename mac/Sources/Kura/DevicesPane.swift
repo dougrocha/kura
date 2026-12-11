@@ -35,12 +35,22 @@ final class DevicesModel {
     private(set) var error: String?
     private(set) var joined: String?
     @ObservationIgnored private var known: Set<String>?
+    private let refreshes: Bool
 
-    init(control: SyncControl, thisDevice: ThisDevice? = nil, devices: [DeviceRow] = [], nearby: [NearbyDevice] = []) {
+    init(control: SyncControl, thisDevice: ThisDevice? = nil, devices: [DeviceRow] = [], nearby: [NearbyDevice] = [],
+         refreshes: Bool = true) {
         self.control = control
+        self.refreshes = refreshes
         self.thisDevice = thisDevice
         self.devices = devices
         self.nearby = nearby
+    }
+
+    func keepRefreshing() async {
+        while !Task.isCancelled, refreshes {
+            await refresh()
+            try? await Task.sleep(for: .seconds(5))
+        }
     }
 
     func refresh() async {
