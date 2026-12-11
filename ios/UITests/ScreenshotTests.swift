@@ -43,7 +43,9 @@ final class ScreenshotTests: XCTestCase {
         settle(2)
     }
 
-    private var cell: XCUIElement { app.buttons["Dancing banana"].firstMatch }
+    private var cell: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "tile-", "Dancing banana")).firstMatch
+    }
 
     func testEmptyLibrary() {
         let empty = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "No Images")).firstMatch
@@ -85,8 +87,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(UIPasteboard.general.hasImages, "tapping a picture put no image on the clipboard")
         settle(3)
 
-        let frame = cell.frame
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).press(forDuration: 1.5)
+        XCTAssertTrue(cell.waitForExistence(timeout: 10), "the tile vanished while thumbnails loaded")
+        cell.press(forDuration: 1.5)
         settle()
         shot("ios-hold-to-preview")
         tap("Edit")
