@@ -48,7 +48,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = library.searchError {
                     SearchFallbackLine(message: message) { library.retrySearch() }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 12)
                         .padding(.bottom, 12)
                 }
             }
