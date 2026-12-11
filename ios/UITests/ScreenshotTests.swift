@@ -12,6 +12,8 @@ final class ScreenshotTests: XCTestCase {
         continueAfterFailure = true
         // The simulator shares the Mac's network: keep the app's sync server off the port a real Kura on this Mac uses.
         app.launchEnvironment["KURA_SYNC_BIND"] = "127.0.0.1:7893"
+        // Settings shows two paired devices, as the Mac screenshots do; there is no real peer to pair with here.
+        if name.contains("testScreens") { app.launchEnvironment["KURA_SAMPLE_DEVICES"] = "1" }
         app.launch()
     }
 
@@ -101,6 +103,9 @@ final class ScreenshotTests: XCTestCase {
         app.swipeDown()
         tap("Add Device")
         settle(3)
+        // A fresh simulator's keyboard first shows a swipe-typing tip over the page.
+        let tip = app.buttons["Continue"]
+        if tip.exists { tip.tap(); settle() }
         shot("ios-add-device")
     }
 }

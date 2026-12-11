@@ -32,8 +32,10 @@ struct AddDeviceView: View {
         Group {
             if scanning { scanner } else { fields }
         }
+        // A large title and one line under it say what the page is for before the fields do.
         .navigationTitle("Add Device")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
+        .navigationSubtitle(scanning ? "Scan the code shown on your Mac." : "Enter the code shown on your Mac.")
         .toolbar {
             if !scanning {
                 ToolbarItem(placement: .confirmationAction) {
@@ -92,9 +94,6 @@ struct AddDeviceView: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 20))
-            Text("Scan the code in Add Device on your Mac.")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
             Button("Enter Code", action: switchMode)
                 .buttonStyle(.bordered)
             Spacer(minLength: 0)
@@ -125,11 +124,7 @@ struct AddDeviceView: View {
                         if digits != typed { code = digits }
                     }
             } footer: {
-                if let failure {
-                    ErrorLabel(message: failure)
-                } else {
-                    Text("Both are in Add Device on your Mac.")
-                }
+                if let failure { ErrorLabel(message: failure) }
             }
             if access.canScan {
                 Section {

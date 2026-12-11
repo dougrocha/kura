@@ -12,7 +12,10 @@ struct SettingsList: View {
         self.sync = sync
         _path = path
         if case .control(let address) = sync {
-            _model = State(initialValue: DevicesModel(control: SyncControl(address: address)))
+            let control = SyncControl(address: address)
+            _model = State(initialValue: SampleDevices.enabled
+                ? DevicesModel(control: control, thisDevice: SampleDevices.thisDevice, devices: SampleDevices.rows)
+                : DevicesModel(control: control))
         }
     }
 
@@ -33,14 +36,14 @@ struct SettingsList: View {
                     }
                 }
             }
-            if let model { PhoneTailscaleSection(model: model) }
+            if let model { TailscaleSection(model: model) }
             thisPhone
             Section("General") {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                 }
+                LabeledContent("Version", value: AppVersion.text)
             }
-            AboutSection()
         }
         .listSectionSpacing(24)
         .modifier(Polling(model: model, removing: $removing))
@@ -82,6 +85,30 @@ struct SettingsList: View {
     }
 }
 
+/// Paired devices for the screenshot run (`KURA_SAMPLE_DEVICES=1`), which has no real peer to pair with.
+private enum SampleDevices {
+    static let enabled = ProcessInfo.processInfo.environment["KURA_SAMPLE_DEVICES"] == "1"
+
+    static let thisDevice = decode(ThisDevice.self, #"{"name": "Alex's iPhone", "fingerprint": "e2c67626ac98d1f04b3a", "short": "e2c6 7626 ac98", "port": 7890, "tailscale": {"enabled": false, "off": "Tailscale isn't running."}}"#)
+
+    static let rows: [DeviceRow] = [
+        row("Alex's MacBook Pro", "4f1a9c02be77", "100.64.0.12:7890", synced: 40, trust: #"["tailnet", "code"]"#),
+        row("Studio Mac", "9d3e51a0c4b8", "192.168.1.40:7890", synced: 3 * 86400 + 600, trust: #"["code"]"#, problem: "offline"),
+    ]
+
+    private static func row(_ name: String, _ hex: String, _ address: String, synced: TimeInterval, trust: String,
+                            problem: String? = nil) -> DeviceRow {
+        let short = stride(from: 0, to: 12, by: 4).map { String(hex.dropFirst($0).prefix(4)) }.joined(separator: " ")
+        let when = Date(timeIntervalSinceNow: -synced).formatted(.iso8601)
+        let issue = problem.map { #", "problem": "\#($0)""# } ?? ""
+        return decode(DeviceRow.self, #"{"name": "\#(name)", "fingerprint": "\#(hex)", "short": "\#(short)", "address": "\#(address)", "last_synced": "\#(when)", "trust": \#(trust)\#(issue)}"#)
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ json: String) -> T {
+        try! KuraClient.decoder.decode(type, from: Data(json.utf8))
+    }
+}
+
 private struct Polling: ViewModifier {
     let model: DevicesModel?
     @Binding var removing: DeviceRow?
@@ -93,7 +120,8 @@ private struct Polling: ViewModifier {
                 .refreshable { await model.syncNow() }
                 .joinedNotice(model)
                 .task {
-                    while !Task.isCancelled {
+                    // Sample rows stay put: the server would replace them with its own empty list.
+                    while !Task.isCancelled, !SampleDevices.enabled {
                         await model.refresh()
                         try? await Task.sleep(for: .seconds(5))
                     }
@@ -130,7 +158,7 @@ private struct DeviceDetail: View {
             if device.hasProblem {
                 Section {
                     DeviceProblem(
-                        device: device, thisDevice: model.thisDevice?.name ?? "this iPhone",
+                        device: device,
                         pair: { Task { if await model.pairKnown(device.name) { pairWithCode(device.name) } } },
                         tryAgain: { Task { await model.syncNow() } })
                 }
@@ -143,59 +171,5 @@ private struct DeviceDetail: View {
         .navigationTitle(device.name)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
-    }
-}
-
-/// Tailscale under its own header, like every other section: the state in words with its dot, and the one
-/// button that state needs. The iPhone can't ask Tailscale who a device is, so it pairs by code once.
-private struct PhoneTailscaleSection: View {
-    let model: DevicesModel
-    @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var address = Tailnet.current()
-
-    private static let app = URL(string: "tailscale://")!
-    private static let store = URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!
-
-    var body: some View {
-        Section {
-            HStack(spacing: 12) {
-                if let address {
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 6) {
-                            StatusDot(tone: .green)
-                            Text("Connected")
-                        }
-                        Text(address)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    Spacer(minLength: 8)
-                    CopyButton("Copy Address") {
-                        Pasteboard.copy(model.thisDevice.map { "\(address):\($0.port)" } ?? address)
-                    }
-                } else if UIApplication.shared.canOpenURL(Self.app) {
-                    Text("Off")
-                    Spacer(minLength: 8)
-                    Button("Open Tailscale") {
-                        openURL(Self.app) { opened in if !opened { openURL(Self.store) } }
-                    }
-                } else {
-                    Text("Not installed")
-                    Spacer(minLength: 8)
-                    Button("Get Tailscale") { openURL(Self.store) }
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        } header: {
-            Text("Tailscale")
-        } footer: {
-            Text(address == nil ? "With Tailscale on, Kura syncs anywhere." : "Pairs with a code once, then syncs anywhere.")
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { address = Tailnet.current() }
-        }
     }
 }
