@@ -62,19 +62,29 @@ impl Device {
         if self.paired.trusts(caller.fingerprint)? {
             return Ok(Some(Trust::Code));
         }
-        let (TailscaleSync::On, Some(vouched)) = (tailscale, &caller.vouched) else { return Ok(None) };
-        let node = &vouched.node().id;
+        let (TailscaleSync::On, Some(claim)) = (tailscale, &caller.claim) else { return Ok(None) };
+        let node = &claim.node().id;
         if self.blocked.blocks(caller.fingerprint, Some(node))? {
             return Ok(None);
         }
         Ok(Some(Trust::Tailnet(node.clone())))
     }
 
-    pub fn remove(&self, fingerprint: Fingerprint, node: Option<NodeId>, name: &str) -> Result<bool> {
+    pub fn remove(&self, fingerprint: Fingerprint, node: Option<NodeId>, name: &str) -> Result<Removed> {
         let held = DeviceLock::acquire(&self.dir)?;
         self.blocked.add_held(&held, Blocked { fingerprint, node, name: clean_name(name), at: Timestamp::now() })?;
-        self.paired.remove_held(&held, fingerprint)
+        let was_paired = self.paired.remove_held(&held, fingerprint)?;
+        Ok(if was_paired { Removed::WasPaired } else { Removed::OnlyBlocked })
     }
+}
+
+/// What `Device::remove` found: the device is blocked either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removed {
+    /// It had been paired with a code, and that pairing is gone.
+    WasPaired,
+    /// It was never paired with a code, so only the block is new.
+    OnlyBlocked,
 }
 
 pub(crate) fn pair_by_code(paired: &PairedDevices, blocked: &BlockedDevices, device: PairedDevice) -> Result<()> {
@@ -445,7 +455,7 @@ fn setup(path: &Path, e: impl fmt::Display) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tailnet::{Node, UserId, vouched};
+    use crate::tailnet::{Node, UserId, claim};
 
     #[test]
     fn a_device_keeps_its_key_and_two_devices_differ() {
@@ -495,7 +505,7 @@ mod tests {
     }
 
     fn caller(fingerprint: Fingerprint, node: Option<Node>) -> Caller {
-        Caller { fingerprint, address: "100.64.0.2:5000".parse().unwrap(), vouched: node.map(vouched) }
+        Caller { fingerprint, address: "100.64.0.2:5000".parse().unwrap(), claim: node.map(claim) }
     }
 
     fn node(id: &str) -> Node {
@@ -518,11 +528,11 @@ mod tests {
             assert_eq!(me.trust(&caller(fp(1), None), tailscale).unwrap(), Some(Trust::Code));
         }
         assert_eq!(me.trust(&caller(fp(2), None), TailscaleSync::On).unwrap(), None);
-        let vouched = caller(fp(2), Some(node("n2")));
-        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
-        assert_eq!(me.trust(&vouched, TailscaleSync::Off).unwrap(), None);
+        let claim = caller(fp(2), Some(node("n2")));
+        assert_eq!(me.trust(&claim, TailscaleSync::On).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
+        assert_eq!(me.trust(&claim, TailscaleSync::Off).unwrap(), None);
         me.blocked.add(Blocked { fingerprint: fp(2), node: None, name: "x".into(), at: Timestamp::now() }).unwrap();
-        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), None);
+        assert_eq!(me.trust(&claim, TailscaleSync::On).unwrap(), None);
         assert!(me.blocked.lift_certificate(fp(2)).unwrap());
         me.blocked
             .add(Blocked {
@@ -532,13 +542,13 @@ mod tests {
                 at: Timestamp::now(),
             })
             .unwrap();
-        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), None);
+        assert_eq!(me.trust(&claim, TailscaleSync::On).unwrap(), None);
         assert_eq!(
             me.trust(&caller(fp(2), Some(node("n3"))), TailscaleSync::On).unwrap(),
             Some(Trust::Tailnet(NodeId("n3".into())))
         );
         assert_eq!(me.blocked.lift_node(&NodeId("n2".into())).unwrap().len(), 1);
-        assert_eq!(me.trust(&vouched, TailscaleSync::On).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
+        assert_eq!(me.trust(&claim, TailscaleSync::On).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));
     }
 
     #[test]
@@ -551,8 +561,8 @@ mod tests {
             PairedDevice { fingerprint: fp(1), name: "mac".into(), paired_at: Timestamp::now(), address: None };
         me.paired.add(paired).unwrap();
 
-        assert!(me.remove(fp(1), Some(NodeId("n1".into())), "mac\u{202E}").unwrap(), "it had been paired with a code");
-        assert!(!me.remove(fp(2), None, "iphone").unwrap(), "it never was");
+        assert_eq!(me.remove(fp(1), Some(NodeId("n1".into())), "mac\u{202E}").unwrap(), Removed::WasPaired);
+        assert_eq!(me.remove(fp(2), None, "iphone").unwrap(), Removed::OnlyBlocked);
         assert!(!me.paired.trusts(fp(1)).unwrap());
 
         let reopened = Device::open(tmp.path()).unwrap();
@@ -579,7 +589,7 @@ mod tests {
         let seen_as_n1 = |certificate| caller(certificate, Some(node("n1")));
         assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), Some(Trust::Tailnet(NodeId("n1".into()))));
 
-        assert!(!me.remove(fp(1), Some(NodeId("n1".into())), "iphone").unwrap(), "it was never paired");
+        assert_eq!(me.remove(fp(1), Some(NodeId("n1".into())), "iphone").unwrap(), Removed::OnlyBlocked);
         assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), None, "its certificate is blocked");
         assert_eq!(me.trust(&seen_as_n1(fp(2)), on).unwrap(), None, "so is whatever else its node shows");
         assert_eq!(me.trust(&caller(fp(2), Some(node("n2"))), on).unwrap(), Some(Trust::Tailnet(NodeId("n2".into()))));

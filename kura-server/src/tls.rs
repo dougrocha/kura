@@ -33,7 +33,7 @@ use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
 use crate::{
     device::{BlockedDevices, DeviceKey, Fingerprint, PairedDevices},
-    tailnet::{Arrival, Link, Vouched},
+    tailnet::{Arrival, Link, TailnetClaim},
 };
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,7 +46,7 @@ const MAX_CONNECTIONS: usize = 64;
 pub(crate) struct Caller {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) address: SocketAddr,
-    pub(crate) vouched: Option<Vouched>,
+    pub(crate) claim: Option<TailnetClaim>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +163,7 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
         tokio::spawn(async move {
             let _slot = slot;
             let Some(handshaken) = Handshaken::accept(&acceptor, tcp, address).await else { return };
-            let (caller, tls) = handshaken.vouched_by(&link).await;
+            let (caller, tls) = handshaken.claimed_by(&link).await;
             let service = TowerToHyperService::new(app.layer(Extension(caller)));
             let mut http = auto::Builder::new(TokioExecutor::new()).http1_only();
             http.http1().timer(TokioTimer::new()).header_read_timeout(HEADER_READ_TIMEOUT);
@@ -187,9 +187,9 @@ impl Handshaken {
         Some(Self { tls, local, address, fingerprint })
     }
 
-    async fn vouched_by(self, link: &Link) -> (Caller, TlsStream<TcpStream>) {
-        let vouched = link.vouch(Arrival::new(self.local, self.address)).await.ok();
-        (Caller { fingerprint: self.fingerprint, address: self.address, vouched }, self.tls)
+    async fn claimed_by(self, link: &Link) -> (Caller, TlsStream<TcpStream>) {
+        let claim = link.claim(Arrival::new(self.local, self.address)).await.ok();
+        (Caller { fingerprint: self.fingerprint, address: self.address, claim }, self.tls)
     }
 }
 

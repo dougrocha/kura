@@ -19,7 +19,7 @@ use crate::{
     HttpPeer, SYNC_PORT, control,
     device::{self, Device, Fingerprint, PairedDevice, clean_name},
     error::{ApiError, ApiResult, blocking},
-    peer::host_and_port,
+    peer::{Bind, host_and_port},
     tailnet::{self, Link, NodeId, Route, Tailnet},
     tls::{Caller, Pin},
 };
@@ -280,7 +280,7 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
 }
 
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
-    let server = HttpPeer::build(address, device, Pin::FirstSeen, None)?;
+    let server = HttpPeer::build(address, device, Pin::FirstSeen, Bind::Any)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
@@ -289,7 +289,7 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
         .await?;
     let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
     let key = spake.finish(&message).map_err(|_| garbled())?;
-    let them = server.fingerprint().expect("a reply means TLS showed a certificate");
+    let them = server.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
     let name = clean_name(&reply.name);
     let seen = transcript(them, device.key.fingerprint(), &name, device.key.name());
     let answer: Confirm = server.post("pair/confirm", &Confirm { proof: proof(&key, Side::Client, &seen) }).await?;
@@ -315,26 +315,35 @@ pub struct Found {
     pub address: String,
 }
 
-pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<Option<Found>> {
+/// How a pairing without a code went.
+#[derive(Debug, Clone)]
+pub enum TailnetPairing {
+    Paired(Found),
+    /// Tailscale can't vouch for the device (it is off, not one of yours, or has no route), so
+    /// the other device has to show a code.
+    NeedsCode,
+}
+
+pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<TailnetPairing> {
     let (host, named_port) = host_and_port(address)?;
     if !link.enabled_off_thread().await {
-        return Ok(None);
+        return Ok(TailnetPairing::NeedsCode);
     }
-    let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(None) };
+    let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(TailnetPairing::NeedsCode) };
     let Some((node, Route { remote, local })) = tailnet::own_device(&me, &peers, &host, named_port.unwrap_or(port))
     else {
-        return Ok(None);
+        return Ok(TailnetPairing::NeedsCode);
     };
 
     let (blocked, id) = (device.blocked.clone(), node.id.clone());
     blocking(move || blocked.lift_node(&id)).await?;
     let remote = remote.to_string();
-    let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Some(local))?;
+    let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Bind::Tailnet(local))?;
     kura_core::Peer::hello(&peer).await?;
-    let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
+    let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
     let blocked = device.blocked.clone();
     blocking(move || blocked.lift_certificate(fingerprint)).await?;
-    Ok(Some(Found { name: node.name.clone(), fingerprint, node: node.id.clone(), address: remote }))
+    Ok(TailnetPairing::Paired(Found { name: node.name.clone(), fingerprint, node: node.id.clone(), address: remote }))
 }
 
 #[cfg(test)]
@@ -377,7 +386,7 @@ mod tests {
         let caller = |n: u8| Caller {
             fingerprint: format!("{n:02x}").repeat(32).parse().unwrap(),
             address: "10.0.0.2:5000".parse().unwrap(),
-            vouched: None,
+            claim: None,
         };
         let (real, other) = (caller(1), caller(2));
 

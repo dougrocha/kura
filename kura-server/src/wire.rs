@@ -1,4 +1,4 @@
-use kura_core::{ImageHash, Timestamp};
+use kura_core::{CaptionSource, ChangeKind, ImageHash, Timestamp};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub struct Image {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Caption {
     pub text: String,
-    pub source: String,
+    pub source: CaptionSource,
     /// The recognizer of an ocr caption (`vision:1`); `null` for manual.
     pub engine: Option<String>,
 }
@@ -30,7 +30,7 @@ impl From<&kura_core::Reading> for Caption {
     fn from(reading: &kura_core::Reading) -> Self {
         Self {
             text: reading.outcome().text().to_owned(),
-            source: reading.source().to_string(),
+            source: reading.source(),
             engine: reading.engine().map(ToString::to_string),
         }
     }
@@ -189,7 +189,7 @@ pub struct ThumbnailQuery {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Change {
     pub seq: u64,
-    pub kind: String,
+    pub kind: ChangeKind,
     pub hash: String,
     pub detail: Option<String>,
     pub at: Timestamp,
@@ -199,7 +199,7 @@ impl From<&kura_core::Change> for Change {
     fn from(change: &kura_core::Change) -> Self {
         Self {
             seq: change.seq.0,
-            kind: change.kind.as_str().to_owned(),
+            kind: change.kind,
             hash: change.image.to_string(),
             detail: change.detail.clone(),
             at: change.at,
@@ -229,4 +229,42 @@ pub struct Config {
 pub struct ConfigChange {
     pub key: String,
     pub value: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_caption_keeps_its_json_shape() {
+        let ocr = json!({"text": "hello", "source": "ocr", "engine": "vision:1"});
+        let manual = json!({"text": "", "source": "manual", "engine": null});
+        for (json, source) in [(ocr, CaptionSource::Ocr), (manual, CaptionSource::Manual)] {
+            let caption: Caption = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(caption.source, source);
+            assert_eq!(serde_json::to_value(&caption).unwrap(), json);
+        }
+    }
+
+    #[test]
+    fn a_change_keeps_its_json_shape() {
+        let kinds = ["added", "renamed", "tagged", "untagged", "deleted", "captioned"];
+        for kind in kinds {
+            let json = json!({
+                "seq": 7,
+                "kind": kind,
+                "hash": "ab".repeat(32),
+                "detail": null,
+                "at": "2026-01-02T03:04:05Z",
+            });
+            let change: Change = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(change.kind.as_str(), kind);
+            assert_eq!(serde_json::to_value(&change).unwrap(), json);
+        }
+        let named = json!({"seq": 8, "kind": "renamed", "hash": "ab".repeat(32), "detail": "old.png", "at": "2026-01-02T03:04:05Z"});
+        let change: Change = serde_json::from_value(named.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&change).unwrap(), named);
+    }
 }

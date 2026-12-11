@@ -24,6 +24,15 @@ const MAX_REPLY: usize = 64 * 1024 * 1024;
 const MAX_SHOWN_ERROR: usize = 1000;
 const POKE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Which local address a connection leaves from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bind {
+    Any,
+    /// This device's Tailscale address, so the connection fails if Tailscale stops
+    /// rather than going out another way.
+    Tailnet(IpAddr),
+}
+
 pub struct HttpPeer {
     base: Url,
     client: Client,
@@ -32,19 +41,22 @@ pub struct HttpPeer {
 
 impl HttpPeer {
     pub fn connect(address: &str, device: &Device) -> Result<Self> {
-        Self::build(address, device, tls::Pin::Paired(device.paired.clone()), None)
+        Self::build(address, device, tls::Pin::Paired(device.paired.clone()), Bind::Any)
     }
 
     pub fn connect_pinned(address: &str, device: &Device, fingerprint: Fingerprint) -> Result<Self> {
-        Self::build(address, device, tls::Pin::Exactly(fingerprint), None)
+        Self::build(address, device, tls::Pin::Exactly(fingerprint), Bind::Any)
     }
 
-    pub(crate) fn build(address: &str, device: &Device, pin: tls::Pin, local: Option<IpAddr>) -> Result<Self> {
+    pub(crate) fn build(address: &str, device: &Device, pin: tls::Pin, bind: Bind) -> Result<Self> {
         let base = sync_url(address)?;
         let last_accepted = Arc::new(Mutex::new(None));
         let client = Client::builder()
             .tls_backend_preconfigured(tls::client_config(&device.key, pin, last_accepted.clone())?)
-            .local_address(local)
+            .local_address(match bind {
+                Bind::Any => None,
+                Bind::Tailnet(ip) => Some(ip),
+            })
             .no_proxy()
             .connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(30))
@@ -54,7 +66,8 @@ impl HttpPeer {
         Ok(Self { base, client, last_accepted })
     }
 
-    pub fn fingerprint(&self) -> Option<Fingerprint> {
+    /// The device the last accepted TLS handshake showed, once a request got that far.
+    pub fn last_accepted_fingerprint(&self) -> Option<Fingerprint> {
         *self.last_accepted.lock().expect("no panics while held")
     }
 

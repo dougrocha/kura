@@ -175,7 +175,7 @@ async fn pairing_with_the_code_lets_both_devices_sync_and_pairing_again_lifts_a_
     assert_eq!(report.files, 1);
     assert_eq!(names(&server.lib).await, names(&mac.lib).await);
 
-    assert!(server.device.remove(mac.fingerprint(), None, "mac").unwrap());
+    assert_eq!(server.device.remove(mac.fingerprint(), None, "mac").unwrap(), kura_server::device::Removed::WasPaired);
     assert!(!server.device.paired.trusts(mac.fingerprint()).unwrap());
     assert_eq!(server.device.blocked.list().unwrap().len(), 1);
     pair_with(&mac.address, &server.device, mac.window().await, None).await.unwrap();

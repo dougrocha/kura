@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 
 use kura_server::{
     SYNC_PORT,
-    control::{Row, TailscaleState, ThisDevice},
+    control::{Row, TailscaleState, ThisDevice, Trust},
     device::{Device, Fingerprint, name_match},
     discover::{Nearby, nearby_devices},
+    pair::TailnetPairing,
     sync::SyncStatus,
     tailnet::Link,
 };
@@ -263,7 +264,9 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
             let device = Device::open(dir)?;
             if code.is_none() {
                 let link = Link::real(config_file.clone());
-                if let Some(found) = kura_server::pair::pair_over_tailnet(&address, &device, &link, SYNC_PORT).await? {
+                if let TailnetPairing::Paired(found) =
+                    kura_server::pair::pair_over_tailnet(&address, &device, &link, SYNC_PORT).await?
+                {
                     println!(
                         "Syncing with {} ({}) over Tailscale, no code needed.",
                         found.name,
@@ -272,13 +275,13 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                     return Ok(());
                 }
             }
+            let port = sync_port_here(dir).await?;
             let Target { name, address } = resolve_target(&device, address).await?;
             let code = match code {
                 Some(code) => code,
                 None => ask(&format!("Code shown on {name}: "))?,
             };
-            let them =
-                kura_server::pair::pair_with(&address, &device, code.parse()?, sync_port_here(dir).await).await?;
+            let them = kura_server::pair::pair_with(&address, &device, code.parse()?, Some(port)).await?;
             println!("Paired with {} ({}).", them.name, them.fingerprint.short());
         }
         SyncAction::Devices => {
@@ -286,7 +289,7 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
             println!("This device: {} ({})", device.key.name(), device.key.fingerprint().short());
             let running = kura_server::control::running_device(dir).await?;
             let rows = match &running {
-                Some(_) => kura_server::control::running_devices(dir).await?.map(|rows| rows.paired),
+                Some(_) => kura_server::control::running_devices(dir).await?.map(|rows| rows.devices),
                 None => None,
             };
             print_tailscale(running.as_ref(), config_file).await;
@@ -324,7 +327,7 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
         }
         SyncAction::Unpair { device: which } => {
             if let Some(rows) = kura_server::control::running_devices(dir).await? {
-                let (name, fingerprint) = pick(&rows.paired, &which)?;
+                let (name, fingerprint) = pick(&rows.devices, &which)?;
                 kura_server::control::running_remove(dir, fingerprint).await?;
                 println!("Removed {name} ({}). It stays out until you pair it again.", fingerprint.short());
                 return Ok(());
@@ -342,8 +345,17 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
     Ok(())
 }
 
-async fn sync_port_here(dir: &Path) -> Option<u16> {
-    kura_server::control::running_device(dir).await.ok().flatten().map(|running| running.port)
+/// The port the other device records this one at, which is where this device's sync server
+/// listens: pairing without one running would leave the other side with a wrong address.
+async fn sync_port_here(dir: &Path) -> kura_core::Result<u16> {
+    match kura_server::control::running_device(dir).await? {
+        Some(running) => Ok(running.port),
+        None => Err(kura_core::Error::Sync(
+            "pairing needs this device's sync server running, so the other device can reach it back: \
+             start it with `kura serve --sync`"
+                .into(),
+        )),
+    }
 }
 
 async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile) {
@@ -373,7 +385,7 @@ async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile)
 }
 
 fn describe(row: &Row) -> String {
-    let trust = match (row.trust.iter().any(|t| t == "tailnet"), row.trust.iter().any(|t| t == "code")) {
+    let trust = match (row.trust.contains(&Trust::Tailnet), row.trust.contains(&Trust::Code)) {
         (true, true) => "Tailscale, code",
         (true, false) => "Tailscale",
         (false, true) => "code",
@@ -430,7 +442,7 @@ async fn resolve_target(device: &Device, which: String) -> kura_core::Result<Tar
         1 => {
             let nearby = named.remove(0);
             println!("Found {} at {}.", nearby.name, nearby.address);
-            Ok(Target { name: nearby.name, address: nearby.address })
+            Ok(Target { name: nearby.name, address: nearby.address.to_string() })
         }
         n => {
             let shorts: Vec<_> = named.iter().map(|n| n.fingerprint.short()).collect();
@@ -446,16 +458,16 @@ async fn pull(lib: &Library, dir: &Path, which: &str, repair: bool) -> kura_core
     let device = Device::open(dir)?;
     let report = match device.paired.find(which)? {
         Some(found) => {
-            let (report, address) = kura_server::sync::pull_device(lib, &device, None, &found, repair).await?;
-            if found.address.as_ref() != Some(&address) {
-                println!("Found {} at {address}.", found.name);
+            let pulled = kura_server::sync::pull_device(lib, &device, None, &found, repair).await?;
+            if found.address.as_ref() != Some(&pulled.address) {
+                println!("Found {} at {}.", found.name, pulled.address);
             }
-            report
+            pulled.report
         }
         None => {
             let peer = kura_server::HttpPeer::connect(which, &device)?;
             let report = kura_server::sync::pull_peer(lib, &peer, repair).await?;
-            if let Some(fingerprint) = peer.fingerprint() {
+            if let Some(fingerprint) = peer.last_accepted_fingerprint() {
                 device.paired.set_address(fingerprint, which)?;
             }
             report
