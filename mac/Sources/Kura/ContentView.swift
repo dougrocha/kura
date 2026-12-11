@@ -48,14 +48,16 @@ struct ContentView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = library.searchError {
                     SearchFallbackLine(message: message) { library.retrySearch() }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 4)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
                 }
             }
             .onKeyPress("/") {
                 library.focusSearch()
                 return .handled
             }
+            // An even 8 pt under the search field instead of the sidebar's default gap.
+            .background(TightListTop())
             .searchable(text: $library.searchText, placement: .sidebar, prompt: "Search")
             .searchFocused($searchFocused)
             .onSubmit(of: .search) { Task { await library.pickBestMatch() } }
@@ -160,7 +162,7 @@ struct ContentView: View {
                 Text(error)
             } actions: {
                 Button("Try Again") { Task { await library.retry() } }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
             }
             .background(.background)
         } else if library.isOpening {
@@ -188,18 +190,18 @@ struct ImageRow: View {
             }
             .frame(width: 40, height: 40)
             .clipShape(.rect(cornerRadius: 8))
-            .burstOnCopy(image)
+            .burstOnCopy(image, cornerRadius: 8)
 
-            // A row without tags centres its title on the thumbnail.
+            // Every row keeps its second line, so names sit at one height down the list.
             VStack(alignment: .leading, spacing: 1) {
                 Text(image.name).lineLimit(1)
-                if let subtitle {
-                    subtitle
-                        .font(.subheadline)
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                        .lineLimit(1)
-                }
+                (subtitle ?? Text(verbatim: " "))
+                    .font(.subheadline)
+                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                    .lineLimit(1)
+                    .accessibilityHidden(subtitle == nil)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 40)
         .accessibilityLabel(image.showsGIFBadge ? "\(image.name), GIF" : image.name)
@@ -297,10 +299,11 @@ struct ImageDetail: View {
             // and the name right under it.
             .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
             .clipShape(.rect(cornerRadius: pixels == nil ? 0 : 10))
+            // On the picture itself, before it is centred in the full width.
+            .burstOnCopy(image, cornerRadius: pixels == nil ? 0 : 10)
             .frame(maxWidth: .infinity, maxHeight: pixels == nil ? .infinity : nil)
             .layoutPriority(1)
-            .burstOnCopy(image)
-            .padding(.bottom, 14)
+            .padding(.bottom, 16)
             NameField(image: image, editing: Binding(
                 get: { renaming == image.hash },
                 set: { renaming = $0 ? image.hash : nil }
@@ -310,12 +313,15 @@ struct ImageDetail: View {
                 .font(.subheadline)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 .padding(.top, 2)
-                .padding(.bottom, 14)
+                .padding(.bottom, 16)
             DetailPills(image: image).id(image.hash)
                 .frame(maxWidth: 560)
             Spacer(minLength: 0)
         }
-        .padding(24)
+        // Room under the pills as well as over the picture, so the name and pills never press on the edge.
+        .padding(.horizontal, 32)
+        .padding(.top, 28)
+        .padding(.bottom, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: image.hash) { duration = nil }
         .onChange(of: library.renameRequests) { renaming = library.selected?.hash }
@@ -326,11 +332,12 @@ struct ImageDetail: View {
 private struct BurstOnCopy: ViewModifier {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
+    let cornerRadius: CGFloat
     @State private var copies = 0
 
     func body(content: Content) -> some View {
         content
-            .copyBurst(copies)
+            .copyBurst(copies, in: .rect(cornerRadius: cornerRadius))
             .onChange(of: library.lastCopy) { _, copy in
                 if copy?.hash == image.hash { copies += 1 }
             }
@@ -338,5 +345,41 @@ private struct BurstOnCopy: ViewModifier {
 }
 
 extension View {
-    func burstOnCopy(_ image: KuraImage) -> some View { modifier(BurstOnCopy(image: image)) }
+    /// The burst on a picture, in the picture's own rounded shape.
+    func burstOnCopy(_ image: KuraImage, cornerRadius: CGFloat) -> some View {
+        modifier(BurstOnCopy(image: image, cornerRadius: cornerRadius))
+    }
+}
+
+/// Pulls the list up so its first row sits 8 pt under the search field: the sidebar list otherwise
+/// starts its rows 10 pt below its own top, on top of the search field's margin.
+private struct TightListTop: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let table = Self.table(near: view) else { return }
+            table.enclosingScrollView?.additionalSafeAreaInsets.top = -10
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private static func table(near view: NSView) -> NSTableView? {
+        var ancestor = view.superview
+        while let current = ancestor {
+            if let table = current.firstSubview(of: NSTableView.self) { return table }
+            ancestor = current.superview
+        }
+        return nil
+    }
+}
+
+private extension NSView {
+    func firstSubview<T: NSView>(of type: T.Type) -> T? {
+        for subview in subviews {
+            if let match = subview as? T ?? subview.firstSubview(of: type) { return match }
+        }
+        return nil
+    }
 }

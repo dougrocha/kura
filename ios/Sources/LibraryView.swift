@@ -863,7 +863,7 @@ private struct GridCell: View, Equatable {
             // The grid clips each tile at the size it is drawn; these keep the lift and drag previews round.
             .contentShape(.contextMenuPreview, .rect(cornerRadius: 12))
             .contentShape(.dragPreview, .rect(cornerRadius: 12))
-            .copyBurst(copies)
+            .copyBurst(copies, in: .rect(cornerRadius: 12))
             .onTapGesture { copy() }
             .onDrag { library.dragItem(image) }
             .contextMenu {

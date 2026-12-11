@@ -175,7 +175,7 @@ extension DeviceRow {
         case .diverged: return "Needs repair"
         case .other: return "Sync failed"
         case .offline: return "Offline"
-        case nil: return lastSynced == nil ? "Not synced yet" : "Connected"
+        case nil: return lastSynced == nil ? "Not synced yet" : "Synced"
         }
     }
 
@@ -304,25 +304,32 @@ struct DeviceProblem: View {
     }
 }
 
+/// The row's own words ("Synced 3 min ago", "Offline, synced 3 days ago", "Not paired"), wherever the state shows.
 struct DeviceStatus: View {
     let device: DeviceRow
 
     var body: some View {
-        HStack(spacing: 6) {
-            if device.tone != .grey { StatusDot(tone: device.tone) }
-            if device.tone == .red { Text(device.state).foregroundStyle(.red) } else { Text(device.state) }
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            HStack(spacing: 6) {
+                if device.tone != .grey { StatusDot(tone: device.tone) }
+                if device.tone == .red {
+                    Text(device.status(now: context.date)).foregroundStyle(.red)
+                } else {
+                    Text(device.status(now: context.date))
+                }
+            }
         }
     }
 }
 
+/// One style for every device and state: the words and the dot say how it is doing.
 struct DeviceGlyph: View {
     let symbol: String
-    var dimmed = false
 
     var body: some View {
         Image(systemName: symbol)
             .font(.title2)
-            .foregroundStyle(dimmed ? .secondary : .primary)
+            .foregroundStyle(.primary)
             .accessibilityHidden(true)
     }
 }
@@ -343,7 +350,7 @@ struct DeviceLine<Accessory: View>: View {
     }
 
     private var glyph: some View {
-        DeviceGlyph(symbol: device.symbol, dimmed: !device.isSyncing)
+        DeviceGlyph(symbol: device.symbol)
             .frame(width: RowIcon.side)
             .overlay(alignment: .bottomTrailing) {
                 // Only green and red say something; a grey dot would only repeat the words.
@@ -447,25 +454,16 @@ struct DeviceInfo: View {
     var tryAgain: () -> Void = {}
     @State private var showingDetails = false
 
+    /// The row's glyph, name and status line, then why it needs you, the one fix, and Details.
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(device.name, systemImage: device.symbol).font(.headline)
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                GridRow {
-                    Text("Status").foregroundStyle(.secondary)
-                    DeviceStatus(device: device)
-                }
-                GridRow {
-                    Text("Last synced").foregroundStyle(.secondary)
-                    Text(device.lastSyncedText)
-                }
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            DeviceLine(device: device) { EmptyView() }
             if let why = device.explanation(thisDevice: thisDevice) ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
                 Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("Details", isExpanded: $showingDetails) {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                    ForEach(device.details) { fact in
+                    ForEach(device.details + [DeviceFact(label: "Last synced", value: device.lastSyncedText)]) { fact in
                         GridRow {
                             Text(fact.label).foregroundStyle(.secondary)
                             if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
@@ -477,16 +475,15 @@ struct DeviceInfo: View {
             HStack {
                 if let action = device.action {
                     Button(action.title, action: action == .pair ? pairAgain : tryAgain)
-                        .buttonStyle(.borderedProminent)
                 }
                 Spacer()
                 Button("Remove…", role: .destructive, action: remove)
-                    .buttonStyle(.borderless)
                     .foregroundStyle(.red)
             }
+            .buttonStyle(.bordered)
         }
         .padding(16)
-        .frame(width: 260, alignment: .leading)
+        .frame(width: 280, alignment: .leading)
     }
 }
 
@@ -521,8 +518,8 @@ struct DevicesPane: View {
                     ErrorLabel(message: message).font(.footnote)
                 }
             } header: {
-                HStack(alignment: .firstTextBaseline) {
-                    SectionTitle("Devices")
+                // The window already says Devices; the header row only holds the page's action.
+                HStack {
                     Spacer()
                     Button("Add Device…") { adding = AddRequest() }
                 }
@@ -536,6 +533,7 @@ struct DevicesPane: View {
             }
         }
         .formStyle(.grouped)
+        .buttonStyle(.bordered)
         .joinedNotice(model)
         .task {
             guard polling else { return }

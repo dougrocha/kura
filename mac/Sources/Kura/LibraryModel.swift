@@ -34,7 +34,8 @@ final class LibraryModel {
     private var posted: Notice?
     private(set) var config: KuraConfig?
     private(set) var configError: String?
-    private(set) var serverStartedAt: Date?
+    /// Settable so screenshots can show an uptime.
+    var serverStartedAt: Date?
     private(set) var sync = SyncStatus.unknown
     private(set) var isRefreshing = false
     private(set) var thumbnailFolder: URL?

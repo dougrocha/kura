@@ -65,7 +65,13 @@ struct TailscaleSection: View {
                         copies += 1
                     }
                     .fixedSize()
+                    #if os(macOS)
+                    // The Mac's bordered button is a 6 pt rounded rectangle; the burst takes the same shape.
+                    .buttonBorderShape(.roundedRectangle(radius: 6))
+                    .copyBurst(copies, in: .rect(cornerRadius: 6))
+                    #else
                     .copyBurst(copies)
+                    #endif
                 case .off:
                     titles("Tailscale is off")
                     Spacer(minLength: 8)
@@ -92,6 +98,9 @@ struct TailscaleSection: View {
         } footer: {
             #if os(iOS)
             if case .on = reading { Text("Pairing still needs a code.") }
+            #else
+            // The toggle covers Macs and Linux devices; this ends the contradiction with the iPhone's card.
+            if case .on = reading { Text("iPhones still pair with a code once.") }
             #endif
         }
         #if os(iOS)
