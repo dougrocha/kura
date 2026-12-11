@@ -82,15 +82,16 @@ struct PairingCodeSheet: View {
                     renew
                 }
                 if !expired {
-                    // The QR carries the address; typing it by hand is rare, so it lives in the code's menu.
                     Text(code.code.chunked)
                         .font(.largeTitle.monospaced().weight(.semibold))
                         .textSelection(.enabled)
-                        .contextMenu {
-                            if let address = code.link?.address {
-                                Button("Copy Address (\(address))") { Pasteboard.copy(address) }
-                            }
-                        }
+                    // Typing the code by hand also needs this Mac's address.
+                    if let address = code.link?.address {
+                        Text("Or enter \(address) and this code")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
                 Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
                     .monospacedDigit()
