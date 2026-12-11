@@ -5,7 +5,9 @@ struct LauncherView: View {
     let launcher: Launcher
     @FocusState private var focused: Bool
 
+    /// How many match, only while a query narrows the list.
     private var countLabel: String {
+        guard !launcher.query.isEmpty else { return "" }
         let count = launcher.page.items.count
         let noun = launcher.page.title.lowercased()
         return "\(count) \(count == 1 && noun.hasSuffix("s") ? String(noun.dropLast()) : noun)"
@@ -176,7 +178,8 @@ private struct LauncherTile: View {
             Text(item.title)
                 .font(.caption)
                 .lineLimit(1)
-                .foregroundStyle(Color(nsColor: highlighted ? .labelColor : .secondaryLabelColor))
+                .fontWeight(highlighted ? .semibold : .regular)
+                .foregroundStyle(Color(nsColor: .labelColor).opacity(highlighted ? 1 : 0.8))
         }
     }
 }

@@ -7,7 +7,7 @@ final class ImagesPage: LauncherPage {
     static let limit = 60
 
     let title = "Images"
-    let placeholder = "Search"
+    let placeholder = "Search Images"
     let layout = LauncherLayout.grid(columns: 5)
     var emptyTitle: String { query.isEmpty ? "No Images Yet" : "No Matches" }
 
