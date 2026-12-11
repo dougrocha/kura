@@ -28,12 +28,18 @@ extension LibraryModel {
     /// the app unreachable when it comes back.
     func reviveIfNeeded() async {
         guard let client else { return }
-        var health = URLRequest(url: client.url("/health"))
-        health.timeoutInterval = 2
-        var answers = (try? await URLSession.shared.data(for: health)) != nil
-        if answers, case .control(let address) = sync {
-            answers = (try? await SyncControl(address: address, timeout: 2).device()) != nil
-        }
-        if !answers { await restartServer() }
+        async let health = Self.answers(URLRequest(url: client.url("/health"), timeoutInterval: 1))
+        async let control = controlAnswers()
+        let (healthy, controlled) = await (health, control)
+        if !healthy || !controlled { await restartServer() }
+    }
+
+    private func controlAnswers() async -> Bool {
+        guard case .control(let address) = sync else { return true }
+        return (try? await SyncControl(address: address, timeout: 1).device()) != nil
+    }
+
+    private nonisolated static func answers(_ request: URLRequest) async -> Bool {
+        (try? await URLSession.shared.data(for: request)) != nil
     }
 }

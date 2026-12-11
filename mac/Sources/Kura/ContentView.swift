@@ -60,7 +60,7 @@ struct ContentView: View {
             ZStack {
                 if let image = library.selected {
                     ImageDetail(image: image)
-                } else if library.error == nil && !library.isStarting {
+                } else if library.error == nil && !library.isOpening {
                     ContentUnavailableView(
                         library.images.isEmpty ? "No Images" : "No Image Selected",
                         systemImage: "photo.on.rectangle.angled",
@@ -139,7 +139,6 @@ struct ContentView: View {
                 .disabled(library.selected == nil)
             }
         }
-        .task { await library.run() }
     }
 
     private func add(_ providers: [NSItemProvider]) {
@@ -169,7 +168,7 @@ struct ContentView: View {
                     .buttonStyle(.glassProminent)
             }
             .background(.background)
-        } else if library.isStarting {
+        } else if library.isOpening {
             ProgressView("Opening your library…")
         }
     }
@@ -181,7 +180,7 @@ struct ImageRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Thumbnail(url: library.client?.thumbnailURL(image, size: "grid"), cornerRadius: 8)
+            Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
                 .frame(width: 40, height: 40)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -199,19 +198,46 @@ struct ImageRow: View {
 }
 
 struct Thumbnail: View {
-    let url: URL?
+    let source: ThumbnailSource?
     let cornerRadius: CGFloat
+    @State private var loaded: CGImage?
 
     var body: some View {
-        Color.clear
+        Color.secondary.opacity(0.15)
             .overlay {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Color.secondary.opacity(0.15)
+                if let loaded {
+                    Image(decorative: loaded, scale: 2).resizable().scaledToFill()
                 }
             }
             .clipShape(.rect(cornerRadius: cornerRadius))
+            .task(id: source) {
+                guard let source else { return }
+                loaded = ThumbnailLoader.cached(source, maxPixel: 128)
+                if loaded == nil { loaded = await ThumbnailLoader.load(source, maxPixel: 128) }
+            }
+    }
+}
+
+struct PreviewImage: View {
+    let source: ThumbnailSource?
+    @State private var loaded: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let loaded {
+                Image(decorative: loaded, scale: 2).resizable().scaledToFit()
+            } else if failed {
+                ContentUnavailableView("Can't Load Preview", systemImage: "exclamationmark.triangle")
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: source) {
+            guard let source else { return }
+            loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels)
+            failed = loaded == nil
+        }
     }
 }
 
@@ -226,16 +252,7 @@ struct ImageDetail: View {
                 if let animation, animation.hash == image.hash {
                     AnimatedImage(data: animation.data)
                 } else {
-                    AsyncImage(url: library.client?.thumbnailURL(image, size: "preview")) { phase in
-                        switch phase {
-                        case .success(let preview):
-                            preview.resizable().scaledToFit()
-                        case .failure:
-                            ContentUnavailableView("Can't Load Preview", systemImage: "exclamationmark.triangle")
-                        default:
-                            ProgressView()
-                        }
-                    }
+                    PreviewImage(source: library.thumbnail(image, size: .preview))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

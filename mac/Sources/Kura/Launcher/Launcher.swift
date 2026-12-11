@@ -5,7 +5,7 @@ struct LauncherItem: Identifiable, Equatable {
     let id: String
     var title: String
     var subtitle: AttributedString?
-    var image: URL?
+    var image: ThumbnailSource?
 }
 
 enum LauncherLayout: Equatable {

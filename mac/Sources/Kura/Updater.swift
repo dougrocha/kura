@@ -27,7 +27,7 @@ final class Updater {
         guard launchedBuild != nil else { return }
         Task {
             while !found {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(30))
                 checkDisk()
             }
         }

@@ -81,8 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // as a background tool.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        Task { [library] in await library.run() }
         updater.relaunchWhenHidden = { [library] in library.config?.relaunchWhenHidden ?? true }
-        updater.start()
+        Task { [updater] in
+            try? await Task.sleep(for: .seconds(1))
+            updater.start()
+        }
         registerQuickPick()
         keybindings.onChange = { [weak self] command in
             if command == .quickPick { self?.registerQuickPick() }

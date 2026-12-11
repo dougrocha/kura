@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-struct KuraImage: Decodable, Identifiable, Hashable, Sendable {
+struct KuraImage: Codable, Identifiable, Hashable, Sendable {
     let hash: String
     let name: String
     let mimeType: String?
@@ -20,7 +20,7 @@ struct KuraImage: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-struct KuraCaption: Decodable, Hashable, Sendable {
+struct KuraCaption: Codable, Hashable, Sendable {
     let text: String
     let source: String
     let engine: String?
