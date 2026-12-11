@@ -68,7 +68,7 @@ struct Snapshots {
                              name: "mac-main-wide", title: "Kura")
             try await render(sample.window(ImageDetail(image: sample.images[3], renaming: true)), size: CGSize(width: 640, height: 560),
                              appearance: appearance, name: "mac-detail-rename")
-            try await render(sample.window(ImageDetail(image: sample.images[3]).environment(\.copyBurstFrozenAt, 0.4)),
+            try await render(sample.window(ImageDetail(image: sample.images[3]).environment(\.copyBurstFrozenAt, 0.72)),
                              size: CGSize(width: 640, height: 560), appearance: appearance, name: "mac-copy-burst-picture")
             library.searchText = "brain"
             try await render(sample.window(ContentView()), size: CGSize(width: 960, height: 620), appearance: appearance,

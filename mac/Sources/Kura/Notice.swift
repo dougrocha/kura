@@ -27,12 +27,14 @@ struct SearchFallbackLine: View {
     let retry: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            #if os(iOS)
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-            Text("Can't search text in images").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            #endif
+            Text("Searching names and tags only").lineLimit(1).minimumScaleFactor(0.75)
             Spacer(minLength: 8)
             Button("Retry", action: retry)
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderless)
                 .controlSize(.small)
         }
         .font(.footnote)
