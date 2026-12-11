@@ -43,7 +43,8 @@ final class ShareViewController: UIViewController {
         for provider in providers {
             let types = provider.registeredContentTypes.filter { $0.conforms(to: .image) }
             let stored: [UTType] = [.png, .jpeg, .gif, .webP]
-            guard let type = types.first(where: { type in stored.contains { type.conforms(to: $0) } }) ?? types.first
+            let movie = provider.registeredContentTypes.first { $0.conforms(to: .movie) }
+            guard let type = types.first(where: { type in stored.contains { type.conforms(to: $0) } }) ?? types.first ?? movie
             else { continue }
             let folder = UUID().uuidString
             let copied = await withCheckedContinuation { continuation in
