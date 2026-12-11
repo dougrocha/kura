@@ -151,8 +151,8 @@ extension View {
                 Task { await model.remove(device) }
                 done()
             }
-        } message: { _ in
-            Text(DeviceWords.removeMessage)
+        } message: { device in
+            Text(DeviceWords.removeMessage(device))
         }
     }
 }

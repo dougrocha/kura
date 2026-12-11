@@ -185,7 +185,11 @@ struct DeviceFact: Identifiable {
 
 enum DeviceWords {
     static let removeButton = "Remove Device…"
-    static let removeMessage = "Stops syncing until you pair again."
+    static func removeMessage(_ device: DeviceRow) -> String {
+        let stops = "Stops syncing with this device until you pair again."
+        guard device.viaTailscale else { return stops }
+        return stops + " Your other devices still trust it over Tailscale: remove it from Tailscale too, at login.tailscale.com/admin/machines."
+    }
     static let emptyTitle = "No Devices"
     static let emptyMessage = "Pair a phone or computer."
     static let phoneNote = "iPhone syncs while Kura is open on it."
@@ -401,8 +405,8 @@ struct DevicesPane: View {
             presenting: removing
         ) { device in
             Button("Remove", role: .destructive) { Task { await model.remove(device) } }
-        } message: { _ in
-            Text(DeviceWords.removeMessage)
+        } message: { device in
+            Text(DeviceWords.removeMessage(device))
         }
     }
 
