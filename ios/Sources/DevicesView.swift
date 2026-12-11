@@ -175,8 +175,6 @@ private struct PhoneTailscaleSection: View {
                     CopyButton("Copy Address") {
                         Pasteboard.copy(model.thisDevice.map { "\(address):\($0.port)" } ?? address)
                     }
-                    // In a list row a Label takes the row's icon column; keep "Copied" on one line.
-                    .labelStyle(.titleAndIcon)
                 } else if UIApplication.shared.canOpenURL(Self.app) {
                     Text("Off")
                     Spacer(minLength: 8)
