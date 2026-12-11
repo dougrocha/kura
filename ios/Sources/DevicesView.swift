@@ -1,110 +1,124 @@
 import SwiftUI
 
-struct PhoneDevicesDetail: View {
-    @Environment(LibraryModel.self) private var library
+struct SettingsList: View {
+    let sync: SyncStatus
+    @State private var model: DevicesModel?
+    @State private var adding: AddRequest?
+    @State private var removing: DeviceRow?
 
-    var body: some View {
-        switch library.sync {
-        case .control(let address):
-            DevicesList(model: DevicesModel(control: SyncControl(address: address))).id(address)
-        case .off(let why):
-            ContentUnavailableView("Sync Is Off", systemImage: "laptopcomputer.and.iphone", description: Text(why))
-        case .unknown:
-            ProgressView()
+    init(sync: SyncStatus) {
+        self.sync = sync
+        if case .control(let address) = sync {
+            _model = State(initialValue: DevicesModel(control: SyncControl(address: address)))
         }
     }
-}
-
-private struct DevicesList: View {
-    @State var model: DevicesModel
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var adding = false
-    @State private var shown: String?
-    @State private var removing: DeviceRow?
-    @State private var tailnet: String?
 
     var body: some View {
         List {
-            Section("This iPhone") {
-                RowLabel(title: model.thisDevice?.name ?? "iPhone", subtitle: reachableAt, prominent: true) {
-                    DeviceGlyph(symbol: "iphone")
+            Section { SummaryCard() }
+            if let model {
+                devices(model)
+                TailscaleSection(model: model)
+            } else {
+                Section {
+                    if case .off(let why) = sync {
+                        RowLabel(title: "Sync is off", subtitle: why, tone: .grey) {
+                            SettingsIcon(symbol: "arrow.triangle.2.circlepath", color: .gray)
+                        }
+                    } else {
+                        Text("Starting…").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            thisPhone
+        }
+        .modifier(Polling(model: model, removing: $removing))
+        .navigationDestination(item: $adding) { request in
+            if let model { AddDeviceView(model: model, enterCodeFor: request.name) }
+        }
+        .navigationDestination(for: String.self) { id in
+            if let model, let device = model.devices.first(where: { $0.id == id }) {
+                DeviceDetail(model: model, initial: device) { adding = AddRequest(name: $0) }
+            }
+        }
+    }
+
+    private func devices(_ model: DevicesModel) -> some View {
+        Section("Devices") {
+            ForEach(model.devices) { device in
+                NavigationLink(value: device.id) {
+                    DeviceLine(device: device) { EmptyView() }
+                }
+                .swipeActions {
+                    Button("Remove") { removing = device }.tint(.red)
                 }
             }
             if model.devices.isEmpty {
-                Section {
-                    ContentUnavailableView {
-                        Label(DeviceWords.emptyTitle, systemImage: "laptopcomputer.and.iphone")
-                    } description: {
-                        Text(DeviceWords.emptyMessage)
-                    } actions: {
-                        Button("Add Device") { adding = true }
-                            .buttonStyle(.glassProminent)
-                    }
-                }
-                .listRowBackground(Color.clear)
-            } else {
-                Section("Devices") {
-                    ForEach(model.devices) { device in
-                        DeviceLine(device: device) {
-                            InfoButton { shown = device.id }
-                        }
-                        .contentShape(.rect)
-                        .onTapGesture { shown = device.id }
-                        .swipeActions {
-                            Button("Remove") { removing = device }.tint(.red)
-                        }
-                    }
-                }
-                Section {
-                    Button { adding = true } label: {
-                        RowLabel(title: "Add Device") {
-                            Image(systemName: "plus.circle.fill").font(.title2)
-                        }
-                    }
+                Text("No devices yet").foregroundStyle(.secondary)
+            }
+            Button { adding = AddRequest() } label: {
+                RowLabel(title: "Add Device") {
+                    Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(.tint)
                 }
             }
+            .tint(.primary)
             if let error = model.error {
-                Section {
-                    ErrorLabel(message: error).font(.footnote)
-                }
-            }
-            TailnetStatusSection(address: tailnet)
-        }
-        .refreshable { await model.syncNow() }
-        .task {
-            while !Task.isCancelled {
-                await model.refresh()
-                try? await Task.sleep(for: .seconds(5))
+                ErrorLabel(message: error).font(.footnote)
             }
         }
-        .task { tailnet = Tailnet.current() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { tailnet = Tailnet.current() }
-        }
-        .navigationDestination(isPresented: $adding) {
-            AddDeviceView(model: model)
-        }
-        .navigationDestination(item: $shown) { id in
-            if let device = model.devices.first(where: { $0.id == id }) {
-                DeviceDetail(model: model, initial: device) {
-                    shown = nil
-                    adding = true
-                }
-            }
-        }
-        .removeConfirmation($removing, model: model)
     }
 
-    private var reachableAt: String? {
-        guard let tailnet else { return nil }
-        return model.thisDevice.map { "\(tailnet):\($0.port)" } ?? tailnet
+    private var thisPhone: some View {
+        Section("This iPhone") {
+            LabeledContent("Name", value: model?.thisDevice?.name ?? UIDevice.current.name)
+            if let short = model?.thisDevice?.short {
+                LabeledContent("Fingerprint") {
+                    Text(Self.grouped(short)).monospaced().textSelection(.enabled)
+                }
+            }
+            LabeledContent("Version", value: Self.version)
+        }
+    }
+
+    private static func grouped(_ text: String) -> String {
+        stride(from: 0, to: text.count, by: 4)
+            .map { String(text.dropFirst($0).prefix(4)) }
+            .joined(separator: " ")
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
+    }
+}
+
+private struct Polling: ViewModifier {
+    let model: DevicesModel?
+    @Binding var removing: DeviceRow?
+
+    func body(content: Content) -> some View {
+        if let model {
+            content
+                .removeConfirmation($removing, model: model)
+                .refreshable { await model.syncNow() }
+                .joinedNotice(model)
+                .task {
+                    while !Task.isCancelled {
+                        await model.refresh()
+                        try? await Task.sleep(for: .seconds(5))
+                    }
+                }
+        } else {
+            content
+        }
     }
 }
 
 private struct DeviceDetail: View {
     let model: DevicesModel
     let initial: DeviceRow
-    let pairAgain: () -> Void
+    let pairWithCode: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var removing: DeviceRow?
 
@@ -112,7 +126,7 @@ private struct DeviceDetail: View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
         List {
             Section {
-                Text(device.lastSyncedLine).foregroundStyle(.secondary)
+                LabeledContent("Status") { DeviceStatus(device: device) }
                 ForEach(device.facts) { fact in
                     LabeledContent(fact.label) {
                         Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
@@ -121,10 +135,12 @@ private struct DeviceDetail: View {
             } footer: {
                 if device.isPhone { Text(DeviceWords.phoneNote) }
             }
-            if device.needsAction {
-                Section("Problem") {
+            if device.hasProblem {
+                Section {
                     DeviceProblem(
-                        device: device, thisDevice: model.thisDevice?.name ?? "this iPhone", pairAgain: pairAgain)
+                        device: device, thisDevice: model.thisDevice?.name ?? "this iPhone",
+                        pair: { Task { if await model.pairKnown(device.name) { pairWithCode(device.name) } } },
+                        tryAgain: { Task { await model.syncNow() } })
                 }
             }
             Section {
@@ -134,25 +150,5 @@ private struct DeviceDetail: View {
         .navigationTitle(device.name)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
-    }
-}
-
-extension View {
-    fileprivate func removeConfirmation(
-        _ removing: Binding<DeviceRow?>, model: DevicesModel, then done: @escaping () -> Void = {}
-    ) -> some View {
-        confirmationDialog(
-            DeviceWords.removeTitle(removing.wrappedValue),
-            isPresented: Binding(get: { removing.wrappedValue != nil }, set: { if !$0 { removing.wrappedValue = nil } }),
-            titleVisibility: .visible,
-            presenting: removing.wrappedValue
-        ) { device in
-            Button("Remove", role: .destructive) {
-                Task { await model.remove(device) }
-                done()
-            }
-        } message: { device in
-            Text(DeviceWords.removeMessage(device))
-        }
     }
 }

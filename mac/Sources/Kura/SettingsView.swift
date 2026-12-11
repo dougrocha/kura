@@ -3,182 +3,82 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
-    @State private var pane: Pane? = .library
-    @State private var search = ""
-    @State private var deviceCount: Int?
+    @State private var tab = Tab.general
 
-    enum Pane: String, CaseIterable, Identifiable {
-        case library, general, keyboard, devices
+    private enum Tab: Hashable {
+        case general, devices, keyboard
 
-        var id: Self { self }
-
-        var title: String {
+        /// Each tab's content height, so the window never shows an empty area below it.
+        var height: CGFloat {
             switch self {
-            case .library: "Library"
-            case .general: "General"
-            case .keyboard: "Keyboard"
-            case .devices: "Devices"
+            case .general: 500
+            case .devices: 600
+            case .keyboard: 440
             }
-        }
-
-        var symbol: String {
-            switch self {
-            case .library: "photo.stack"
-            case .general: "gearshape.fill"
-            case .keyboard: "keyboard.fill"
-            case .devices: "laptopcomputer.and.iphone"
-            }
-        }
-
-        var color: Color {
-            switch self {
-            case .library: .indigo
-            case .general: .gray
-            case .keyboard: .blue
-            case .devices: .green
-            }
-        }
-
-        var keywords: String {
-            switch self {
-            case .library: "kura images synced restart address server folder version"
-            case .general: "updates version check install relaunch copy close hide return double-click library folder finder"
-            case .keyboard: "keybindings keybinds shortcuts hotkey quick pick keys record"
-            case .devices: "sync pair add device code qr remove iphone mac tailscale"
-            }
-        }
-    }
-
-    private var panes: [Pane] {
-        let words = search.lowercased().split(separator: " ")
-        return Pane.allCases.filter { pane in
-            let text = "\(pane.title) \(pane.keywords)".lowercased()
-            return words.allSatisfy { text.contains($0) }
         }
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $pane) {
-                if panes.contains(.library) {
-                    LibrarySummaryRow(compact: true).tag(Pane.library)
-                }
-                Section {
-                    ForEach(panes.filter { $0 != .library }) { pane in
-                        Label {
-                            Text(pane.title)
-                        } icon: {
-                            SettingsIcon(symbol: pane.symbol, color: pane.color)
-                        }
-                        .badge(pane == .devices ? deviceCount ?? 0 : 0)
-                        .tag(pane)
-                    }
-                }
+        TabView(selection: $tab) {
+            SwiftUI.Tab("General", systemImage: "gearshape", value: Tab.general) {
+                GeneralPane(config: library.config)
             }
-            .searchable(text: $search, placement: .sidebar, prompt: "Search")
-            .navigationSplitViewColumnWidth(220)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            Group {
-                if let pane {
-                    detail(for: pane)
-                } else {
-                    ContentUnavailableView.search(text: search)
-                }
+            SwiftUI.Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: Tab.devices) {
+                DevicesDetail()
             }
-            .navigationTitle(pane?.title ?? "Settings")
+            SwiftUI.Tab("Keyboard", systemImage: "keyboard", value: Tab.keyboard) {
+                KeyboardPane()
+            }
         }
-        .frame(width: 720, height: 500)
-        .onChange(of: search) { if let first = panes.first, !panes.contains(pane ?? first) { pane = first } }
+        .frame(width: 560, height: tab.height)
         .task { await library.refreshConfig() }
-        .task(id: RecountWhenChanged(sync: library.sync, pane: pane)) { await countDevices() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task {
-                await library.refreshConfig()
-                await countDevices()
-            }
-        }
-    }
-
-    @ViewBuilder private func detail(for pane: Pane) -> some View {
-        switch pane {
-        case .library: LibraryDetail()
-        case .devices: DevicesDetail()
-        case .keyboard: KeyboardPane()
-        case .general:
-            if let config = library.config {
-                GeneralPane(config: config)
-            } else if library.isStarting {
-                ProgressView("Starting…")
-            } else {
-                ContentUnavailableView(
-                    "Settings Unavailable",
-                    systemImage: "gearshape",
-                    description: Text(
-                        library.serverStartedAt == nil && library.client != nil
-                            ? "This library was opened outside Kura."
-                            : "Kura can't open the library."
-                    )
-                )
-            }
-        }
-    }
-
-    private struct RecountWhenChanged: Equatable {
-        let sync: SyncStatus
-        let pane: Pane?
-    }
-
-    private func countDevices() async {
-        guard let address = library.controlAddress else {
-            deviceCount = nil
-            return
-        }
-        if let devices = try? await SyncControl(address: address).devices() {
-            deviceCount = devices.count
+            Task { await library.refreshConfig() }
         }
     }
 }
 
-private struct GeneralPane: View {
+struct GeneralPane: View {
     @Environment(LibraryModel.self) private var library
-    let config: KuraConfig
+    let config: KuraConfig?
 
     var body: some View {
         Form {
-            UpdatesSection(config: config)
+            Section { SummaryCard() }
 
-            Section("Copying") {
-                Toggle(isOn: library.setting("pick.close_after_copy", config.closeAfterCopy)) {
-                    Text("Close after copying")
-                    Text("Return or double-click hides Kura.")
-                }
-            }
+            if let config {
+                UpdatesSection(config: config)
 
-            Section {
-                LabeledContent {
-                    HStack {
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
+                Section {
+                    LabeledContent {
+                        HStack {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
+                            }
+                            Button("Change…", action: choose)
+                            if config.library != nil {
+                                Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
+                            }
                         }
-                        Button("Change…", action: choose)
-                        if config.library != nil {
-                            Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
-                        }
+                    } label: {
+                        Text("Folder")
+                        Text(tildePath(config.libraryFolder))
+                            .truncationMode(.middle)
+                            .lineLimit(1)
+                            .textSelection(.enabled)
                     }
-                } label: {
-                    Text("Folder")
-                    Text(tildePath(config.libraryFolder))
-                        .truncationMode(.middle)
-                        .lineLimit(1)
-                        .textSelection(.enabled)
+                } header: {
+                    Text("Library")
+                } footer: {
+                    Text("Existing images stay where they are.")
                 }
-            } header: {
-                Text("Library")
-            } footer: {
-                Text("Changing it doesn't move existing images.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                Section("Copying") {
+                    Toggle(isOn: library.setting("pick.close_after_copy", config.closeAfterCopy)) {
+                        Text("Hide after copying")
+                        Text("Return or double-click copies, then hides Kura")
+                    }
+                }
             }
 
             ConfigErrorSection()
@@ -214,7 +114,7 @@ private struct UpdatesSection: View {
 
             Toggle(isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)) {
                 Text("Install automatically")
-                Text("Kura relaunches once it's hidden.")
+                Text("Installs when Kura is hidden")
             }
         }
     }

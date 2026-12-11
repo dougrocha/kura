@@ -50,6 +50,11 @@ struct KeyCombo: Codable, Equatable, Hashable, Sendable {
 
     var label: String { glyphs.joined() }
 
+    /// Shortcuts macOS owns in every app.
+    var isReserved: Bool {
+        flags == .command && ["q", "w", "c", "v", ","].contains(key)
+    }
+
     var shortcut: KeyboardShortcut? {
         let equivalent: KeyEquivalent
         switch Int(keyCode) {

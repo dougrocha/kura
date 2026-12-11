@@ -109,7 +109,7 @@ struct DeviceProblemTests {
         let now = Date(timeIntervalSince1970: 1_796_000_000)
         let status = { try row($0).status(now: now) }
         #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Synced "))
-        #expect(try status(#""problem":"refused","last_error":"x","#) == "Pair again")
+        #expect(try status(#""problem":"refused","last_error":"x","#) == "Not paired")
         #expect(try status(#""problem":"diverged","last_error":"x","#) == "Needs repair")
         #expect(try status(#""problem":"other","last_error":"x","#) == "Sync failed")
         #expect(try row("", trust: "[]").status(now: now) == "Not paired")
@@ -122,5 +122,30 @@ struct DeviceProblemTests {
             """
         let never = try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
         #expect(never.status() == "Not synced yet")
+    }
+}
+
+struct DeviceActionTests {
+    private func row(_ extra: String, trust: String = #"["code"]"#) throws -> DeviceRow {
+        let json = """
+            {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":null,
+             \(extra)"trust":\(trust)}
+            """
+        return try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
+    }
+
+    @Test func eachProblemOffersOneWayForward() throws {
+        #expect(try row("", trust: "[]").action == .pair)
+        #expect(try row(#""last_error":"x","problem":"refused","#).action == .pair)
+        #expect(try row(#""last_error":"x","problem":"other","#).action == .tryAgain)
+        #expect(try row(#""last_error":"x","problem":"diverged","#).action == nil)
+        #expect(try row(#""last_error":"x","problem":"diverged","#).tone == .red)
+        #expect(try row("").action == nil)
+    }
+
+    @Test func saysHowADeviceIsTrusted() throws {
+        #expect(try row("", trust: #"["tailnet"]"#).trustLabel == "Tailscale")
+        #expect(try row("", trust: #"["code"]"#).trustLabel == "Code")
+        #expect(try row("", trust: #"["code","tailnet"]"#).trustLabel == "Tailscale and code")
     }
 }

@@ -10,6 +10,13 @@ struct KeybindingsTests {
     private let defaults = UserDefaults(suiteName: "KeybindingsTests-\(UUID())")!
     private let shiftCmdK = KeyCombo(keyCode: kVK_ANSI_K, key: "k", modifiers: [.command, .shift])
 
+    @Test func macOSKeepsItsOwnShortcuts() {
+        let q = KeyCombo(keyCode: kVK_ANSI_Q, key: "q", modifiers: .command)
+        #expect(q.isReserved)
+        #expect(!shiftCmdK.isReserved)
+        #expect(!KeyCommand.addImages.defaultCombo.isReserved)
+    }
+
     @Test func aChangedShortcutSurvivesARelaunch() {
         Keybindings(defaults: defaults).set(.find, to: shiftCmdK)
         #expect(Keybindings(defaults: defaults).combo(for: .find) == shiftCmdK)

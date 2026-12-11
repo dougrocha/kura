@@ -18,7 +18,8 @@ struct KuraApp: App {
                 Button("Check for Updates…") { appDelegate.updater.checkForUpdates() }
             }
             CommandGroup(replacing: .newItem) {
-                Button(quickPickTitle) { appDelegate.launcher.show() }
+                Button("Quick Pick") { appDelegate.launcher.show() }
+                    .keyboardShortcut(keys.quickPickEnabled ? keys.shortcut(for: .quickPick) : nil)
                 Button("Add Images…") { appDelegate.library.requestAdd() }
                     .keyboardShortcut(keys.shortcut(for: .addImages))
             }
@@ -43,11 +44,6 @@ struct KuraApp: App {
     }
 
     private var keys: Keybindings { appDelegate.keybindings }
-
-    private var quickPickTitle: String {
-        guard keys.quickPickEnabled, let label = keys.label(for: .quickPick) else { return "Quick Pick" }
-        return "Quick Pick  \(label)"
-    }
 }
 
 struct ImageCommands: Commands {

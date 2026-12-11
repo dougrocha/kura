@@ -1,3 +1,4 @@
+#if os(macOS)
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
@@ -10,37 +11,43 @@ struct PairingCodeSheet: View {
     @State private var remaining = 0
     @State private var failure: String?
     @State private var joined: String?
-    @State private var typing = false
+    @State private var typing: Bool
+    private let name: String?
 
     private static let side: CGFloat = 200
+
+    init(model: DevicesModel, enterCodeFor name: String? = nil) {
+        self.model = model
+        self.name = name
+        _typing = State(initialValue: name != nil)
+    }
 
     var body: some View {
         VStack(spacing: 16) {
             Text(typing ? "Enter Code" : "Add Device").font(.headline)
-            #if os(macOS)
             if typing {
-                CodeEntry(model: model, back: { typing = false }, paired: { dismiss() })
+                CodeEntry(model: model, name: name ?? "", back: { typing = false }, paired: { dismiss() })
             } else {
                 content
                 buttons
             }
-            #else
-            content
-            buttons
-            #endif
         }
         .padding(20)
-        .frame(width: 300)
+        .frame(width: 320)
         .task(id: issue) { await start() }
+        .task(id: joined) {
+            guard joined != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { dismiss() }
+        }
+        .onExitCommand { dismiss() }
     }
 
     private var buttons: some View {
         HStack {
-            #if os(macOS)
             if joined == nil {
                 Button("Enter Code…") { typing = true }
             }
-            #endif
             Spacer()
             Button("Done") { dismiss() }
                 .keyboardShortcut(.defaultAction)
@@ -62,32 +69,35 @@ struct PairingCodeSheet: View {
                 ZStack {
                     qr
                         .frame(width: Self.side, height: Self.side)
-                        .clipShape(.rect(cornerRadius: 12))
+                        .padding(8)
+                        .background(.white, in: .rect(cornerRadius: 12))
+                        .glassEffect(.regular, in: .rect(cornerRadius: 12))
                         .blur(radius: expired ? 8 : 0)
                         .opacity(expired ? 0.25 : 1)
                     if expired { renew }
                 }
-            } else {
-                Text(code.code)
-                    .font(.system(size: 40, weight: .semibold, design: .monospaced))
-                    .textSelection(.enabled)
-                    .opacity(expired ? 0.25 : 1)
-                if expired { renew }
+                Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
             }
-            VStack(spacing: 4) {
-                if qr != nil {
-                    Text("Scan with Kura on your phone.").foregroundStyle(.secondary)
+            if !expired {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    if let address = code.link?.address {
+                        GridRow {
+                            Text("Address").foregroundStyle(.secondary)
+                            Text(address).monospaced().textSelection(.enabled)
+                        }
+                    }
+                    GridRow {
+                        Text("Code").foregroundStyle(.secondary)
+                        Text(code.code).monospaced().fontWeight(.semibold).textSelection(.enabled)
+                    }
                 }
-                if !expired, let address = code.link?.address {
-                    Text("Or type \(Text(code.code).monospaced().fontWeight(.semibold)) at \(address)")
-                        .textSelection(.enabled)
-                }
-                Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+            } else if qr == nil {
+                renew
             }
-            .multilineTextAlignment(.center)
+            Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
         } else if let failure {
             ErrorLabel(message: failure)
             Button("Try Again") { issue += 1 }
@@ -156,9 +166,9 @@ private extension CIImage {
     }
 }
 
-#if os(macOS)
 private struct CodeEntry: View {
     let model: DevicesModel
+    let name: String
     let back: () -> Void
     let paired: () -> Void
     @State private var address = ""
@@ -175,7 +185,7 @@ private struct CodeEntry: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Address", text: $address, prompt: Text("Address"))
+            TextField("Address", text: $address, prompt: Text("Name or address"))
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: .address)
                 .disabled(working)
@@ -193,7 +203,7 @@ private struct CodeEntry: View {
                 .disabled(working)
                 .onSubmit(pair)
             DeviceWords.pairHint
-                .font(.callout)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let failure {
@@ -202,14 +212,17 @@ private struct CodeEntry: View {
             HStack {
                 if working { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Back", action: back)
+                Button("Show Code", action: back)
                     .keyboardShortcut(.cancelAction)
                 Button("Pair", action: pair)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ready || working)
             }
         }
-        .onAppear { focus = .address }
+        .onAppear {
+            if address.isEmpty { address = name }
+            focus = name.isEmpty ? .address : .code
+        }
     }
 
     private func pair() {

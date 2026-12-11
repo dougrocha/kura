@@ -1,16 +1,7 @@
 import SwiftUI
-#if os(macOS)
-import AppKit
-#endif
 
-struct LibrarySummaryRow: View {
+struct SummaryCard: View {
     @Environment(LibraryModel.self) private var library
-    var compact = false
-    #if os(macOS)
-    var iconSize: CGFloat = 36
-    #else
-    var iconSize: CGFloat = 40
-    #endif
     @State private var lastSynced: Date?
 
     private struct Probe: Equatable {
@@ -20,15 +11,17 @@ struct LibrarySummaryRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AppIconImage(size: iconSize)
+            AppIconImage(size: 48)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Kura").font(.headline)
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Text(subtitle(now: context.date))
+                Text(library.error == nil ? "Kura" : "Can't open library").font(.headline)
+                if library.error == nil {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text(subtitle(now: context.date))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
             }
         }
         .padding(.vertical, 2)
@@ -46,10 +39,17 @@ struct LibrarySummaryRow: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
+        if let error = library.error {
+            Text(error).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+            #if os(macOS)
+            Button("Restart Server") { Task { await library.restartServer() } }
+            #else
+            Button("Try Again") { Task { await library.retry() } }
+            #endif
+        }
     }
 
     private func subtitle(now: Date) -> String {
-        if library.error != nil { return library.client == nil ? "Can't start" : "Can't load" }
         if library.isStarting { return "Starting…" }
         let count = library.images.count
         let images = switch count {
@@ -58,98 +58,20 @@ struct LibrarySummaryRow: View {
         default: "\(count.formatted()) images"
         }
         guard let lastSynced else { return images }
-        let synced = DeviceRow.synced(lastSynced, now: now)
-        return compact ? synced : "\(images) · \(synced)"
+        return "\(images) · \(DeviceRow.synced(lastSynced, now: now))"
     }
 }
 
-struct LibraryDetail: View {
-    @Environment(LibraryModel.self) private var library
-
-    private static let version =
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-
-    var body: some View {
-        Form {
-            Section {
-                HStack {
-                    LibrarySummaryRow(iconSize: 48)
-                    Spacer()
-                    #if os(macOS)
-                    Button("Restart") { Task { await library.restartServer() } }
-                        .disabled(library.serverStartedAt == nil && library.error == nil)
-                    #endif
-                }
-                if let error = library.error {
-                    Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                    #if !os(macOS)
-                    Button("Try Again") { Task { await library.retry() } }
-                    #endif
-                }
-            }
-
-            Section {
-                #if os(macOS)
-                if let folder = library.config?.libraryFolder {
-                    LabeledContent("Folder") {
-                        HStack {
-                            Text((folder as NSString).abbreviatingWithTildeInPath)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .textSelection(.enabled)
-                            Button {
-                                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
-                            } label: {
-                                Image(systemName: "folder")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Show in Finder")
-                            .accessibilityLabel("Show in Finder")
-                        }
-                    }
-                }
-                #endif
-                if let client = library.client {
-                    LabeledContent("Address") {
-                        HStack {
-                            Text(Self.shown(client.baseURL)).textSelection(.enabled)
-                            CopyButton(text: client.baseURL.absoluteString, label: "Copy Address")
-                        }
-                    }
-                }
-                LabeledContent("Version", value: Self.version)
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private static func shown(_ url: URL) -> String {
-        guard let host = url.host() else { return url.absoluteString }
-        return url.port.map { "\(host):\($0)" } ?? host
-    }
-}
-
-private struct CopyButton: View {
-    let text: String
-    let label: String
-    @State private var copied = false
+/// An 8-pt dot that says how a thing is doing. Always pair it with words.
+struct StatusDot: View {
+    enum Tone { case green, grey, red }
+    let tone: Tone
 
     var body: some View {
-        Button {
-            Pasteboard.copy(text)
-            copied = true
-        } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(.borderless)
-        .help(label)
-        .accessibilityLabel(label)
-        .task(id: copied) {
-            guard copied else { return }
-            try? await Task.sleep(for: .seconds(1.5))
-            copied = false
-        }
+        Circle()
+            .fill(tone == .green ? Color.green : tone == .red ? Color.red : Color.gray)
+            .frame(width: 8, height: 8)
+            .accessibilityHidden(true)
     }
 }
 
@@ -193,6 +115,7 @@ enum RowIcon {
 struct RowLabel<Icon: View>: View {
     let title: String
     var subtitle: String? = nil
+    var tone: StatusDot.Tone? = nil
     var prominent = false
     @ViewBuilder let icon: Icon
 
@@ -204,12 +127,14 @@ struct RowLabel<Icon: View>: View {
                     .font(prominent ? .headline : .body)
                     .lineLimit(1)
                 if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
+                    HStack(spacing: 6) {
+                        if let tone { StatusDot(tone: tone) }
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
             }
         }

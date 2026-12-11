@@ -2,16 +2,99 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
+#else
+import Darwin
+import UIKit
+#endif
 
 struct TailscaleSection: View {
     let model: DevicesModel
+    @Environment(\.openURL) private var openURL
+    @State private var copies = 0
+    #if os(macOS)
     @State private var pending: Bool?
+    #else
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var address = Tailnet.current()
+    #endif
 
-    private var status: TailscaleStatus? { model.thisDevice?.tailscale }
+    private enum Reading {
+        case on(String)
+        case off(String)
+        case notInstalled
+        case checking
+    }
 
+    private var reading: Reading {
+        #if os(macOS)
+        switch model.thisDevice?.tailscale.state {
+        case .signedIn(let account): .on(account.address)
+        case .off(let why): why.contains("isn't installed") ? .notInstalled : .off(why)
+        case nil: .checking
+        }
+        #else
+        if let address { return .on(address) }
+        return UIApplication.shared.canOpenURL(Self.app) ? .off("Not connected") : .notInstalled
+        #endif
+    }
+
+    private static let app = URL(string: "tailscale://")!
+
+    var body: some View {
+        Section {
+            HStack {
+                row
+                Spacer(minLength: 8)
+                trailing
+            }
+            #if os(macOS)
+            Toggle("Sync with Tailscale devices", isOn: enabled).disabled(model.thisDevice == nil)
+            #endif
+        } footer: {
+            Text("Devices on your Tailscale sync without a code.")
+        }
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { address = Tailnet.current() }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var row: some View {
+        switch reading {
+        case .on(let address):
+            Button {
+                Pasteboard.copy(address)
+                copies += 1
+            } label: {
+                label(address, .green)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Copies the address")
+            .contextMenu { Button("Copy Address") { Pasteboard.copy(address) } }
+            .copyBurst(copies)
+        case .off(let why): label(why, .grey)
+        case .notInstalled: label("Not installed", .grey)
+        case .checking: label("Checking…", .grey)
+        }
+    }
+
+    private func label(_ subtitle: String, _ tone: StatusDot.Tone) -> some View {
+        RowLabel(title: "Tailscale", subtitle: subtitle, tone: tone) { TailscaleIcon(size: RowIcon.side) }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        switch reading {
+        case .off: Button("Open Tailscale", action: openTailscale)
+        case .notInstalled: Button("Get Tailscale", action: getTailscale)
+        case .on, .checking: EmptyView()
+        }
+    }
+
+    #if os(macOS)
     private var enabled: Binding<Bool> {
         Binding(
-            get: { pending ?? status?.enabled ?? false },
+            get: { pending ?? model.thisDevice?.tailscale.enabled ?? false },
             set: { on in
                 pending = on
                 Task {
@@ -21,61 +104,57 @@ struct TailscaleSection: View {
             })
     }
 
-    var body: some View {
-        Section {
-            LabeledContent {
-                switch status?.state {
-                case .signedIn(let account):
-                    Text(account.address).textSelection(.enabled)
-                case .off:
-                    Button("Open Tailscale", action: openTailscale)
-                case nil:
-                    EmptyView()
-                }
-            } label: {
-                RowLabel(title: headline, subtitle: reason) {
-                    TailscaleIcon(size: RowIcon.side)
-                }
-            }
-            .contextMenu {
-                if let address = status?.account?.address {
-                    Button("Copy Address") { Pasteboard.copy(address) }
-                }
-            }
-
-            Toggle(isOn: enabled) {
-                Text("Sync over Tailscale")
-                Text("Your Tailscale devices sync without a code.")
-            }
-            .disabled(status == nil)
-        }
-    }
-
-    private var headline: String {
-        switch status?.state {
-        case .signedIn: "On Tailscale"
-        case .off: "Not on Tailscale"
-        case nil: "Tailscale"
-        }
-    }
-
-    private var reason: String? {
-        switch status?.state {
-        case .signedIn: nil
-        case .off(let why): why
-        case nil: model.error == nil ? "Checking…" : nil
-        }
-    }
-
     private func openTailscale() {
         let app = ["io.tailscale.ipn.macsys", "io.tailscale.ipn.macos"].lazy
             .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
             .first
         if let app {
             NSWorkspace.shared.openApplication(at: app, configuration: .init())
-        } else if let download = URL(string: "https://tailscale.com/download") {
-            NSWorkspace.shared.open(download)
+        } else {
+            getTailscale()
         }
+    }
+
+    private func getTailscale() {
+        openURL(URL(string: "https://tailscale.com/download")!)
+    }
+    #else
+    private func openTailscale() {
+        openURL(Self.app) { opened in
+            if !opened { getTailscale() }
+        }
+    }
+
+    private func getTailscale() {
+        openURL(URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!)
+    }
+    #endif
+}
+
+#if os(iOS)
+enum Tailnet {
+    static func current() -> String? {
+        address(in: interfaceAddresses())
+    }
+
+    /// Carriers hand out the same range on cellular (pdp_ip), so the interface matters, not just the address.
+    static func address(in addresses: [(interface: String, ipv4: UInt32)]) -> String? {
+        addresses
+            .first { $0.interface.hasPrefix("utun") && $0.ipv4 & 0xFFC0_0000 == 0x6440_0000 }
+            .map { ip in [24, 16, 8, 0].map { String(ip.ipv4 >> $0 & 0xFF) }.joined(separator: ".") }
+    }
+
+    static func interfaceAddresses() -> [(interface: String, ipv4: UInt32)] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0 else { return [] }
+        defer { freeifaddrs(head) }
+        var found: [(interface: String, ipv4: UInt32)] = []
+        for entry in sequence(first: head, next: { $0?.pointee.ifa_next }) {
+            guard let entry, let addr = entry.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            let ipv4 = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+            found.append((String(cString: entry.pointee.ifa_name), ipv4))
+        }
+        return found
     }
 }
 #endif
