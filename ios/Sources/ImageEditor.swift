@@ -126,6 +126,7 @@ struct ImageEditor: View {
                         .accessibilityLabel("Text in this image")
                     } else if focused != .text {
                         Button("Scan for Text", systemImage: "text.viewfinder") { Task { failure = await library.scanForText(image) } }
+                            .labelStyle(.titleAndIcon)
                             .buttonStyle(.bordered)
                             .buttonBorderShape(.capsule)
                             .controlSize(.small)
@@ -237,8 +238,9 @@ struct ImageEditor: View {
         HStack(alignment: .top, spacing: 12) {
             Text(title).frame(width: 48, height: Self.line, alignment: .leading)
             content().frame(maxWidth: .infinity, minHeight: Self.line, alignment: .leading)
-            trailing().frame(height: Self.line)
+            trailing().fixedSize(horizontal: true, vertical: false).frame(height: Self.line)
         }
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 

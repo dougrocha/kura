@@ -33,16 +33,18 @@ struct AddDeviceView: View {
         }
         .navigationTitle("Add Device")
         .navigationBarTitleDisplayMode(.large)
-        .navigationSubtitle(scanning ? "Scan the code shown on your Mac." : "Enter the address and code shown on your Mac.")
+        .navigationSubtitle(scanning ? "Scan the code shown on your Mac." : "")
         .toolbar {
             if !scanning {
                 ToolbarItem(placement: .confirmationAction) {
                     if pairing {
                         ProgressView()
                     } else {
-                        Button("Pair", action: pair)
-                            .buttonStyle(.glassProminent)
-                            .disabled(!ready)
+                        if ready {
+                            Button("Pair", action: pair).buttonStyle(.glassProminent)
+                        } else {
+                            Button("Pair", action: pair).buttonStyle(.glass).disabled(true)
+                        }
                     }
                 }
             }
@@ -122,7 +124,11 @@ struct AddDeviceView: View {
                         if digits != typed { code = digits }
                     }
             } footer: {
-                if let failure { ErrorLabel(message: failure) }
+                if let failure {
+                    ErrorLabel(message: failure)
+                } else {
+                    Text("Enter the address and code shown on your Mac.")
+                }
             }
             if access.canScan {
                 Section {

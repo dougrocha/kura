@@ -69,7 +69,12 @@ struct SettingsList: View {
                     Button("Remove") { removing = device }.tint(.red)
                 }
             }
-            NavigationLink("Add Device", value: AddRequest())
+            NavigationLink(value: AddRequest()) {
+                HStack(spacing: 12) {
+                    Image(systemName: "plus").foregroundStyle(.tint).frame(width: RowIcon.side).accessibilityHidden(true)
+                    Text("Add Device")
+                }
+            }
             if let error = model.error {
                 ErrorLabel(message: error).font(.footnote)
             }
