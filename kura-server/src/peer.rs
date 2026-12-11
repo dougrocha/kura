@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     error::Error as _,
     net::IpAddr,
     sync::{Arc, Mutex},
@@ -37,6 +38,36 @@ pub struct HttpPeer {
     base: Url,
     client: Client,
     last_accepted: Arc<Mutex<Option<Fingerprint>>>,
+}
+
+/// The peers this device talks to, kept so every poke and round reuses the connection (and its
+/// TLS session) instead of building a client each time. A peer that failed is forgotten, and
+/// one at a new address is a new peer.
+#[derive(Default)]
+pub(crate) struct Peers(Mutex<HashMap<PeerKey, Arc<HttpPeer>>>);
+
+type PeerKey = (Option<Fingerprint>, String);
+
+impl Peers {
+    pub(crate) fn get(
+        &self,
+        whom: Option<Fingerprint>,
+        address: &str,
+        build: impl FnOnce() -> Result<HttpPeer>,
+    ) -> Result<Arc<HttpPeer>> {
+        let mut peers = self.0.lock().expect("no panics while held");
+        if let Some(peer) = peers.get(&(whom, address.to_owned())) {
+            return Ok(peer.clone());
+        }
+        let peer = Arc::new(build()?);
+        peers.retain(|(kept, _), _| whom.is_none() || *kept != whom);
+        peers.insert((whom, address.to_owned()), peer.clone());
+        Ok(peer)
+    }
+
+    pub(crate) fn forget(&self, whom: Option<Fingerprint>, address: &str) {
+        self.0.lock().expect("no panics while held").remove(&(whom, address.to_owned()));
+    }
 }
 
 impl HttpPeer {
@@ -261,6 +292,25 @@ mod tests {
 
     fn reply_of(len: usize) -> reqwest::Response {
         reqwest::Response::from(axum::http::Response::new(vec![0u8; len]))
+    }
+
+    #[tokio::test]
+    async fn a_peer_is_kept_until_it_fails_or_its_address_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = Device::open(tmp.path()).unwrap();
+        let fingerprint = device.key.fingerprint();
+        let whom = Some(fingerprint);
+        let peers = Peers::default();
+        let get = |address: &str| peers.get(whom, address, || HttpPeer::connect_pinned(address, &device, fingerprint));
+
+        let first = get("127.0.0.1:7879").unwrap();
+        assert!(Arc::ptr_eq(&first, &get("127.0.0.1:7879").unwrap()), "built again");
+        assert!(!Arc::ptr_eq(&first, &get("127.0.0.1:7880").unwrap()), "kept at the old address");
+
+        peers.forget(whom, "127.0.0.1:7880");
+        let rebuilt = get("127.0.0.1:7880").unwrap();
+        assert!(!Arc::ptr_eq(&first, &rebuilt));
+        assert_eq!(peers.0.lock().unwrap().len(), 1, "the old address is dropped");
     }
 
     #[tokio::test]

@@ -37,7 +37,7 @@ use crate::{
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
-    peer::Bind,
+    peer::{Bind, Peers},
     tailnet::{self, Link, Node, NodeId, Route, Tailnet},
     tls::{self, Caller},
 };
@@ -60,12 +60,13 @@ pub struct Context {
     pub(crate) status: SyncStatus,
     pub(crate) discovery: Option<Discovery>,
     pub(crate) pairing: Pairing,
+    pub(crate) peers: Peers,
 }
 
 impl Context {
     pub fn new(device: Arc<Device>, link: Link, status: SyncStatus, discovery: Option<Discovery>) -> Arc<Self> {
         let pairing = Pairing::new(device.clone());
-        Arc::new(Self { device, link, status, discovery, pairing })
+        Arc::new(Self { device, link, status, discovery, pairing, peers: Peers::default() })
     }
 }
 
@@ -687,14 +688,39 @@ pub async fn pull_device(
     them: &PairedDevice,
     repair: bool,
 ) -> kura_core::Result<Pulled> {
+    pull_device_with(&Peers::default(), library, device, discovery, them, repair).await
+}
+
+async fn pull_cached(
+    peers: &Peers,
+    library: &Library,
+    device: &Device,
+    them: &PairedDevice,
+    address: &str,
+    repair: bool,
+) -> kura_core::Result<PullReport> {
+    let whom = Some(them.fingerprint);
+    let peer = peers.get(whom, address, || HttpPeer::connect_pinned(address, device, them.fingerprint))?;
+    let pulled = pull_peer(library, &peer, repair).await;
+    if pulled.is_err() {
+        peers.forget(whom, address);
+    }
+    pulled
+}
+
+async fn pull_device_with(
+    peers: &Peers,
+    library: &Library,
+    device: &Device,
+    discovery: Option<&Discovery>,
+    them: &PairedDevice,
+    repair: bool,
+) -> kura_core::Result<Pulled> {
     let kept_error = match &them.address {
-        Some(address) => {
-            let peer = HttpPeer::connect_pinned(address, device, them.fingerprint)?;
-            match pull_peer(library, &peer, repair).await {
-                Err(e) if e.is_unreachable() => e,
-                pulled => return Ok(Pulled { report: pulled?, address: address.clone() }),
-            }
-        }
+        Some(address) => match pull_cached(peers, library, device, them, address, repair).await {
+            Err(e) if e.is_unreachable() => e,
+            pulled => return Ok(Pulled { report: pulled?, address: address.clone() }),
+        },
         None => kura_core::Error::Sync(format!(
             "{} has no address kept and wasn't found nearby: pass its address",
             them.name
@@ -703,8 +729,7 @@ pub async fn pull_device(
     match discover::find(discovery, them.fingerprint, FIND_TIMEOUT).await {
         Ok(Some(nearby)) if Some(nearby.address.to_string()) != them.address => {
             let address = nearby.address.to_string();
-            let peer = HttpPeer::connect_pinned(&address, device, them.fingerprint)?;
-            let report = pull_peer(library, &peer, repair).await?;
+            let report = pull_cached(peers, library, device, them, &address, repair).await?;
             let (paired, fingerprint, kept) = (device.paired.clone(), them.fingerprint, address.clone());
             blocking(move || paired.set_address(fingerprint, &kept)).await?;
             Ok(Pulled { report, address })
@@ -774,10 +799,10 @@ async fn poke_peers(ctx: &Context) {
         };
     let nodes = routes_to_poke(ctx, &blocked).await;
     futures::join!(
-        futures::future::join_all(nodes.into_iter().map(|route| poke_node(device, route))),
+        futures::future::join_all(nodes.into_iter().map(|route| poke_node(ctx, route))),
         futures::future::join_all(paired.iter().filter_map(|them| {
             let address = them.address.as_deref()?;
-            Some(poke_address(device, address, them.fingerprint))
+            Some(poke_address(ctx, address, them))
         })),
     );
 }
@@ -790,34 +815,48 @@ async fn routes_to_poke(ctx: &Context, blocked: &[Blocked]) -> Vec<Route> {
     pull_targets(&me, &peers, blocked, ctx.status.port(), |_| true).into_iter().map(|(_, route)| route).collect()
 }
 
-async fn poke_node(device: &Device, route: Route) {
-    let pin = tls::Pin::Tailnet(device.blocked.clone());
-    if let Ok(peer) = HttpPeer::build(&route.remote.to_string(), device, pin, Bind::Tailnet(route.local)) {
-        poke_with_retry(|| peer.poke(), crate::clock::sleep).await;
-    }
+async fn poke_node(ctx: &Context, route: Route) {
+    let address = route.remote.to_string();
+    let poke = || async {
+        let peer = tailnet_peer(&ctx.peers, &ctx.device, route)?;
+        let poked = peer.poke().await;
+        if poked.is_err() {
+            ctx.peers.forget(None, &address);
+        }
+        poked
+    };
+    let _ = poke_with_retry(poke, crate::clock::sleep).await;
 }
 
 /// A poke that failed is tried once more shortly after: the other device may have been busy
 /// starting, and nothing else would tell it before the next round.
-async fn poke_with_retry<P, W, E>(poke: impl Fn() -> P, wait: impl FnOnce(Duration) -> W)
+async fn poke_with_retry<P, W, E>(poke: impl Fn() -> P, wait: impl FnOnce(Duration) -> W) -> Result<(), E>
 where
     P: Future<Output = Result<(), E>>,
     W: Future<Output = ()>,
 {
     if poke().await.is_err() {
         wait(POKE_RETRIED_AFTER).await;
-        let _ = poke().await;
+        return poke().await;
     }
+    Ok(())
 }
 
-async fn poke_address(device: &Device, address: &str, fingerprint: Fingerprint) {
-    if let Ok(peer) = HttpPeer::connect_pinned(address, device, fingerprint) {
-        poke_with_retry(|| peer.poke(), crate::clock::sleep).await;
-    }
+async fn poke_address(ctx: &Context, address: &str, them: &PairedDevice) {
+    let (peers, whom) = (&ctx.peers, Some(them.fingerprint));
+    let poke = || async {
+        let peer = peers.get(whom, address, || HttpPeer::connect_pinned(address, &ctx.device, them.fingerprint))?;
+        let poked = peer.poke().await;
+        if poked.is_err() {
+            peers.forget(whom, address);
+        }
+        poked
+    };
+    let _ = poke_with_retry(poke, crate::clock::sleep).await;
 }
 
 async fn round(library: &Library, ctx: &Context, asked: bool) {
-    let Context { device, status, discovery, .. } = ctx;
+    let Context { device, status, discovery, peers, .. } = ctx;
     let lists = device.clone();
     let (paired, blocked) =
         match blocking(move || Ok::<_, kura_core::Error>((lists.paired.list()?, lists.blocked.list()?))).await {
@@ -833,7 +872,7 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
         if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, crate::clock::now()) {
             continue;
         }
-        match pull_device(library, device, discovery.as_ref(), them, false).await {
+        match pull_device_with(peers, library, device, discovery.as_ref(), them, false).await {
             Ok(pulled) => report_pulled(status, &them.name, them.fingerprint, &pulled.report).await,
             Err(e) => report_failed(status, &them.name, them.fingerprint, &e),
         }
@@ -866,7 +905,7 @@ async fn pull_over_tailnet(
     asked: bool,
 ) -> HashSet<Fingerprint> {
     let device = &ctx.device;
-    pull_over_tailnet_with(ctx, paired, blocked, asked, |route| pull_node(library, device, route)).await
+    pull_over_tailnet_with(ctx, paired, blocked, asked, |route| pull_node(library, device, &ctx.peers, route)).await
 }
 
 struct Reached {
@@ -879,16 +918,25 @@ struct Failed {
     fingerprint: Option<Fingerprint>,
 }
 
-async fn pull_node(library: &Library, device: &Device, route: Route) -> Result<Reached, Failed> {
-    let pin = tls::Pin::Tailnet(device.blocked.clone());
-    let peer = HttpPeer::build(&route.remote.to_string(), device, pin, Bind::Tailnet(route.local))
-        .map_err(|error| Failed { error, fingerprint: None })?;
+fn tailnet_peer(peers: &Peers, device: &Device, route: Route) -> kura_core::Result<Arc<HttpPeer>> {
+    let address = route.remote.to_string();
+    peers.get(None, &address, || {
+        let pin = tls::Pin::Tailnet(device.blocked.clone());
+        HttpPeer::build(&address, device, pin, Bind::Tailnet(route.local))
+    })
+}
+
+async fn pull_node(library: &Library, device: &Device, peers: &Peers, route: Route) -> Result<Reached, Failed> {
+    let peer = tailnet_peer(peers, device, route).map_err(|error| Failed { error, fingerprint: None })?;
     match pull_peer(library, &peer, false).await {
         Ok(report) => {
             let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
             Ok(Reached { report, fingerprint })
         }
-        Err(error) => Err(Failed { error, fingerprint: peer.last_accepted_fingerprint() }),
+        Err(error) => {
+            peers.forget(None, &route.remote.to_string());
+            Err(Failed { error, fingerprint: peer.last_accepted_fingerprint() })
+        }
     }
 }
 
@@ -1272,7 +1320,7 @@ mod tests {
         let log = &waited;
         let wait = move |how_long| async move { log.borrow_mut().push(how_long) };
 
-        poke_with_retry(
+        let _ = poke_with_retry(
             || async {
                 tries.set(tries.get() + 1);
                 if tries.get() == 1 { Err(unreachable()) } else { Ok(()) }
@@ -1284,7 +1332,7 @@ mod tests {
 
         tries.set(0);
         waited.borrow_mut().clear();
-        poke_with_retry(
+        let _ = poke_with_retry(
             || async {
                 tries.set(tries.get() + 1);
                 Err(unreachable())
@@ -1296,7 +1344,7 @@ mod tests {
 
         tries.set(0);
         waited.borrow_mut().clear();
-        poke_with_retry(
+        let _ = poke_with_retry(
             || async {
                 tries.set(tries.get() + 1);
                 Ok::<(), Failed>(())

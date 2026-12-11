@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     process::Stdio,
@@ -16,6 +17,7 @@ use crate::error::blocking;
 const CLI_TIMEOUT: Duration = Duration::from_secs(2);
 
 const OFF_CACHE_TTL: Duration = Duration::from_secs(30);
+const CLAIM_CACHE_TTL: Duration = Duration::from_secs(30);
 
 const CLI_PATHS: [&str; 4] = [
     "/usr/bin/tailscale",
@@ -119,7 +121,7 @@ pub(crate) fn claim(node: Node) -> TailnetClaim {
     TailnetClaim(node)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Arrival {
     local: IpAddr,
     caller: IpAddr,
@@ -160,10 +162,13 @@ pub(crate) fn own_device<'a>(me: &Node, peers: &'a [Node], host: &str, port: u16
     Some((node, route(me, node, port)?))
 }
 
+type Claims = HashMap<Arrival, (Instant, Result<TailnetClaim, Refusal>)>;
+
 #[derive(Clone)]
 pub struct Link {
     backend: Arc<dyn Tailscale>,
     config: ConfigFile,
+    claims: Arc<Mutex<Claims>>,
 }
 
 impl Link {
@@ -172,7 +177,7 @@ impl Link {
     }
 
     pub fn new(backend: impl Tailscale, config: ConfigFile) -> Self {
-        Self { backend: Arc::new(backend), config }
+        Self { backend: Arc::new(backend), config, claims: Arc::default() }
     }
 
     pub fn enabled(&self) -> bool {
@@ -204,8 +209,26 @@ impl Link {
         if !self.enabled_off_thread().await {
             return Err(Refusal::SettingOff);
         }
-        let me = arrival.came_in_on_my_address(self.backend.status().await)?;
-        arrival.caller_is_my_node(&me, self.backend.whois(arrival.caller).await)
+        self.claim_at(arrival, crate::clock::now()).await
+    }
+
+    /// Asking Tailscale who a caller is takes a process run, and a device that syncs calls
+    /// again and again from the same address: the answer is kept for a while.
+    async fn claim_at(&self, arrival: Arrival, now: Instant) -> Result<TailnetClaim, Refusal> {
+        let kept = self.claims.lock().expect("no panics while held").get(&arrival).cloned();
+        if let Some((at, claim)) = kept
+            && now.saturating_duration_since(at) < CLAIM_CACHE_TTL
+        {
+            return claim;
+        }
+        let claim = match arrival.came_in_on_my_address(self.backend.status().await) {
+            Ok(me) => arrival.caller_is_my_node(&me, self.backend.whois(arrival.caller).await),
+            Err(refusal) => Err(refusal),
+        };
+        let mut claims = self.claims.lock().expect("no panics while held");
+        claims.retain(|_, (at, _)| now.saturating_duration_since(*at) < CLAIM_CACHE_TTL);
+        claims.insert(arrival, (now, claim.clone()));
+        claim
     }
 }
 
@@ -598,6 +621,32 @@ mod tests {
             let trust = device.trust(&caller, link.enabled().into()).unwrap();
             Decision { claim, trust, tailscale_runs: runs.load(Ordering::SeqCst) }
         }
+    }
+
+    #[tokio::test]
+    async fn who_a_caller_is_stays_known_for_30_seconds_then_tailscale_is_asked_again() {
+        let scene = Scene::all_conditions_met();
+        let tmp = tempfile::tempdir().unwrap();
+        let tailnet = Tailnet::Running {
+            me: scene.me.clone(),
+            login: "me@example.com".into(),
+            peers: vec![scene.caller.clone()],
+        };
+        let runs = Arc::new(AtomicUsize::new(0));
+        let backend = Scripted { tailnet, whois: Some(scene.caller.clone()), runs: runs.clone() };
+        let link = Link::new(backend, ConfigFile::at(tmp.path().join("config.toml")));
+        let arrival = Arrival::new(SocketAddr::new(scene.local, 7879), SocketAddr::new(scene.peer, 51000));
+        let now = crate::clock::now();
+
+        let first = link.claim_at(arrival, now).await;
+        assert_eq!(first, Ok(TailnetClaim(scene.caller.clone())));
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+        assert_eq!(link.claim_at(arrival, now + Duration::from_secs(29)).await, first);
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "asked again within 30 s");
+
+        assert_eq!(link.claim_at(arrival, now + Duration::from_secs(31)).await, first);
+        assert_eq!(runs.load(Ordering::SeqCst), 4, "kept for longer than 30 s");
     }
 
     #[tokio::test]
