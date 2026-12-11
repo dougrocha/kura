@@ -81,13 +81,21 @@ struct ImageEditor: View {
                             chip(tag, image)
                                 .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
-                        TextField("Add tag", text: $newTag)
-                            .focused($focused, equals: .tag)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.done)
-                            .onSubmit { addTag(image) }
-                            .frame(width: 100, height: Self.line)
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus").font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+                            TextField("Add tag", text: $newTag, prompt: Text("Add Tag").foregroundStyle(.tint))
+                                .focused($focused, equals: .tag)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.done)
+                                .onSubmit { addTag(image) }
+                                .frame(width: 84)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: Self.line)
+                        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.16)) }
+                        .contentShape(.capsule)
+                        .onTapGesture { focused = .tag }
                     }
                     .animation(.snappy(duration: 0.25), value: image.tags)
                 }
@@ -286,7 +294,7 @@ struct ImageEditor: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(height: Self.line)
-        .background(Color(.tertiarySystemFill), in: .capsule)
+        .background(Color.accentColor.opacity(0.16), in: .capsule)
     }
 
     private func load(_ image: KuraImage) async {

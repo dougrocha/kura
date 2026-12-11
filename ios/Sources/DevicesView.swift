@@ -36,7 +36,6 @@ struct SettingsList: View {
                 }
             }
             if let model { TailscaleSection(model: model) }
-            thisPhone
             Section("General") {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
@@ -46,6 +45,7 @@ struct SettingsList: View {
                 }
                 LabeledContent("Version", value: AppVersion.text)
             }
+            thisPhone
         }
         .listSectionSpacing(16)
         .modifier(Polling(model: model, removing: $removing))
