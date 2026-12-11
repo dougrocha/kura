@@ -125,9 +125,8 @@ struct ImageEditor: View {
                         }
                         .accessibilityLabel("Text in this image")
                     } else if focused != .text {
-                        Button("Scan for Text") { Task { failure = await library.scanForText(image) } }
+                        Button("Scan for Text", systemImage: "text.viewfinder") { Task { failure = await library.scanForText(image) } }
                             .buttonStyle(.bordered)
-                            .tint(.primary)
                             .buttonBorderShape(.capsule)
                             .controlSize(.small)
                     }

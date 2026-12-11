@@ -82,6 +82,7 @@ struct KeyboardPane: View {
         ShortcutRecorder(
             title: command.title,
             combo: shown(command),
+            taken: command.isGlobal && keys.quickPickEnabled && status.taken != nil,
             canReset: !keys.isDefault(command) || shown(command) == nil,
             isRecording: Binding(
                 get: { recording == command },
@@ -119,6 +120,7 @@ struct KeyboardPane: View {
 private struct ShortcutRecorder: View {
     let title: String
     let combo: KeyCombo?
+    let taken: Bool
     let canReset: Bool
     @Binding var isRecording: Bool
     let onRecord: (KeyCombo?) -> Void
@@ -140,6 +142,8 @@ private struct ShortcutRecorder: View {
                 .overlay {
                     if isRecording {
                         Self.shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5)
+                    } else if taken {
+                        Self.shape.strokeBorder(Color.orange.opacity(0.8), lineWidth: 1.5)
                     } else if combo == nil {
                         Self.shape.strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     }

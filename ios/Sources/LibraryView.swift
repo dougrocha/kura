@@ -385,10 +385,13 @@ private struct FullImage: View {
     let ratio: CGFloat
 
     var body: some View {
-        AnimatedImage(image, client: client, maxPixel: 640, playing: true, badgeInset: 10) {
+        AnimatedImage(image, client: client, maxPixel: 640, playing: true) {
             StillImage(source: source)
         }
         .frame(width: 320, height: min(320 / max(ratio, 0.4), 520))
+        .overlay(alignment: .bottomLeading) {
+            if image.showsGIFBadge { GIFBadge().padding(10) }
+        }
     }
 }
 

@@ -31,6 +31,13 @@ struct NameField: View {
                 } else {
                     Text(image.name)
                         .lineLimit(1)
+                        .overlay(alignment: .trailing) {
+                            Image(systemName: "pencil")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(hovering ? .secondary : .tertiary)
+                                .offset(x: 24)
+                                .accessibilityHidden(true)
+                        }
                         .onTapGesture { editing = true }
                         .help("Click to rename")
                 }
