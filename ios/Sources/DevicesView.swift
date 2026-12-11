@@ -156,7 +156,7 @@ private struct DeviceDetail: View {
             } footer: {
                 if device.isPhone { Text(DeviceWords.phoneNote) }
             }
-            if device.hasProblem {
+            if device.state.action != nil {
                 Section {
                     DeviceProblem(
                         device: device,

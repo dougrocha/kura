@@ -83,7 +83,7 @@ struct SettingsView: View {
         let control = SyncControl(address: address)
         while !Task.isCancelled {
             if let devices = try? await control.devices() {
-                needingAction = devices.count { $0.action != nil }
+                needingAction = devices.count { $0.state.action != nil }
             }
             try? await Task.sleep(for: .seconds(10))
         }
