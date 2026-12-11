@@ -33,9 +33,10 @@ struct LibraryView: View {
                         .offset(x: tile.frame.minX, y: tile.frame.minY)
                     }
                 }
-                .frame(width: masonry.width, height: masonry.height, alignment: .topLeading)
+                // The grid takes the width it is given and never asks for its own: a fixed width here
+                // would hold the scroll view at the old width after the phone turns.
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: masonry.height, maxHeight: masonry.height, alignment: .topLeading)
                 .padding(.horizontal, Self.margin)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollPosition($position)
             .refreshable { await library.refresh() }
