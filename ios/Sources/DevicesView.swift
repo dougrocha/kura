@@ -73,17 +73,11 @@ struct SettingsList: View {
             LabeledContent("Name", value: model?.thisDevice?.name ?? UIDevice.current.name)
             if let short = model?.thisDevice?.short {
                 LabeledContent("Fingerprint") {
-                    Text(Self.grouped(short)).monospaced().textSelection(.enabled)
+                    Text(short).monospaced().textSelection(.enabled)
                 }
             }
             LabeledContent("Version", value: Self.version)
         }
-    }
-
-    private static func grouped(_ text: String) -> String {
-        stride(from: 0, to: text.count, by: 4)
-            .map { String(text.dropFirst($0).prefix(4)) }
-            .joined(separator: " ")
     }
 
     private static var version: String {

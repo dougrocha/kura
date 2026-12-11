@@ -3,9 +3,9 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 #else
-import Darwin
 import UIKit
 #endif
+import Darwin
 
 struct TailscaleSection: View {
     let model: DevicesModel
@@ -28,13 +28,13 @@ struct TailscaleSection: View {
     private var reading: Reading {
         #if os(macOS)
         switch model.thisDevice?.tailscale.state {
-        case .signedIn(let account): .on(account.address)
-        case .off(let why): why.contains("isn't installed") ? .notInstalled : .off(why)
+        case .signedIn(let account): .on(Tailnet.current() ?? account.address)
+        case .off(let why): why.contains("isn't installed") ? .notInstalled : .off("Not running")
         case nil: .checking
         }
         #else
         if let address { return .on(address) }
-        return UIApplication.shared.canOpenURL(Self.app) ? .off("Not connected") : .notInstalled
+        return UIApplication.shared.canOpenURL(Self.app) ? .off("Not running") : .notInstalled
         #endif
     }
 
@@ -51,7 +51,11 @@ struct TailscaleSection: View {
             Toggle("Sync with Tailscale devices", isOn: enabled).disabled(model.thisDevice == nil)
             #endif
         } footer: {
+            #if os(macOS)
             Text("Devices on your Tailscale sync without a code.")
+            #else
+            Text("Pair by code to sync this iPhone.")
+            #endif
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
@@ -131,7 +135,6 @@ struct TailscaleSection: View {
     #endif
 }
 
-#if os(iOS)
 enum Tailnet {
     static func current() -> String? {
         address(in: interfaceAddresses())
@@ -157,7 +160,6 @@ enum Tailnet {
         return found
     }
 }
-#endif
 
 struct TailscaleIcon: View {
     var size: CGFloat = 40

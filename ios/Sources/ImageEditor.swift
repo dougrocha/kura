@@ -27,7 +27,6 @@ struct ImageEditor: View {
                     ContentUnavailableView("Image Deleted", systemImage: "trash")
                 }
             }
-            .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -148,23 +147,25 @@ struct ImageEditor: View {
     }
 
     private func actions(_ image: KuraImage) -> some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                Button("Copy", systemImage: "doc.on.doc") { Task { _ = await library.copy(image) } }
-                if let data {
-                    ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                } else {
-                    Button("Share", systemImage: "square.and.arrow.up") {}.disabled(true)
+        HStack(spacing: 8) {
+            Button { Task { _ = await library.copy(image) } } label: { pill("Copy") }
+            if let data {
+                ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
+                    pill("Share")
                 }
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+            } else {
+                Button {} label: { pill("Share") }.disabled(true)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .labelStyle(.titleAndIcon)
-            .frame(maxWidth: .infinity)
+            Button(role: .destructive) { deleting = true } label: { pill("Delete") }
+                .tint(.red)
         }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+    }
+
+    private func pill(_ title: String) -> some View {
+        Text(title).lineLimit(1).frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private func preview(_ image: KuraImage) -> some View {

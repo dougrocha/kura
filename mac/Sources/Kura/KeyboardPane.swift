@@ -19,7 +19,9 @@ struct KeyboardPane: View {
             Section {
                 LabeledContent {
                     HStack(spacing: 8) {
-                        if keys.quickPickEnabled { recorder(.quickPick) }
+                        recorder(.quickPick)
+                            .opacity(keys.quickPickEnabled ? 1 : 0.4)
+                            .disabled(!keys.quickPickEnabled)
                         Toggle("Quick Pick", isOn: $keys.quickPickEnabled).toggleStyle(.switch).labelsHidden()
                     }
                 } label: {
@@ -31,12 +33,12 @@ struct KeyboardPane: View {
                     }
                 }
             } header: {
-                Text("Everywhere")
+                SectionTitle("Everywhere")
             } footer: {
-                if keys.quickPickEnabled, let taken = status.taken {
-                    Text("\(taken.label) is taken by another app. Choose another.")
-                        .foregroundStyle(.orange)
-                }
+                let taken = keys.quickPickEnabled ? status.taken : nil
+                Text("\(taken?.label ?? "") is in use. Pick another.")
+                    .foregroundStyle(.orange)
+                    .opacity(taken == nil ? 0 : 1)
             }
 
             Section {
@@ -52,7 +54,7 @@ struct KeyboardPane: View {
                     }
                 }
             } header: {
-                Text("In Kura")
+                SectionTitle("In Kura")
             } footer: {
                 HStack {
                     Text("Click a shortcut, then press keys. Right-click to reset.")
@@ -131,7 +133,7 @@ private struct ShortcutRecorder: View {
         } label: {
             content
                 .padding(.horizontal, 8)
-                .frame(minWidth: 44, minHeight: 26)
+                .frame(minWidth: 88, minHeight: 26, maxHeight: 26)
                 .background(background)
                 .overlay { outline }
                 .contentShape(.rect)
@@ -155,7 +157,7 @@ private struct ShortcutRecorder: View {
         } else if let combo {
             Keycap(combo.glyphs)
         } else {
-            Text("Record Shortcut").font(.callout).foregroundStyle(.secondary)
+            Text("Record").font(.callout).foregroundStyle(.secondary)
         }
     }
 
