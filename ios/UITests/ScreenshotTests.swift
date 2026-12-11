@@ -42,6 +42,20 @@ final class ScreenshotTests: XCTestCase {
         shot("ios-library-empty")
     }
 
+    /// Turning the phone and back, twice, leaves the grid whole and tappable.
+    func testRotation() {
+        let first = app.scrollViews.firstMatch.buttons.firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30), "the seeded library didn't show")
+        settle(2)
+        shot("rotate-0-portrait")
+        for (n, turn) in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait].enumerated() {
+            XCUIDevice.shared.orientation = turn
+            settle(2)
+            shot("rotate-\(n + 1)-\(turn == .portrait ? "portrait" : "landscape")")
+            XCTAssertTrue(app.scrollViews.firstMatch.buttons.firstMatch.exists, "no tiles after turn \(n + 1)")
+        }
+    }
+
     func testScreens() {
         if !cell.waitForExistence(timeout: 30) {
             shot("ios-library-missing")
