@@ -28,29 +28,30 @@ struct NameField: View {
                         }
                         .onChange(of: focused) { if !focused && editing { save() } }
                         .onChange(of: draft) { failure = nil }
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 7))
+                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5) }
                 } else {
-                    Text(image.name)
-                        .lineLimit(1)
-                        .overlay(alignment: .trailing) {
+                    Button { editing = true } label: {
+                        HStack(spacing: 6) {
+                            Text(image.name).lineLimit(1)
                             Image(systemName: "pencil")
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(hovering ? .secondary : .tertiary)
-                                .offset(x: 24)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
                         }
-                        .onTapGesture { editing = true }
-                        .help("Click to rename")
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 7))
+                        .contentShape(.rect(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering = $0 }
+                    .help("Click to rename")
                 }
             }
             .font(.title3.weight(.semibold))
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(Color.primary.opacity(editing ? 0.05 : hovering ? 0.06 : 0), in: .rect(cornerRadius: 7))
-            .overlay {
-                if editing { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5) }
-            }
-            .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
             if let failure {
                 Text(failure.message(for: trimmed)).font(.callout).foregroundStyle(.red)
             }
@@ -77,12 +78,22 @@ struct DetailPills: View {
     @State private var adding = false
     @State private var draft = ""
     @State private var failure: String?
+    @State private var copied = false
+    @Environment(\.copyBurstFrozenAt) private var frozen
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 8) {
             FlowLayout(spacing: 8, centered: true) {
-                ActionPill("Copy", systemImage: "doc.on.doc", prominent: true) { Task { await library.copy(image) } }
+                let showsCopied = copied || frozen != nil
+                ActionPill(showsCopied ? "Copied" : "Copy", systemImage: showsCopied ? "checkmark" : "doc.on.doc", prominent: true) {
+                    Task {
+                        await library.copy(image)
+                        copied = true
+                        try? await Task.sleep(for: .seconds(1.4))
+                        copied = false
+                    }
+                }
                     .help("Copy the image (⌘C)")
                 ForEach(image.tags, id: \.self) { tag in
                     TagPill(tag: tag) { remove(tag) }
@@ -260,7 +271,7 @@ private struct TextPill: View {
                 .help(outcome?.words ?? "Read the words in this image, so search finds them")
                 .contextMenu { Button("Add Text…") { editing = true } }
             } else {
-                ActionPill("Text", systemImage: "text.quote") { showing.toggle() }
+                ActionPill("Show Text", systemImage: "text.quote") { showing.toggle() }
                 .help("The words in this image")
                 .popover(isPresented: $showing, arrowEdge: .bottom) { popover }
             }
