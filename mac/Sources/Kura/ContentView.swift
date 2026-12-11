@@ -60,26 +60,18 @@ struct ContentView: View {
             ZStack {
                 if let image = library.selected {
                     ImageDetail(image: image)
-                } else if library.error == nil && !library.isOpening {
-                    ContentUnavailableView(
-                        library.images.isEmpty ? "No Images" : "No Image Selected",
-                        systemImage: "photo.on.rectangle.angled",
-                        description: Text(library.images.isEmpty ? "Drop images here, paste one, or press ⌘O." : "")
-                    )
+                } else if !library.cantOpen && !library.isOpening {
+                    if library.images.isEmpty {
+                        ContentUnavailableView(
+                            "No Images Yet", systemImage: "photo.on.rectangle.angled",
+                            description: Text("Drop, paste or press ⌘O to add images."))
+                    } else {
+                        ContentUnavailableView("No Image Selected", systemImage: "photo.on.rectangle.angled")
+                    }
                 }
             }
             .overlay { status }
-            .overlay(alignment: .top) {
-                if let notice = library.notice {
-                    Text(notice)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(12)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .animation(.snappy, value: library.notice)
+            .notice(library.notice, at: .top) { library.dismissNotice() }
         }
         .onDrop(of: NewImage.acceptedTypes, isTargeted: $dropTargeted) { providers in
             add(providers)
@@ -149,18 +141,17 @@ struct ContentView: View {
         if library.isStarting { return "Starting…" }
         if library.pendingAdds > 0 { return "Adding \(library.pendingAdds)…" }
         if let progress = library.captions.progress {
-            return "Reading text… \(progress.done.formatted()) of \(progress.total.formatted())"
+            return "Scanning text \(progress.done + 1) of \(progress.total)…"
         }
         let total = library.images.count
         let shown = library.visibleImages.count
-        let count = library.searchText.isEmpty ? "\(total) images" : "\(shown) of \(total) images"
-        return library.isLive ? "\(count) · Live" : count
+        return library.searchText.isEmpty ? "\(total.formatted()) images" : "\(shown.formatted()) of \(total.formatted())"
     }
 
     @ViewBuilder private var status: some View {
-        if let error = library.error {
+        if library.cantOpen, let error = library.error {
             ContentUnavailableView {
-                Label("Kura Isn't Available", systemImage: "exclamationmark.triangle")
+                Label("Can't Open Library", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(error)
             } actions: {
@@ -169,7 +160,7 @@ struct ContentView: View {
             }
             .background(.background)
         } else if library.isOpening {
-            ProgressView("Opening your library…")
+            ProgressView("Opening library…")
         }
     }
 }
@@ -179,20 +170,21 @@ struct ImageRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: KuraImage
     @State private var hovering = false
+    @State private var hoverPlays = false
 
     var body: some View {
         HStack(spacing: 10) {
             CopyPlaying(image) { copied in
                 AnimatedImage(
                     image, client: library.client, maxPixel: 128,
-                    playing: copied || (!reduceMotion && (hovering || library.selection == image.id)), fill: true
+                    playing: copied || (!reduceMotion && hoverPlays), fill: true, badgeInset: 2
                 ) {
                     Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
                 }
             }
             .frame(width: 40, height: 40)
             .clipShape(.rect(cornerRadius: 8))
-            .animatedBadge(image.isAnimatable, inset: 2)
+            .burstOnCopy(image)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(image.name).lineLimit(1)
@@ -206,6 +198,11 @@ struct ImageRow: View {
         }
         .padding(.vertical, 2)
         .onHover { hovering = $0 }
+        .task(id: hovering) {
+            guard hovering else { return hoverPlays = false }
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled { hoverPlays = true }
+        }
     }
 }
 
@@ -256,13 +253,21 @@ struct PreviewImage: View {
 struct ImageDetail: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
+    @State private var duration: Double?
 
     var body: some View {
         VStack(spacing: 12) {
-            AnimatedImage(image, client: library.client, maxPixel: 1000, playing: true) {
+            AnimatedImage(
+                image, client: library.client, maxPixel: 1000, playing: true, togglable: true,
+                loaded: { duration = $0.duration }
+            ) {
                 PreviewImage(source: library.thumbnail(image, size: .preview))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .burstOnCopy(image)
+            if let duration, image.showsGIFBadge {
+                Text("GIF · \(max(1, Int(duration.rounded()))) s").font(.footnote).foregroundStyle(.secondary)
+            }
 
             CaptionSection(image: image).id(image.hash)
         }
@@ -272,6 +277,25 @@ struct ImageDetail: View {
         .overlay(alignment: .bottom) {
             TagBar(image: image).id(image.hash).padding(14)
         }
+        .onChange(of: image.hash) { duration = nil }
         .navigationTitle(image.name)
     }
+}
+
+private struct BurstOnCopy: ViewModifier {
+    @Environment(LibraryModel.self) private var library
+    let image: KuraImage
+    @State private var copies = 0
+
+    func body(content: Content) -> some View {
+        content
+            .copyBurst(copies)
+            .onChange(of: library.lastCopy) { _, copy in
+                if copy?.hash == image.hash { copies += 1 }
+            }
+    }
+}
+
+extension View {
+    func burstOnCopy(_ image: KuraImage) -> some View { modifier(BurstOnCopy(image: image)) }
 }

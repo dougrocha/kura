@@ -5,7 +5,7 @@ import Foundation
 import UniformTypeIdentifiers
 import Observation
 
-/// The last animated image copied, and when.
+/// The last image copied, and when.
 struct CopyStamp: Equatable, Hashable {
     let hash: String
     let at: Date
@@ -17,7 +17,6 @@ final class LibraryModel {
     private(set) var client: KuraClient?
     private(set) var images: [KuraImage] = []
     private(set) var error: String?
-    private(set) var isLive = false
     var selection: KuraImage.ID?
     var searchText = "" {
         didSet { refreshVisible() }
@@ -32,7 +31,7 @@ final class LibraryModel {
     private(set) var deleteRequests = 0
     let captions = CaptionQueue()
     private(set) var pendingAdds = 0
-    private(set) var notice: String?
+    private var posted: Notice?
     private(set) var config: KuraConfig?
     private(set) var configError: String?
     private(set) var serverStartedAt: Date?
@@ -49,6 +48,9 @@ final class LibraryModel {
     #endif
     @ObservationIgnored private var copyGeneration = 0
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeCount = 0
+    /// How long copy, add and delete wait for the server that is still starting.
+    @ObservationIgnored var startupWait = Duration.seconds(5)
     @ObservationIgnored private var hitOrder: [String]?
     @ObservationIgnored private var index: [String: Int] = [:]
     @ObservationIgnored let usage = Usage()
@@ -77,7 +79,6 @@ final class LibraryModel {
             self?.client = nil
             self?.serverStartedAt = nil
             self?.sync = .unknown
-            self?.isLive = false
             self?.error = message
         }
         #endif
@@ -164,8 +165,8 @@ final class LibraryModel {
 
     private func copy(_ image: KuraImage?, failed: () -> Void) async -> Bool {
         guard let image = image ?? selected else { return false }
-        guard let client else {
-            show("Kura is still starting")
+        guard let client = await ready() else {
+            failed()
             return false
         }
         copyGeneration += 1
@@ -176,11 +177,11 @@ final class LibraryModel {
             try Pasteboard.write(data, of: image)
             usage.record(image.hash)
             show("Copied \(image.name)")
-            if image.isAnimatable { lastCopy = CopyStamp(hash: image.hash, at: Date()) }
+            lastCopy = CopyStamp(hash: image.hash, at: Date())
             return true
         } catch {
             failed()
-            if generation == copyGeneration { show("Couldn't copy: \(error.localizedDescription)") }
+            if generation == copyGeneration { show("Couldn't copy \(image.name)", .error) }
             return false
         }
     }
@@ -270,7 +271,7 @@ final class LibraryModel {
     }
 
     func delete(_ image: KuraImage) async {
-        guard let client else { return }
+        guard let client = await ready() else { return }
         let wasSelected = selection == image.id
         if wasSelected { selection = Self.neighbor(of: image.id, in: visibleImages) }
         do {
@@ -280,7 +281,7 @@ final class LibraryModel {
             let failure = EditFailure(error)
             guard failure == .gone else {
                 if wasSelected { selection = image.id }
-                show("Couldn't delete \(image.name): \(failure.message())")
+                show("Couldn't delete \(image.name)", .error)
                 return
             }
             show("\(image.name) was already deleted")
@@ -296,7 +297,7 @@ final class LibraryModel {
     }
 
     func add(_ items: [NewImage]) async {
-        guard let client, !items.isEmpty else { return }
+        guard !items.isEmpty, let client = await ready() else { return }
         pendingAdds += items.count
         var summary = AddSummary()
         var last: KuraImage?
@@ -320,7 +321,7 @@ final class LibraryModel {
             if !visibleImages.contains(where: { $0.id == last.id }) { searchText = "" }
             selection = last.id
         }
-        show(summary.message)
+        show(summary.message, summary.failed.isEmpty ? .done : .error)
     }
 
     func pick(_ image: KuraImage? = nil) async {
@@ -333,14 +334,56 @@ final class LibraryModel {
         #endif
     }
 
-    private func show(_ message: String) {
-        notice = message
-        noticeTask?.cancel()
-        noticeTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { notice = nil }
+    /// What the notice shows: work in progress, else the last thing posted, else a lost server.
+    var notice: Notice? {
+        if pendingAdds > 0 { return Notice(text: "Adding \(pendingAdds)…", kind: .progress) }
+        if let posted { return posted }
+        guard error != nil, !images.isEmpty else { return nil }
+        return Notice(text: "Can't reach Kura", kind: .error, actionTitle: "Try Again") { [weak self] in
+            Task { await self?.retry() }
         }
     }
+
+    func show(
+        _ text: String, _ kind: Notice.Kind = .done, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil
+    ) {
+        noticeCount += 1
+        let notice = Notice(text: text, kind: kind, stamp: noticeCount, actionTitle: actionTitle, action: action)
+        posted = notice
+        noticeTask?.cancel()
+        guard let seconds = notice.seconds else { return }
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { posted = nil }
+        }
+    }
+
+    func dismissNotice() {
+        noticeTask?.cancel()
+        posted = nil
+    }
+
+    /// The client once the server is up. Gives it `startupWait` to start, then says so.
+    func ready() async -> KuraClient? {
+        let deadline = ContinuousClock.now + startupWait
+        while client == nil, error == nil, !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if let client { return client }
+        if error == nil {
+            show("Kura is still starting", .error)
+        } else {
+            show("Can't reach Kura", .error, actionTitle: "Try Again") { [weak self] in Task { await self?.retry() } }
+        }
+        return nil
+    }
+
+    /// Hands the model a server that is already running.
+    func attach(_ client: KuraClient) {
+        self.client = client
+    }
+
+    var cantOpen: Bool { error != nil && images.isEmpty }
 
     var isStarting: Bool { client == nil && error == nil }
 
@@ -376,12 +419,12 @@ final class LibraryModel {
         let environment = ProcessInfo.processInfo.environment
         do {
             if let raw = environment["KURA_URL"], let url = URL(string: raw) {
-                client = KuraClient(baseURL: url)
+                attach(KuraClient(baseURL: url))
                 sync = .off("Kura is connected to a server it didn't start.")
             } else {
                 let library = environment["KURA_LIBRARY"].flatMap { $0.isEmpty ? nil : $0 }
                 let started = try await server.start(library: library, sync: true)
-                client = KuraClient(baseURL: started.url)
+                attach(KuraClient(baseURL: started.url))
                 serverStartedAt = .now
                 sync = started.sync
             }
@@ -456,7 +499,6 @@ final class LibraryModel {
         client = nil
         serverStartedAt = nil
         sync = .unknown
-        isLive = false
         error = nil
         captions.cancel()
         refreshVisible()
@@ -497,14 +539,12 @@ final class LibraryModel {
                     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                         throw URLError(.badServerResponse)
                     }
-                    isLive = true
                     await load()
                     for try await line in bytes.lines where line.hasPrefix("event:") {
                         reloader.poke()
                     }
                 } catch {
                 }
-                isLive = false
             }
             try? await Task.sleep(for: client == nil && error == nil ? .milliseconds(200) : .seconds(2))
         }

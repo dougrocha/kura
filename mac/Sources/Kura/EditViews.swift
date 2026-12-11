@@ -170,6 +170,7 @@ struct CaptionSection: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
     @State private var editing = false
+    @State private var replacing = false
     @State private var failure: String?
 
     var body: some View {
@@ -178,8 +179,10 @@ struct CaptionSection: View {
                 content
                 Menu {
                     Button(hasText ? "Edit Text…" : "Add Text…") { editing = true }
-                    Button(hasText ? "Scan Again" : "Scan for Text") { run { await library.scanForText(image) } }
-                        .disabled(scanning)
+                    Button(scanTitle) {
+                        if isManual { replacing = true } else { run { await library.scanForText(image) } }
+                    }
+                    .disabled(scanning)
                     if hasText {
                         Button("Remove Text", role: .destructive) { run { await library.removeText(image) } }
                     }
@@ -198,7 +201,15 @@ struct CaptionSection: View {
         }
         .frame(maxWidth: 560)
         .sheet(isPresented: $editing) { CaptionEditSheet(image: image) }
+        .confirmationDialog("Replace your text?", isPresented: $replacing, titleVisibility: .visible) {
+            Button("Replace", role: .destructive) { run { await library.scanForText(image) } }
+        } message: {
+            Text("Scanning replaces the text you wrote.")
+        }
     }
+
+    private var isManual: Bool { hasText && image.caption?.isManual == true }
+    private var scanTitle: String { isManual ? "Replace with Scan…" : hasText ? "Scan Again" : "Scan for Text" }
 
     private var hasText: Bool { !(image.caption?.text.isEmpty ?? true) }
     private var scanning: Bool { library.captions.isScanning(image.hash) }
@@ -217,9 +228,16 @@ struct CaptionSection: View {
             .help(caption.isManual ? "Edited by you" : "Read from the image")
             .onTapGesture(count: 2) { editing = true }
         } else {
-            Button("Scan for Text") { run { await library.scanForText(image) } }
+            HStack(spacing: 8) {
+                if let outcome = library.captions.outcomes[image.hash] {
+                    Text(outcome.words).foregroundStyle(.secondary)
+                }
+                Button(library.captions.outcomes[image.hash] == nil ? "Scan for Text" : "Scan Again") {
+                    run { await library.scanForText(image) }
+                }
                 .buttonStyle(.link)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

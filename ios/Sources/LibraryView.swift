@@ -10,48 +10,77 @@ struct LibraryView: View {
     @AppStorage("libraryColumns") private var chosenColumns = 0
     @State private var width: CGFloat = 0
     @State private var editing: String?
+    @State private var detent = PresentationDetent.large
+    @State private var pinch: Pinch?
+    @State private var position = ScrollPosition()
+    @State private var probe = ScrollProbe()
 
     var body: some View {
         @Bindable var library = library
         NavigationStack {
             ScrollView {
-                Masonry(images: library.visibleImages, shapes: shapes, columns: columns) { image in
+                Masonry(images: library.visibleImages, shapes: shapes, columns: liveColumns) { image in
                     GridCell(image: image, ratio: shapes[image.hash]) { editing = image.hash } measured: { ratio in
                         shapes.record(ratio, for: image.hash)
                     }
                 }
+                .equatable()
                 .padding(.horizontal, 8)
-                .animation(.snappy, value: columns)
+                .animation(.snappy(duration: 0.3), value: liveColumns)
+                .scaleEffect(pinchScale, anchor: pinchAnchor)
             }
+            .scrollPosition($position)
             .refreshable { await library.refresh() }
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-            .simultaneousGesture(
-                MagnifyGesture().onEnded { pinch in
-                    if pinch.magnification > 1.2 { chosenColumns = max(columns - 1, 1) }
-                    if pinch.magnification < 0.83 { chosenColumns = min(columns + 1, 6) }
-                }
-            )
-            .overlay { status }
-            .overlay(alignment: .bottom) {
-                if let notice = library.notice {
-                    Text(notice)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(12)
-                }
+            .onScrollGeometryChange(for: ScrollSnapshot.self) { geometry in
+                ScrollSnapshot(
+                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                    content: geometry.contentSize.height, viewport: geometry.visibleRect.height)
+            } action: { old, new in
+                probe.snapshot = new
+                // Keep the point under the fingers in place while the column count changes the height.
+                guard probe.holding, old.content != new.content, new.viewport > 0 else { return }
+                let y = probe.fraction * new.content - probe.anchorY
+                position.scrollTo(y: min(max(y, 0), max(new.content - new.viewport, 0)))
             }
+            .simultaneousGesture(
+                MagnifyGesture()
+                    .onChanged { value in
+                        if pinch == nil {
+                            let shot = probe.snapshot
+                            probe.anchorY = value.startAnchor.y * shot.viewport
+                            probe.fraction = (shot.offset + probe.anchorY) / max(shot.content, 1)
+                            pinch = Pinch(base: columns, magnification: value.magnification, anchor: value.startAnchor)
+                        } else {
+                            pinch?.magnification = value.magnification
+                        }
+                    }
+                    .onEnded { _ in
+                        let final = liveColumns
+                        withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
+                            chosenColumns = final
+                            pinch = nil
+                        }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(600))
+                            if pinch == nil { probe.holding = false }
+                        }
+                    }
+            )
+            .onChange(of: liveColumns) { if pinch != nil { probe.holding = true } }
+            .overlay { status }
+            .notice(library.notice, at: .bottom) { library.dismissNotice() }
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
                 ImageEditor(hash: edited.id)
+                    .presentationDetents([.medium, .large], selection: $detent)
+                    .presentationDragIndicator(.visible)
             }
+            .onChange(of: editing) { detent = .large }
             .searchable(text: $library.searchText, prompt: "Name, tags, text in image, #tag")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
-                }
-                if library.isRefreshing {
-                    ToolbarItem(placement: .topBarLeading) { ProgressView() }
                 }
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.fixed, placement: .bottomBar)
@@ -68,24 +97,24 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var status: some View {
-        if let error = library.error {
+        if library.cantOpen, let error = library.error {
             ContentUnavailableView {
-                Label("Kura Isn't Running", systemImage: "exclamationmark.triangle")
+                Label("Can't Open Library", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(error)
             } actions: {
                 Button("Try Again") { Task { await library.retry() } }
             }
         } else if library.isOpening {
-            ProgressView()
+            ProgressView("Opening library…")
         } else if let message = library.searchError {
             ContentUnavailableView("Can't Search", systemImage: "exclamationmark.triangle", description: Text(message))
         } else if !library.searchText.isEmpty && library.visibleImages.isEmpty {
             ContentUnavailableView.search(text: library.searchText)
         } else if library.images.isEmpty {
             ContentUnavailableView(
-                "No Images", systemImage: "photo.on.rectangle.angled",
-                description: Text("Add some from Photos with +."))
+                "No Images Yet", systemImage: "photo.on.rectangle.angled",
+                description: Text("Tap + or share to Kura. Tap an image to copy it."))
         }
     }
 
@@ -116,6 +145,43 @@ extension LibraryView {
     private var columns: Int {
         chosenColumns > 0 ? chosenColumns : max(2, Int(width / 180))
     }
+
+    /// The column count while the fingers are down: it follows the pinch from 2 to 6, more than a step at a time.
+    private var liveColumns: Int {
+        guard let pinch else { return columns }
+        return min(max(Int((Double(pinch.base) / pinch.magnification).rounded()), 2), 6)
+    }
+
+    /// What is left of the pinch after the columns changed, so the tiles grow with the fingers.
+    private var pinchScale: CGFloat {
+        guard let pinch else { return 1 }
+        return min(max(pinch.magnification * CGFloat(liveColumns) / CGFloat(pinch.base), 0.6), 1.6)
+    }
+
+    private var pinchAnchor: UnitPoint {
+        guard let pinch else { return .center }
+        return UnitPoint(x: pinch.anchor.x, y: probe.fraction)
+    }
+}
+
+private struct Pinch {
+    let base: Int
+    var magnification: CGFloat
+    let anchor: UnitPoint
+}
+
+private struct ScrollSnapshot: Equatable {
+    var offset: CGFloat = 0
+    var content: CGFloat = 1
+    var viewport: CGFloat = 0
+}
+
+/// What the pinch needs from the scroll view without redrawing the grid on every scroll.
+private final class ScrollProbe {
+    var snapshot = ScrollSnapshot()
+    var fraction: CGFloat = 0.5
+    var anchorY: CGFloat = 0
+    var holding = false
 }
 
 struct AspectRatios: Equatable {
@@ -130,13 +196,17 @@ struct AspectRatios: Equatable {
     }
 }
 
-private struct Masonry<Cell: View>: View {
+private struct Masonry<Cell: View>: View, Equatable {
     let images: [KuraImage]
     let shapes: AspectRatios
     let columns: Int
     @ViewBuilder let cell: (KuraImage) -> Cell
 
     private let spacing: CGFloat = 8
+
+    nonisolated static func == (a: Masonry, b: Masonry) -> Bool {
+        a.images == b.images && a.shapes == b.shapes && a.columns == b.columns
+    }
 
     var body: some View {
         LazyVStack(spacing: spacing) {
@@ -209,8 +279,17 @@ private struct Tile: View {
     let source: ThumbnailSource?
     let ratio: CGFloat
     let measured: (CGFloat) -> Void
+    let pixels: Int
     @State private var image: UIImage?
-    @Environment(\.displayScale) private var scale
+
+    init(source: ThumbnailSource?, ratio: CGFloat, pixels: Int, measured: @escaping (CGFloat) -> Void) {
+        self.source = source
+        self.ratio = ratio
+        self.pixels = pixels
+        self.measured = measured
+        // A tile made again by a new column count starts with its picture, so nothing flashes.
+        _image = State(initialValue: source.flatMap { ThumbnailLoader.cached($0, maxPixel: pixels) }.map { UIImage(cgImage: $0) })
+    }
 
     var body: some View {
         Color.secondary.opacity(0.12)
@@ -224,7 +303,6 @@ private struct Tile: View {
             .contentShape(.rect(cornerRadius: 12))
             .task(id: source) {
                 guard let source else { return }
-                let pixels = Int(scale * 200)
                 var loaded = ThumbnailLoader.cached(source, maxPixel: pixels)
                 if loaded == nil { loaded = await ThumbnailLoader.load(source, maxPixel: pixels) }
                 guard let loaded else { return }
@@ -250,12 +328,13 @@ private struct GridCell: View {
 
     var body: some View {
         CopyPlaying(image) { playing in
-            AnimatedImage(image, client: library.client, maxPixel: Int(scale * 200), playing: playing, fill: true) {
-                Tile(source: library.thumbnail(image, size: .grid), ratio: ratio, measured: measured)
+            AnimatedImage(
+                image, client: library.client, maxPixel: Int(scale * 200), playing: playing, fill: true, badgeInset: 6
+            ) {
+                Tile(source: library.thumbnail(image, size: .grid), ratio: ratio, pixels: Int(scale * 200), measured: measured)
             }
         }
             .clipShape(.rect(cornerRadius: 12))
-            .animatedBadge(image.isAnimatable, inset: 6)
             .copyBurst(copies)
             .onTapGesture { copy() }
             .onDrag { library.dragItem(image) }
@@ -293,7 +372,7 @@ private struct FullImage: View {
         AnimatedImage(image, client: client, maxPixel: 640, playing: true) {
             StillImage(source: source)
         }
-        .frame(width: 320, height: 320 / max(ratio, 0.4))
+        .frame(width: 320, height: min(320 / max(ratio, 0.4), 520))
     }
 }
 
@@ -301,11 +380,16 @@ private struct FullImage: View {
 struct StillImage: View {
     let source: ThumbnailSource?
     @State private var loaded: CGImage?
+    @State private var failed = false
 
     var body: some View {
         Group {
             if let loaded {
                 Image(decorative: loaded, scale: 1).resizable().scaledToFit()
+            } else if failed {
+                Label("Can't Load Image", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 Color.secondary.opacity(0.12).overlay { ProgressView() }
             }
@@ -313,6 +397,7 @@ struct StillImage: View {
         .task(id: source) {
             guard let source else { return }
             loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels)
+            failed = loaded == nil
         }
     }
 }
