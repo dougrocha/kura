@@ -31,17 +31,6 @@ struct TailnetStatusSection: View {
                     RowLabel(title: "Not on Tailscale") { TailscaleIcon(size: RowIcon.side) }
                 }
             }
-            NavigationLink {
-                TailscaleSignInSoon()
-            } label: {
-                LabeledContent {
-                    Text("Soon")
-                } label: {
-                    RowLabel(title: "Sign in with Tailscale") {
-                        SettingsIcon(symbol: "person.badge.key.fill", color: .gray, size: RowIcon.side)
-                    }
-                }
-            }
         }
     }
 
@@ -49,22 +38,6 @@ struct TailnetStatusSection: View {
         openURL(URL(string: "tailscale://")!) { opened in
             if !opened { openURL(URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!) }
         }
-    }
-}
-
-private struct TailscaleSignInSoon: View {
-    var body: some View {
-        ContentUnavailableView {
-            Label {
-                Text("Coming Soon")
-            } icon: {
-                TailscaleIcon(size: 56)
-            }
-        } description: {
-            Text("Kura will sign in to Tailscale itself. Pair by QR today.")
-        }
-        .navigationTitle("Sign in with Tailscale")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
