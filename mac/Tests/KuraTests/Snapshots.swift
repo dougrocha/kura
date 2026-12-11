@@ -32,7 +32,7 @@ struct Snapshots {
         keys.set(.find, to: KeyCombo(keyCode: 3, key: "f", modifiers: [.command, .shift]))
         let status = HotKeyStatus()
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
-            let size = CGSize(width: 500, height: 560)
+            let size = CGSize(width: SettingsView.paneWidth, height: 500)
             keys.quickPickEnabled = false
             try await render(KeyboardPane().environment(keys).environment(status), size: size, appearance: appearance, name: "keyboard")
             keys.quickPickEnabled = true
@@ -82,18 +82,25 @@ struct Snapshots {
         func model(_ devices: [DeviceRow], tailscale: Bool) -> DevicesModel {
             DevicesModel(control: control, thisDevice: Samples.thisDevice(tailscale: tailscale), devices: devices)
         }
-        let size = CGSize(width: 560, height: 740)
+        let size = CGSize(width: 560, height: 600)
         for appearance in Self.appearances {
-            // The real Settings window opens on General, with its tab bar. The other tabs are rendered
-            // through their own views, since the tab is the window's private state.
-            try await render(sample.window(SettingsView()), size: CGSize(width: 560, height: 500), appearance: appearance,
-                             name: "mac-settings-general", title: "General")
-            try await render(sample.window(GeneralPane(config: Samples.config)), size: CGSize(width: 560, height: 500),
-                             appearance: appearance, name: "mac-settings-general-with-config", title: "General")
+            // The real Settings window with its sidebar, at its usual size, then at its smallest. Devices is
+            // rendered through its own view, with sample devices.
+            for pane in SettingsView.Pane.allCases where pane != .devices {
+                try await render(sample.window(SettingsView(pane: pane, config: Samples.config)),
+                                 size: CGSize(width: SettingsView.sidebarWidth + SettingsView.paneWidth, height: 560),
+                                 appearance: appearance, name: "mac-settings-\(pane.title.lowercased())", title: pane.title)
+            }
+            try await render(sample.window(SettingsView(pane: .keyboard, config: Samples.config)), size: SettingsView.minimum,
+                             appearance: appearance, name: "mac-settings-shortcuts-smallest", title: "Shortcuts")
             try await render(DevicesPane(model: model(Samples.devices, tailscale: true), polling: false), size: size,
                              appearance: appearance, name: "mac-settings-devices", title: "Devices")
-            try await render(DevicesPane(model: model(Samples.devices, tailscale: false), polling: false), size: size,
-                             appearance: appearance, name: "mac-settings-devices-tailscale-off", title: "Devices")
+            for (tailscale, name) in [(true, "mac-settings-kura-synced"), (false, "mac-settings-kura-tailscale-off")] {
+                try await render(sample.window(KuraPane(model: model(Samples.devices, tailscale: tailscale), config: Samples.config,
+                                                        polling: false)),
+                                 size: CGSize(width: SettingsView.paneWidth, height: 600),
+                                 appearance: appearance, name: name, title: "Kura")
+            }
             try await render(DevicesPane(model: model([], tailscale: true), polling: false), size: size,
                              appearance: appearance, name: "mac-settings-devices-empty", title: "Devices")
             for (device, name) in [(Samples.devices[0], "synced"), (Samples.devices[1], "offline"), (Samples.devices[2], "refused"),
@@ -112,7 +119,7 @@ struct Snapshots {
         let model = DevicesModel(control: SyncControl(address: sample.server.control), thisDevice: Samples.thisDevice(tailscale: true),
                                  devices: Samples.devices)
         for appearance in Self.appearances {
-            try await render(PairingCodeSheet(model: model).background(.regularMaterial), size: CGSize(width: 300, height: 420),
+            try await render(PairingCodeSheet(model: model).background(.regularMaterial), size: CGSize(width: 320, height: 470),
                              appearance: appearance, name: "mac-add-device")
         }
     }

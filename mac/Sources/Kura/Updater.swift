@@ -16,6 +16,8 @@ final class Updater {
 
     private(set) var phase = Phase.current
     private(set) var isHidden = false
+    /// When Kura last looked for a newer build.
+    private(set) var checkedAt: Date?
     @ObservationIgnored var relaunchWhenHidden: () -> Bool = { true }
 
     private let bundleURL = Bundle.main.bundleURL
@@ -63,6 +65,7 @@ final class Updater {
     }
 
     @discardableResult private func checkDisk() -> Bool {
+        checkedAt = .now
         guard !found, let launchedBuild, let onDisk = Self.build(at: bundleURL), onDisk != launchedBuild else {
             return found
         }
