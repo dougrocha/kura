@@ -146,6 +146,7 @@ struct ImageEditor: View {
         .contentMargins(.bottom, 8, for: .scrollContent)
         .listSectionSpacing(16)
         .environment(\.defaultMinListRowHeight, 44)
+        .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.top } action: { _, height in
             if height > 0 { fitted = height }
         }

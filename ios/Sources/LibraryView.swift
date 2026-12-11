@@ -35,6 +35,7 @@ struct LibraryView: View {
                 // The grid takes the width it is given and never asks for its own: a fixed width here
                 // would hold the scroll view at the old width after the phone turns.
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: masonry.height, maxHeight: masonry.height, alignment: .topLeading)
+                .animation(.snappy(duration: 0.3), value: library.visibleImages.map(\.hash))
                 .padding(.horizontal, Self.margin)
             }
             .scrollPosition($position)
@@ -60,7 +61,11 @@ struct LibraryView: View {
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
             .safeAreaBar(edge: .bottom, spacing: 8) { bottomBar }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
-            .scrollDismissesKeyboard(.immediately)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: library.searchText) {
+                step = 0
+                position.scrollTo(y: 0)
+            }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
                 ImageEditor(hash: edited.id)

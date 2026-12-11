@@ -67,6 +67,26 @@ final class ScreenshotTests: XCTestCase {
         }
     }
 
+    func testKeyboardFollowsScroll() {
+        XCTAssertTrue(app.scrollViews.firstMatch.buttons.firstMatch.waitForExistence(timeout: 30), "the seeded library didn't show")
+        let search = app.textFields["Search"]
+        search.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
+        settle(1)
+        shot("keyboard-open")
+        XCTAssertLessThan(search.frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "the search bar is under the keyboard")
+        let screen = { (y: CGFloat) in self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)) }
+        screen(0.45).press(forDuration: 0.01, thenDragTo: screen(0.15), withVelocity: .slow, thenHoldForDuration: 0.1)
+        settle(1)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "scrolling the grid put the keyboard away")
+        shot("keyboard-scrolled")
+        screen(0.15).press(forDuration: 0.01, thenDragTo: screen(0.98), withVelocity: 300, thenHoldForDuration: 0.1)
+        settle(1)
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "dragging down didn't put the keyboard away")
+        XCTAssertGreaterThan(search.frame.minY, app.frame.height * 0.85, "the search bar didn't return to the bottom")
+        shot("keyboard-dismissed")
+    }
+
     func testScreens() {
         if !cell.waitForExistence(timeout: 30) {
             shot("ios-library-missing")
