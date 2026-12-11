@@ -1,7 +1,25 @@
 import SwiftUI
 
+enum LauncherMetrics {
+    static let width: CGFloat = 720
+    static let columns = 5
+    static let visibleRows = 3
+    static let gridInset: CGFloat = 12
+    static let gridSpacing: CGFloat = 10
+    static let labelSpacing: CGFloat = 10
+    static let labelHeight: CGFloat = 16
+    static let searchHeight: CGFloat = 64
+    static let footerHeight: CGFloat = 36
+    static let hairline: CGFloat = 1
+
+    static let tileSide = (width - 2 * gridInset - CGFloat(columns - 1) * gridSpacing) / CGFloat(columns)
+    static let rowHeight = tileSide + labelSpacing + labelHeight
+    static let gridHeight = 2 * gridInset + CGFloat(visibleRows) * rowHeight + CGFloat(visibleRows - 1) * gridSpacing
+    static let height = (searchHeight + 2 * hairline + gridHeight + footerHeight).rounded(.up)
+}
+
 struct LauncherView: View {
-    static let size = CGSize(width: 720, height: 520)
+    static let size = CGSize(width: LauncherMetrics.width, height: LauncherMetrics.height)
     let launcher: Launcher
     @FocusState private var focused: Bool
     @State private var panelSize = CGSize(width: ActionPanelPlacement.width, height: 120)
@@ -49,7 +67,7 @@ struct LauncherView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 18)
+            .frame(height: LauncherMetrics.searchHeight)
 
             Hairline()
 
@@ -79,6 +97,7 @@ struct LauncherView: View {
 
 private struct LauncherResults: View {
     let launcher: Launcher
+    @State private var fadesBottom = false
 
     var body: some View {
         let items = launcher.page.items
@@ -92,7 +111,12 @@ private struct LauncherResults: View {
                         launcher.query = ""
                         launcher.focusSearch()
                     }
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
+                    .font(.title3)
+                    .foregroundStyle(Color(nsColor: .labelColor))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color(nsColor: .labelColor).opacity(0.1), in: .capsule)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -111,7 +135,10 @@ private struct LauncherResults: View {
                         }
                         .padding(8)
                     case .grid(let columns):
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: LauncherMetrics.gridSpacing), count: columns),
+                            spacing: LauncherMetrics.gridSpacing
+                        ) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
                                 LauncherTile(item: item, highlighted: offset == launcher.highlighted)
                                     .id(item.id)
@@ -119,14 +146,23 @@ private struct LauncherResults: View {
                                     .onTapGesture { select(offset) }
                             }
                         }
-                        .padding(12)
-                        .padding(.bottom, 12)
+                        .padding(LauncherMetrics.gridInset)
                     }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 1
+                } action: { _, more in
+                    fadesBottom = more
                 }
                 .mask {
                     VStack(spacing: 0) {
                         Color.black
-                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                        if fadesBottom {
+                            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: LauncherMetrics.gridInset)
+                        } else {
+                            Color.black.frame(height: LauncherMetrics.gridInset)
+                        }
                     }
                 }
                 .onChange(of: launcher.highlighted) {
@@ -169,7 +205,7 @@ private struct LauncherTile: View {
     let highlighted: Bool
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: LauncherMetrics.labelSpacing) {
             Thumbnail(source: item.image, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
                 .anchorPreference(key: HighlightedTile.self, value: .bounds) { highlighted ? $0 : nil }
@@ -184,6 +220,7 @@ private struct LauncherTile: View {
             Text(item.title)
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
+                .frame(height: LauncherMetrics.labelHeight)
                 .foregroundStyle(highlighted ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
         }
     }
@@ -203,7 +240,7 @@ struct ActionPanelPlacement {
     static let width: CGFloat = 232
     static let gap: CGFloat = 8
     static let margin: CGFloat = 12
-    static let footer: CGFloat = 36
+    static let footer: CGFloat = LauncherMetrics.footerHeight
 
     init(tile: CGRect?, panel: CGSize, in bounds: CGSize) {
         guard let tile else {
@@ -244,7 +281,7 @@ private struct LauncherFooter: View {
         }
         .font(.caption)
         .padding(.horizontal, 18)
-        .padding(.vertical, 9)
+        .frame(height: LauncherMetrics.footerHeight)
     }
 }
 
