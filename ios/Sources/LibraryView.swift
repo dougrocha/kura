@@ -244,11 +244,18 @@ private struct GridCell: View {
     let ratio: CGFloat
     let edit: () -> Void
     let measured: (CGFloat) -> Void
+    @Environment(\.displayScale) private var scale
     @State private var copies = 0
     @State private var deleting = false
 
     var body: some View {
-        Tile(source: library.thumbnail(image, size: .grid), ratio: ratio, measured: measured)
+        CopyPlaying(image) { playing in
+            AnimatedImage(image, client: library.client, maxPixel: Int(scale * 200), playing: playing, fill: true) {
+                Tile(source: library.thumbnail(image, size: .grid), ratio: ratio, measured: measured)
+            }
+        }
+            .clipShape(.rect(cornerRadius: 12))
+            .animatedBadge(image.isAnimatable, inset: 6)
             .copyBurst(copies)
             .onTapGesture { copy() }
             .onDrag { library.dragItem(image) }
@@ -257,7 +264,7 @@ private struct GridCell: View {
                 Button("Edit", systemImage: "pencil") { edit() }
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
             } preview: {
-                FullImage(client: library.client, image: image, ratio: ratio)
+                FullImage(client: library.client, image: image, source: library.thumbnail(image, size: .preview), ratio: ratio)
             }
             .confirmationDialog("Delete \(image.name)?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { Task { await library.delete(image) } }
@@ -279,19 +286,34 @@ private struct GridCell: View {
 private struct FullImage: View {
     let client: KuraClient?
     let image: KuraImage
+    let source: ThumbnailSource?
     let ratio: CGFloat
-    @State private var data: Data?
+
+    var body: some View {
+        AnimatedImage(image, client: client, maxPixel: 640, playing: true) {
+            StillImage(source: source)
+        }
+        .frame(width: 320, height: 320 / max(ratio, 0.4))
+    }
+}
+
+/// A picture's thumbnail, fitted to the space it has.
+struct StillImage: View {
+    let source: ThumbnailSource?
+    @State private var loaded: CGImage?
 
     var body: some View {
         Group {
-            if let data {
-                AnimatedImage(data: data)
+            if let loaded {
+                Image(decorative: loaded, scale: 1).resizable().scaledToFit()
             } else {
                 Color.secondary.opacity(0.12).overlay { ProgressView() }
             }
         }
-        .frame(width: 320, height: 320 / max(ratio, 0.4))
-        .task { data = try? await client?.file(image) }
+        .task(id: source) {
+            guard let source else { return }
+            loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels)
+        }
     }
 }
 

@@ -6,6 +6,7 @@ struct LauncherItem: Identifiable, Equatable {
     var title: String
     var subtitle: AttributedString?
     var image: ThumbnailSource?
+    var animated = false
 }
 
 enum LauncherLayout: Equatable {

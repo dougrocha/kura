@@ -5,8 +5,8 @@ app_id = os.environ.get("KURA_BUNDLE_ID", "com.dougrocha.kura.phone")
 ext_id = app_id + ".share"
 group_id = "group." + app_id
 def oid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
-ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "CopyBurst", "AnimatedImage", "ImageEditor", "AddDeviceView", "TailnetStatus", "ShareInbox", "InboxImport"]
-shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "PairingSheet", "AppIconImage", "LibraryCache"]
+ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "CopyBurst", "ImageEditor", "AddDeviceView", "TailnetStatus", "ShareInbox", "InboxImport"]
+shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "PairingSheet", "AppIconImage", "LibraryCache", "AnimatedImage"]
 files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
 ext_files = [("ios","ShareInbox"), ("share","ShareViewController")]
 for folder, listed, name in (("Sources", ios, "ios"), ("ShareExtension", ["ShareViewController"], "ext_files")):
