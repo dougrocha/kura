@@ -90,7 +90,7 @@ struct SettingsView: View {
     }
 }
 
-/// The sidebar's first row and the Kura page's link: Kura's icon, name and whether it runs.
+/// The sidebar's first row: Kura's icon and name, and a second line only when the server isn't running.
 private struct SidebarStatus: View {
     @Environment(LibraryModel.self) private var library
 
@@ -99,7 +99,9 @@ private struct SidebarStatus: View {
             AppIconImage(size: 28)
             VStack(alignment: .leading, spacing: 0) {
                 Text("Kura")
-                Text(library.serverState).font(.caption).foregroundStyle(.secondary)
+                if let problem = library.serverProblem {
+                    Text(problem).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 2)
@@ -107,10 +109,10 @@ private struct SidebarStatus: View {
 }
 
 extension LibraryModel {
-    /// "Running", "Starting" or "Stopped".
-    var serverState: String {
+    /// "Starting" or "Stopped"; nil while the server runs.
+    var serverProblem: String? {
         if error != nil { return "Stopped" }
-        return isStarting ? "Starting" : "Running"
+        return isStarting ? "Starting" : nil
     }
 }
 
@@ -173,8 +175,6 @@ struct KuraPane: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: appearance) { _, new in new.apply() }
-            } header: {
-                SectionTitle("General")
             }
 
             if let config = sample ?? library.config, Self.hasUpdates { UpdateCard(config: config) }
@@ -200,7 +200,6 @@ struct KuraPane: View {
     }
 
     private func running(now: Date) -> String {
-        // The sidebar already says Running; this line says for how long.
         if library.error != nil { return "Stopped" }
         if library.isStarting { return "Starting…" }
         guard let started = library.serverStartedAt else { return "Running on this Mac" }

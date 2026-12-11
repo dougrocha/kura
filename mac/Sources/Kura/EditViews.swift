@@ -66,7 +66,7 @@ struct NameField: View {
     }
 }
 
-/// Under the picture: its tags, then Add Tag, then the text in it, as one centred row of
+/// Under the picture: Copy, its tags, then Add Tag, then the text in it, as one centred row of
 /// pills that wraps to a second line only when it has to.
 struct DetailPills: View {
     @Environment(LibraryModel.self) private var library
@@ -79,6 +79,9 @@ struct DetailPills: View {
     var body: some View {
         VStack(spacing: 8) {
             FlowLayout(spacing: 8, centered: true) {
+                // Copying plays the burst on the picture, as every other copy does.
+                ActionPill("Copy", systemImage: "doc.on.doc") { Task { await library.copy(image) } }
+                    .help("Copy the image (⌘C)")
                 ForEach(image.tags, id: \.self) { tag in
                     TagPill(tag: tag) { remove(tag) }
                         .transition(.scale(scale: 0.6).combined(with: .opacity))

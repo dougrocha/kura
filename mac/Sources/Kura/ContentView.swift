@@ -192,16 +192,17 @@ struct ImageRow: View {
             .clipShape(.rect(cornerRadius: 8))
             .burstOnCopy(image, cornerRadius: 8)
 
-            // Every row keeps its second line, so names sit at one height down the list.
+            // A row with no tags centres its name beside the thumbnail; the row keeps its height.
             VStack(alignment: .leading, spacing: 1) {
                 Text(image.name).lineLimit(1)
-                (subtitle ?? Text(verbatim: " "))
-                    .font(.subheadline)
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                    .lineLimit(1)
-                    .accessibilityHidden(subtitle == nil)
+                if let subtitle {
+                    subtitle
+                        .font(.subheadline)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .lineLimit(1)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .frame(height: 40)
         .accessibilityLabel(image.showsGIFBadge ? "\(image.name), GIF" : image.name)

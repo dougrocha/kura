@@ -110,9 +110,15 @@ struct DeviceProblemTests {
         let status = { try row($0).status(now: now) }
         #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Offline, synced "))
         #expect(try status(#""problem":"refused","last_error":"x","#) == "Not paired")
-        #expect(try status(#""problem":"diverged","last_error":"x","#) == "Needs repair")
+        #expect(try status(#""problem":"diverged","last_error":"x","#) == "Sync failed")
         #expect(try status(#""problem":"other","last_error":"x","#) == "Sync failed")
         #expect(try row("", trust: "[]").status(now: now) == "Not paired")
+    }
+
+    @Test func aDeviceThatRemovedThisOneIsNotPairedAndSaysSoInOneLine() throws {
+        let refused = try row(#""problem":"refused","last_error":"x","#)
+        #expect(refused.state == "Not paired" && refused.action == .pair)
+        #expect(refused.explanation == "pi removed this Mac.")
     }
 
     @Test func anOfflineDeviceThatNeverSyncedIsJustOffline() throws {

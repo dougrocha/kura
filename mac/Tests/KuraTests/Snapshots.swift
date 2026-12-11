@@ -124,11 +124,10 @@ struct Snapshots {
                              appearance: appearance, name: "mac-settings-devices-empty", title: "Devices")
             for (device, name) in [(Samples.devices[0], "synced"), (Samples.devices[1], "offline"), (Samples.devices[2], "refused"),
                                    (Samples.devices[4], "unpaired")] {
-                try await render(
-                    DeviceInfo(device: device, thisDevice: "Alex's MacBook Pro", pairAgain: {}, remove: {})
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .background(.regularMaterial),
-                    size: CGSize(width: 280, height: 300), appearance: appearance, name: "mac-device-popover-\(name)")
+                // At the size the popover takes: its content's.
+                try await render(DeviceInfo(device: device, pairAgain: {}, remove: {}).background(.regularMaterial),
+                                 size: CGSize(width: 280, height: 300), appearance: appearance,
+                                 name: "mac-device-popover-\(name)", fit: true)
             }
         }
     }
@@ -139,24 +138,28 @@ struct Snapshots {
         let model = DevicesModel(control: SyncControl(address: sample.server.control), thisDevice: Samples.thisDevice(tailscale: true),
                                  devices: Samples.devices)
         for appearance in Self.appearances {
-            try await render(PairingCodeSheet(model: model).frame(maxHeight: .infinity, alignment: .top).background(.regularMaterial), size: CGSize(width: 320, height: 470),
-                             appearance: appearance, name: "mac-add-device")
+            // At the size the sheet takes once its code has loaded.
+            try await render(PairingCodeSheet(model: model).background(.regularMaterial), size: CGSize(width: 320, height: 470),
+                             appearance: appearance, name: "mac-add-device", fit: true)
         }
     }
 
     private static let appearances = [NSAppearance.Name.darkAqua, .aqua]
 
-    private func render(_ view: some View, size: CGSize, appearance: NSAppearance.Name, name: String, title: String? = nil) async throws {
+    /// `fit` sizes the window to the view once it has loaded, as a sheet or popover is; `size` is then only the start.
+    private func render(_ view: some View, size: CGSize, appearance: NSAppearance.Name, name: String, title: String? = nil,
+                        fit: Bool = false) async throws {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: title == nil ? [.borderless] : [.titled, .closable, .resizable], backing: .buffered, defer: false)
         if let title { window.title = title }
         window.appearance = NSAppearance(named: appearance)
         window.backgroundColor = appearance == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.92, alpha: 1)
-        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        let host = NSHostingView(rootView: view.frame(width: fit ? nil : size.width, height: fit ? nil : size.height))
         if title != nil { window.setContentSize(size); window.center() }
         window.contentView = host
         if title != nil { NSApp.setActivationPolicy(.regular); NSApp.activate(); window.makeKeyAndOrderFront(nil) } else { window.orderFrontRegardless() }
         try await Task.sleep(for: .milliseconds(600))
+        if fit { window.setContentSize(host.fittingSize) }
         host.layoutSubtreeIfNeeded()
         if ProcessInfo.processInfo.environment["KURA_SCREEN"] != nil {
             let out = folder.appending(path: "screen-\(name)-\(appearance == .darkAqua ? "dark" : "light").png")
@@ -185,21 +188,24 @@ private final class SamplePage: LauncherPage {
     private let all: [LauncherItem]
 
     init(folder: URL) {
-        let names = ["cat typing", "this is fine", "distracted boyfriend", "cat stare", "galaxy brain",
-                     "drake no", "drake yes", "surprised pikachu", "cat vibing", "stonks", "doge", "big brain"]
+        // Named as the sample library names them, and shown as stored.
+        let names = ["Cat typing", "This is fine", "Distracted boyfriend", "Cat stare", "Galaxy brain",
+                     "Drake no", "Drake yes", "Surprised Pikachu", "Cat vibing", "Stonks", "Doge", "Big brain"]
         all = names.enumerated().map { offset, name in
-            LauncherItem(id: name, title: name, subtitle: nil, image: ThumbnailSource(hash: name, size: .grid, folder: nil, remote: Self.swatch(offset, in: folder)))
+            LauncherItem(id: name, title: name, subtitle: nil,
+                         image: ThumbnailSource(hash: name, size: .grid, folder: nil, remote: Self.swatch(offset, in: folder)),
+                         animated: name == "Cat typing")
         }
     }
 
-    var items: [LauncherItem] { query.isEmpty ? all : all.filter { $0.title.contains(query) } }
+    var items: [LauncherItem] { query.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(query) } }
     var emptyTitle: String { query.isEmpty ? "No Images Yet" : "No Matches" }
 
     func actions(for item: LauncherItem) -> [LauncherAction] {
         [
             LauncherAction(title: "Paste", systemImage: "doc.on.clipboard") { .close() },
-            LauncherAction(title: "Copy", systemImage: "doc.on.doc", shortcut: .command("c")) { .close() },
-            LauncherAction(title: "Show in Kura", systemImage: "macwindow", shortcut: .command("o")) { .close() },
+            LauncherAction(title: "Copy", systemImage: "doc.on.doc", shortcut: ImagesPage.copyShortcut) { .close() },
+            LauncherAction(title: "Show in Kura", systemImage: "macwindow", shortcut: ImagesPage.showShortcut) { .close() },
         ]
     }
 

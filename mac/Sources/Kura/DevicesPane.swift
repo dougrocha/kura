@@ -166,14 +166,14 @@ extension DeviceRow {
 
     var isPhone: Bool { symbol == "iphone" }
 
-    /// One rule for every surface (Mac row, Mac popover, iPhone row and page): a state has one wording,
-    /// one dot colour and at most one button that fixes it.
+    /// One rule for every surface (Mac row, Mac popover, iPhone row and page): four states, each with one
+    /// wording, one dot colour and at most one button that fixes it. Synced, Offline, Not paired (Pair) and
+    /// Sync failed (Try Again). A device that removed this one is simply not paired; its reason says why.
     var state: String {
         if !isSyncing { return "Not paired" }
         switch issue {
         case .refused: return "Not paired"
-        case .diverged: return "Needs repair"
-        case .other: return "Sync failed"
+        case .diverged, .other: return "Sync failed"
         case .offline: return "Offline"
         case nil: return lastSynced == nil ? "Not synced yet" : "Synced"
         }
@@ -186,12 +186,12 @@ extension DeviceRow {
         return issue == .offline ? "Offline, \(synced.lowercased())" : synced
     }
 
-    /// Why the device needs the owner, when the state alone doesn't say.
-    func explanation(thisDevice: String) -> String? {
+    /// Why the device needs the owner, in one line, when the state alone doesn't say.
+    var explanation: String? {
         guard isSyncing else { return nil }
         switch issue {
-        case .refused: return "\(name) removed \(thisDevice). Pair again to sync."
-        case .diverged: return "Both sides hold different edits. Run kura sync repair on your Linux device, then try again."
+        case .refused: return "\(name) removed \(DeviceWords.thisDevice)."
+        case .diverged: return "Both sides hold different edits. Run kura sync repair, then try again."
         case .other: return lastError
         case .offline, nil: return nil
         }
@@ -243,6 +243,11 @@ struct DeviceFact: Identifiable {
 
 enum DeviceWords {
     #if os(macOS)
+    static let thisDevice = "this Mac"
+    #else
+    static let thisDevice = "this iPhone"
+    #endif
+    #if os(macOS)
     static let removeButton = "Remove Device…"
     #else
     static let removeButton = "Remove Device"
@@ -288,13 +293,23 @@ struct ErrorLabel: View {
 /// Why syncing needs the owner, and the one button that fixes it. Offline is not a problem.
 struct DeviceProblem: View {
     let device: DeviceRow
-    let thisDevice: String
     let pair: () -> Void
     let tryAgain: () -> Void
 
+    init(device: DeviceRow, pair: @escaping () -> Void, tryAgain: @escaping () -> Void) {
+        self.device = device
+        self.pair = pair
+        self.tryAgain = tryAgain
+    }
+
+    /// The reason names this device by kind ("this iPhone"), so its name isn't needed.
+    init(device: DeviceRow, thisDevice _: String, pair: @escaping () -> Void, tryAgain: @escaping () -> Void) {
+        self.init(device: device, pair: pair, tryAgain: tryAgain)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let why = device.explanation(thisDevice: thisDevice) {
+            if let why = device.explanation {
                 Text(why).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let action = device.action {
@@ -448,7 +463,6 @@ struct AddRequest: Identifiable, Hashable {
 #if os(macOS)
 struct DeviceInfo: View {
     let device: DeviceRow
-    let thisDevice: String
     let pairAgain: () -> Void
     let remove: () -> Void
     var tryAgain: () -> Void = {}
@@ -458,7 +472,7 @@ struct DeviceInfo: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             DeviceLine(device: device) { EmptyView() }
-            if let why = device.explanation(thisDevice: thisDevice) ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
+            if let why = device.explanation ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
                 Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("Details", isExpanded: $showingDetails) {
@@ -484,6 +498,8 @@ struct DeviceInfo: View {
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
+        // As tall as what it holds, so the popover has no empty half.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -567,7 +583,7 @@ private struct DeviceRowView: View {
         .onTapGesture { showingInfo = true }
         .popover(isPresented: $showingInfo, arrowEdge: .trailing) {
             DeviceInfo(
-                device: device, thisDevice: model.thisDevice?.name ?? "this Mac",
+                device: device,
                 pairAgain: {
                     showingInfo = false
                     run(.pair)
