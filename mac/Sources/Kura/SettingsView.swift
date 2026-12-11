@@ -5,7 +5,6 @@ struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
     @State private var pane: Pane?
     @State private var needingAction = 0
-    /// `config` stands in for the server's, for screenshots.
     private let sample: KuraConfig?
 
     init(pane: Pane = .kura, config: KuraConfig? = nil) {
@@ -30,7 +29,7 @@ struct SettingsView: View {
     static let windowID = "settings"
     static let sidebarWidth: CGFloat = 215
     static let paneWidth: CGFloat = 560
-    /// The smallest window that still shows a whole row of every page.
+    static let paneMaxWidth: CGFloat = 680
     static let minimum = CGSize(width: 680, height: 460)
 
     var body: some View {
@@ -56,6 +55,8 @@ struct SettingsView: View {
             .toolbar(removing: .sidebarToggle)
         } detail: {
             detail(for: pane ?? .kura)
+                .frame(maxWidth: Self.paneMaxWidth)
+                .frame(maxWidth: .infinity)
                 .navigationTitle((pane ?? .kura).title)
         }
         .frame(
@@ -77,7 +78,6 @@ struct SettingsView: View {
         }
     }
 
-    /// The Devices badge: how many devices show a Pair or Try Again button.
     private func countDevices() async {
         guard let address = library.controlAddress else { return needingAction = 0 }
         let control = SyncControl(address: address)
@@ -90,7 +90,6 @@ struct SettingsView: View {
     }
 }
 
-/// The sidebar's first row: Kura's icon and name, and a second line only when the server isn't running.
 private struct SidebarStatus: View {
     @Environment(LibraryModel.self) private var library
 
@@ -109,7 +108,6 @@ private struct SidebarStatus: View {
 }
 
 extension LibraryModel {
-    /// "Starting" or "Stopped"; nil while the server runs.
     var serverProblem: String? {
         if error != nil { return "Stopped" }
         return isStarting ? "Starting" : nil
@@ -129,7 +127,6 @@ struct KuraDetail: View {
     }
 }
 
-/// The Kura page: the server, updates, the library, copying, and Tailscale.
 struct KuraPane: View {
     @Environment(LibraryModel.self) private var library
     @State private var model: DevicesModel?
@@ -144,7 +141,6 @@ struct KuraPane: View {
         self.polling = polling
     }
 
-    /// A build run from source has no updates to check.
     nonisolated static let hasUpdates = Bundle.main.infoDictionary?["CFBundleVersion"] != nil
 
     var body: some View {
@@ -213,7 +209,6 @@ struct KuraPane: View {
         }
     }
 
-    /// "13 images in ~/Pictures/kura".
     private func libraryLine(_ config: KuraConfig) -> String {
         let folder = tildePath(config.libraryFolder)
         return library.isStarting ? folder : "\(library.countLabel) in \(folder)"
@@ -231,7 +226,6 @@ struct KuraPane: View {
     }
 }
 
-/// Whether Kura is up to date, and how it updates. Only in builds that update.
 private struct UpdateCard: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Updater.self) private var updater
@@ -304,7 +298,6 @@ private struct ConfigErrorSection: View {
     }
 }
 
-/// Keeps the Settings window's size between launches and stops it shrinking below `minimum`.
 private struct ResizableWindow: NSViewRepresentable {
     let name: String
     let minimum: CGSize
@@ -333,7 +326,6 @@ extension LibraryModel {
     }
 }
 
-/// A title with a grey line under it, and its buttons centred on the right, as in System Settings.
 struct SettingRow<Controls: View>: View {
     let title: String
     let subtitle: String
@@ -362,7 +354,6 @@ struct SettingRow<Controls: View>: View {
     }
 }
 
-/// A section heading: bold, as in System Settings.
 struct SectionTitle: View {
     let title: String
 

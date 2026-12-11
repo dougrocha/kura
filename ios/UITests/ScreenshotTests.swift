@@ -1,9 +1,6 @@
 import XCTest
 import UIKit
 
-/// Walks the real app and saves a screenshot of each main screen as an attachment named for the
-/// screen. `scripts/screens.sh` runs it in light and dark, with an empty library and with a seeded one,
-/// and pulls the PNGs out of the result bundle.
 @MainActor
 final class ScreenshotTests: XCTestCase {
     private let app = XCUIApplication()
@@ -12,7 +9,6 @@ final class ScreenshotTests: XCTestCase {
         continueAfterFailure = true
         // The simulator shares the Mac's network: keep the app's sync server off the port a real Kura on this Mac uses.
         app.launchEnvironment["KURA_SYNC_BIND"] = "127.0.0.1:7893"
-        // Settings shows two paired devices, as the Mac screenshots do; there is no real peer to pair with here.
         if name.contains("testScreens") { app.launchEnvironment["KURA_SAMPLE_DEVICES"] = "1" }
         app.launch()
     }
@@ -34,7 +30,19 @@ final class ScreenshotTests: XCTestCase {
         element.tap()
     }
 
-    /// The newest picture, a GIF, first in the grid, found again each time because the grid redraws as thumbnails load.
+    private func chooseGrid(_ title: String) {
+        tap("Settings")
+        settle()
+        let grid = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Grid")).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 10), "no Grid picker")
+        if !grid.isHittable { app.swipeUp() }
+        grid.tap()
+        tap(title)
+        settle()
+        tap("Done")
+        settle(2)
+    }
+
     private var cell: XCUIElement { app.buttons["Dancing banana"].firstMatch }
 
     func testEmptyLibrary() {
@@ -44,7 +52,6 @@ final class ScreenshotTests: XCTestCase {
         shot("ios-library-empty")
     }
 
-    /// Turning the phone and back, twice, leaves the grid whole and tappable.
     func testRotation() {
         let first = app.scrollViews.firstMatch.buttons.firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 30), "the seeded library didn't show")
@@ -67,14 +74,10 @@ final class ScreenshotTests: XCTestCase {
         settle(4)
         shot("ios-library")
 
-        // The bar button switches to small tiles in four columns and back.
-        tap("Small Tiles")
-        settle(2)
+        chooseGrid("Small")
         shot("ios-library-small")
-        tap("Large Tiles")
-        settle(2)
+        chooseGrid("Large")
 
-        // One tap on a picture copies it: the clipboard holds an image and the notice says so.
         UIPasteboard.general.items = []
         cell.tap()
         let copied = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Copied")).firstMatch
@@ -82,8 +85,6 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(UIPasteboard.general.hasImages, "tapping a picture put no image on the clipboard")
         settle(3)
 
-        // Press and hold: the preview and its menu, then the editor from the menu.
-        // By position: the grid redraws while thumbnails load, and a query would lose the cell mid-press.
         let frame = cell.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).press(forDuration: 1.5)
         settle()

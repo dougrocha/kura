@@ -7,10 +7,9 @@ struct LibraryView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var showingSettings = false
     @State private var ratios: [String: CGFloat] = [:]
-    @AppStorage("libraryLayout") private var layout = GridLayout.large
+    @AppStorage(GridLayout.key) private var layout = GridLayout.large
     @State private var viewport = CGSize.zero
     @State private var editing: String?
-    /// One delete confirmation for the whole grid, not one per tile.
     @State private var deleting: KuraImage?
     @State private var position = ScrollPosition()
     @State private var scroll = ScrollOffset()
@@ -39,11 +38,11 @@ struct LibraryView: View {
                 .padding(.horizontal, Self.margin)
             }
             .scrollPosition($position)
+            .onChange(of: layout) { old, new in relayout(from: old, to: new) }
             .refreshable { await library.refresh() }
             .onScrollGeometryChange(for: CGSize.self, of: \.containerSize) { viewport = $1 }
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
                 scroll.offset = offset
-                // The grid is drawn again only when the scroll crosses a step, not on every frame.
                 let crossed = Int(offset / Self.step)
                 if crossed != step { step = crossed }
             }
@@ -59,8 +58,6 @@ struct LibraryView: View {
                 }
             }
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
-            // A bar, not an inset: the last row scrolls clear of it, and the grid fades to plain
-            // background under it, so the glass never takes on the colours of the tiles.
             .safeAreaBar(edge: .bottom, spacing: 8) { bottomBar }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .scrollDismissesKeyboard(.immediately)
@@ -90,30 +87,22 @@ struct LibraryView: View {
         Masonry(images: library.visibleImages, ratio: ratio, columns: layout.columns, width: viewport.width - 2 * Self.margin)
     }
 
-    /// The stretch of the grid that has tiles: the screen and half a screen either side.
     private var window: ClosedRange<CGFloat> {
         let top = CGFloat(step) * Self.step
         return (top - viewport.height / 2)...(top + viewport.height * 1.5 + Self.step)
     }
 
-    /// Switches layout with the picture at the top of the screen held where it is.
-    private func toggleLayout() {
-        let next = layout.other
+    private func relayout(from old: GridLayout, to new: GridLayout) {
         let offset = scroll.offset
         var target: CGFloat = 0
-        if offset > 0, let top = masonry(layout).tiles(in: offset...offset + 100).min(by: { $0.frame.minY < $1.frame.minY }),
-           let moved = masonry(next).tiles.first(where: { $0.image.hash == top.image.hash }) {
+        if offset > 0, let top = masonry(old).tiles(in: offset...offset + 100).min(by: { $0.frame.minY < $1.frame.minY }),
+           let moved = masonry(new).tiles.first(where: { $0.image.hash == top.image.hash }) {
             target = max(moved.frame.minY - (top.frame.minY - offset), 0)
         }
-        withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
-            layout = next
-            // The tiles of where the scroll lands, from the first frame.
-            step = Int(target / Self.step)
-            position.scrollTo(y: target)
-        }
+        step = Int(target / Self.step)
+        position.scrollTo(y: target)
     }
 
-    /// Settings, layout, search and add, as pieces of glass floating over the grid.
     private var bottomBar: some View {
         @Bindable var library = library
         return GlassEffectContainer(spacing: 12) {
@@ -124,13 +113,6 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Settings")
-
-                Button(action: toggleLayout) {
-                    Image(systemName: layout.other.symbol).barIcon()
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(layout.other.name)
 
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -164,6 +146,20 @@ struct LibraryView: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 4)
+        .background { Self.barFade }
+    }
+
+    private static var barFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Color(.systemBackground).opacity(0), location: 0),
+                .init(color: Color(.systemBackground).opacity(0.9), location: 0.5),
+                .init(color: Color(.systemBackground), location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom)
+        .padding(.top, -28)
+        .ignoresSafeArea(edges: .bottom)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder private var status: some View {
@@ -211,18 +207,16 @@ struct LibraryView: View {
     }
 }
 
-/// Large tiles in two columns, or small ones in four.
-private enum GridLayout: String {
+enum GridLayout: String, CaseIterable, Identifiable {
     case large, small
 
+    static let key = "libraryLayout"
+
+    var id: Self { self }
     var columns: Int { self == .large ? 2 : 4 }
-    var other: GridLayout { self == .large ? .small : .large }
-    /// The bar button shows the layout it switches to.
-    var symbol: String { self == .large ? "square.grid.2x2" : "square.grid.3x3" }
-    var name: String { self == .large ? "Large Tiles" : "Small Tiles" }
+    var title: String { self == .large ? "Large" : "Small" }
 }
 
-/// Where the grid is scrolled to, kept without drawing anything again.
 private final class ScrollOffset {
     var offset: CGFloat = 0
 }
@@ -236,9 +230,6 @@ private extension Image {
     }
 }
 
-/// Where every tile goes for a column count and width. Each picture goes at the foot of the shortest
-/// column. In two columns a wide one waits until the columns are about level, then spans both; in
-/// more it would dwarf its neighbours, so it takes a column like the rest.
 private struct Masonry {
     struct Placed {
         let image: KuraImage
@@ -291,7 +282,6 @@ private struct Masonry {
     }
 }
 
-/// A picture's grid thumbnail, filling the tile.
 private struct Tile: View {
     let source: ThumbnailSource?
     let measured: (CGFloat) -> Void
@@ -300,7 +290,6 @@ private struct Tile: View {
     init(source: ThumbnailSource?, measured: @escaping (CGFloat) -> Void) {
         self.source = source
         self.measured = measured
-        // A tile that scrolls back into the grid starts with its picture, so nothing flashes.
         _image = State(initialValue: source.flatMap { ThumbnailLoader.cached($0, maxPixel: $0.pixels) }.map { UIImage(cgImage: $0) })
     }
 
@@ -323,7 +312,6 @@ private struct EditedImage: Identifiable {
     let id: String
 }
 
-/// Equal when it shows the same picture at the same shape, so scrolling and moving a tile never redraw its insides.
 private struct GridCell: View, Equatable {
     nonisolated static func == (a: GridCell, b: GridCell) -> Bool { a.image == b.image && a.ratio == b.ratio }
 
@@ -390,7 +378,6 @@ private struct FullImage: View {
     }
 }
 
-/// A picture's thumbnail, fitted to the space it has.
 struct StillImage: View {
     let source: ThumbnailSource?
     @State private var loaded: CGImage?
@@ -416,7 +403,6 @@ struct StillImage: View {
     }
 }
 
-/// The picture as a file, fetched only when the share sheet asks for it.
 private struct SharedImage: Transferable {
     let client: KuraClient?
     let image: KuraImage
