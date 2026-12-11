@@ -285,8 +285,8 @@ private struct LauncherActionPanel: View {
         }
         .padding(6)
         .frame(width: ActionPanelPlacement.width)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.9), in: .rect(cornerRadius: 12))
-        .background(.thickMaterial, in: .rect(cornerRadius: 12))
+        .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
     }
 }
