@@ -4,6 +4,7 @@ struct LauncherView: View {
     static let size = CGSize(width: 720, height: 520)
     let launcher: Launcher
     @FocusState private var focused: Bool
+    @State private var panelSize = CGSize(width: 300, height: 120)
 
     /// How many match, only while a query narrows the list.
     private var countLabel: String {
@@ -62,12 +63,15 @@ struct LauncherView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .overlay(alignment: .bottomTrailing) {
-            if launcher.actionsOpen {
-                LauncherActionPanel(launcher: launcher)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 44)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+        .overlayPreferenceValue(HighlightedTile.self) { tile in
+            GeometryReader { proxy in
+                if launcher.actionsOpen {
+                    let place = ActionPanelPlacement(tile: tile.map { proxy[$0] }, panel: panelSize, in: proxy.size)
+                    LauncherActionPanel(launcher: launcher)
+                        .onGeometryChange(for: CGSize.self, of: \.size) { panelSize = $0 }
+                        .offset(x: place.origin.x, y: place.origin.y)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: place.anchor)))
+                }
             }
         }
         .animation(.snappy(duration: 0.15), value: launcher.actionsOpen)
@@ -169,6 +173,7 @@ private struct LauncherTile: View {
         VStack(spacing: 10) {
             Thumbnail(source: item.image, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
+                .anchorPreference(key: HighlightedTile.self, value: .bounds) { highlighted ? $0 : nil }
                 .animatedBadge(item.animated, inset: 6)
                 .overlay {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
@@ -183,6 +188,40 @@ private struct LauncherTile: View {
                 .lineLimit(1)
                 .foregroundStyle(highlighted ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
         }
+    }
+}
+
+/// Where the highlighted tile's picture is, so the actions open beside it.
+private struct HighlightedTile: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// The actions open beside the highlighted picture, top edges level, on its trailing side when they fit
+/// there and on its leading side otherwise. They are no taller than a picture, so they cover only
+/// neighbouring pictures, never a name. In a list, or with nothing highlighted, they sit over the footer's right end.
+struct ActionPanelPlacement {
+    let origin: CGPoint
+    let anchor: UnitPoint
+
+    static let gap: CGFloat = 8
+    static let margin: CGFloat = 12
+    static let footer: CGFloat = 36
+
+    init(tile: CGRect?, panel: CGSize, in bounds: CGSize) {
+        guard let tile else {
+            origin = CGPoint(x: bounds.width - panel.width - 16, y: bounds.height - Self.footer - 8 - panel.height)
+            anchor = .bottomTrailing
+            return
+        }
+        let trailing = tile.maxX + Self.gap
+        let fitsTrailing = trailing + panel.width <= bounds.width - Self.margin
+        let x = fitsTrailing ? trailing : max(Self.margin, tile.minX - Self.gap - panel.width)
+        let lowest = bounds.height - Self.footer - Self.margin - panel.height
+        origin = CGPoint(x: x, y: min(max(tile.minY, Self.margin), lowest))
+        anchor = fitsTrailing ? .topLeading : .topTrailing
     }
 }
 

@@ -39,25 +39,20 @@ struct TailscaleSection: View {
 
     private static let app = URL(string: "tailscale://")!
 
-    /// Where other devices reach this one: the tailnet address, with the sync port when known.
+    /// Where other devices reach this one: the tailnet address, with the sync port when known. The card
+    /// shows the address alone, as the iPhone does; Copy Address copies it with the port.
     private func syncAddress(_ address: String) -> String {
         model.thisDevice.map { "\(address):\($0.port)" } ?? address
     }
 
-    /// One line per state, and the one button that state needs. Pairing without a code is said once, on the
-    /// Mac's toggle; the iPhone can't ask Tailscale who a device is, so it says it still needs one.
+    /// One line per state, and the one button that state needs, then the caption the iPhone shows too.
     var body: some View {
         Section {
             HStack(spacing: 12) {
                 TailscaleIcon(size: RowIcon.side)
                 switch reading {
                 case .on(let address):
-                    // The iPhone row is too narrow for the port; Copy Address still copies it.
-                    #if os(macOS)
-                    titles("Tailscale", syncAddress(address), on: true)
-                    #else
                     titles("Tailscale", address, on: true)
-                    #endif
                     Spacer(minLength: 8)
                     CopyButton("Copy Address") { Pasteboard.copy(syncAddress(address)) }
                 case .off:
@@ -79,17 +74,12 @@ struct TailscaleSection: View {
             #endif
             #if os(macOS)
             if case .on = reading {
-                Toggle("Sync with Tailscale devices without a code", isOn: enabled)
+                Toggle("Pair computers on Tailscale without a code", isOn: enabled)
                 .disabled(model.thisDevice == nil)
             }
             #endif
         } footer: {
-            #if os(iOS)
-            if case .on = reading { Text("Pairing still needs a code.") }
-            #else
-            // The toggle covers Macs and Linux devices; this ends the contradiction with the iPhone's card.
-            if case .on = reading { Text("iPhones still pair with a code once.") }
-            #endif
+            Text(TailscaleWords.caption)
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
@@ -153,6 +143,11 @@ struct TailscaleSection: View {
         openURL(URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!)
     }
     #endif
+}
+
+/// Tailscale's words, the same on the Mac and the iPhone.
+enum TailscaleWords {
+    static let caption = "Pairs with a code once, then syncs anywhere."
 }
 
 enum Tailnet {

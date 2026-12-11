@@ -75,4 +75,12 @@ struct KeybindingsTests {
     @Test func carbonModifiersMatchTheFlags() {
         #expect(KeyCommand.quickPick.defaultCombo.carbonModifiers == UInt32(controlKey | optionKey))
     }
+
+    /// The app's commands and Quick Pick's keys, written as the glyphs each shows: no two alike.
+    @Test func noTwoDefaultShortcutsCollide() {
+        let labels = KeyCommand.allCases.map(\.defaultCombo.label) + ImagesPage.shortcuts.map(\.label)
+        let repeated = Dictionary(grouping: labels, by: { $0 }).filter { $0.value.count > 1 }.keys
+        #expect(repeated.isEmpty, "Used twice: \(repeated.sorted())")
+        #expect(ImagesPage.showShortcut.label != KeyCommand.addImages.defaultCombo.label)
+    }
 }

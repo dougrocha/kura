@@ -5,6 +5,11 @@ import Observation
 @Observable
 final class ImagesPage: LauncherPage {
     static let limit = 60
+    static let copyShortcut = LauncherShortcut.command("c")
+    /// Not ⌘O, which is Add Images in the app.
+    static let showShortcut = LauncherShortcut.command("o", shift: true)
+    /// Every key Quick Pick answers to over its images.
+    static let shortcuts: [LauncherShortcut] = [.primary, .secondary, .actions, copyShortcut, showShortcut]
 
     let title = "Images"
     let placeholder = "Search Images"
@@ -60,11 +65,11 @@ final class ImagesPage: LauncherPage {
                 try await self.copy(image)
                 return .close(then: { Paster.paste() })
             },
-            LauncherAction(title: "Copy", systemImage: "doc.on.doc", shortcut: .command("c")) {
+            LauncherAction(title: "Copy", systemImage: "doc.on.doc", shortcut: Self.copyShortcut) {
                 try await self.copy(image)
                 return .close()
             },
-            LauncherAction(title: "Show in Kura", systemImage: "macwindow", shortcut: .command("o")) {
+            LauncherAction(title: "Show in Kura", systemImage: "macwindow", shortcut: Self.showShortcut) {
                 self.library.searchText = ""
                 self.library.selection = image.id
                 NSApp.activate()
