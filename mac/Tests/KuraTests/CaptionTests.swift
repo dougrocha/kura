@@ -16,26 +16,6 @@ private func ocr(_ text: String = "x", engine: String = Captioner.engine) -> Kur
     KuraCaption(text: text, source: "ocr", engine: engine)
 }
 
-private func manual(_ text: String = "x") -> KuraCaption {
-    KuraCaption(text: text, source: "manual", engine: nil)
-}
-
-struct NeedsReadingTests {
-    @Test func truthTable() {
-        let engine = "vision:2"
-        func needs(_ caption: KuraCaption?) -> Bool {
-            CaptionQueue.needsReading(image("a", caption: caption), engine: engine)
-        }
-        #expect(needs(nil))
-        #expect(needs(ocr("text", engine: "vision:0")))
-        #expect(needs(ocr("", engine: "vision:0")))
-        #expect(!needs(ocr("text", engine: engine)))
-        #expect(!needs(ocr("", engine: engine)))
-        #expect(!needs(manual("text")))
-        #expect(!needs(manual("")))
-    }
-}
-
 private actor FakeBackend: CaptionBackend {
     struct Write: Equatable {
         let hash: String
@@ -72,12 +52,39 @@ struct CaptionQueueTests {
         CaptionQueue(read: { data in "text of \(String(decoding: data, as: UTF8.self))" })
     }
 
-    @Test func anUnreachableServerStopsThePassAndTheNextReloadResumes() async {
+    @Test func nothingIsReadUntilAnImageIsScanned() async {
+        let backend = FakeBackend()
+        let queue = queue()
+        queue.reconcile([image("a"), image("b", caption: ocr("old", engine: "vision:0"))], backend: backend)
+        await queue.idle()
+        #expect(await backend.fileCalls.isEmpty)
+        queue.scan("b")
+        await queue.idle()
+        #expect(await backend.writes == [.init(hash: "b", source: .ocr, text: "text of b", engine: Captioner.engine)])
+    }
+
+    @Test func anImageIsReadOncePerScan() async {
+        let backend = FakeBackend()
+        let queue = queue()
+        queue.reconcile([image("a")], backend: backend)
+        queue.scan("a")
+        await queue.idle()
+        queue.reconcile([image("a", caption: ocr())], backend: backend)
+        await queue.idle()
+        #expect(await backend.writes.count == 1)
+        queue.scan("a")
+        await queue.idle()
+        #expect(await backend.writes.count == 2)
+    }
+
+    @Test func anUnreachableServerStopsTheScanAndTheNextReloadResumes() async {
         let backend = FakeBackend()
         await backend.set(unreachable: ["a"])
         let queue = queue()
         let images = [image("a"), image("b")]
         queue.reconcile(images, backend: backend)
+        queue.scan("a")
+        queue.scan("b")
         await queue.idle()
         #expect(await backend.writes.isEmpty)
         #expect(await backend.fileCalls == ["a"])
@@ -91,11 +98,12 @@ struct CaptionQueueTests {
         let backend = FakeBackend()
         await backend.set(forgetful: true)
         let queue = queue()
+        queue.scan("a")
         for _ in 0..<6 {
             queue.reconcile([image("a")], backend: backend)
             await queue.idle()
         }
-        #expect(await backend.writes.count == CaptionQueue.maxAttempts)
+        #expect(await backend.writes.count == 1)
     }
 }
 

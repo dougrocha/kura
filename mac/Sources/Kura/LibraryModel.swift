@@ -2,6 +2,7 @@
 import AppKit
 #endif
 import Foundation
+import UniformTypeIdentifiers
 import Observation
 
 @MainActor
@@ -17,7 +18,6 @@ final class LibraryModel {
     }
     private(set) var visibleImages: [KuraImage] = []
     private(set) var snippets: [KuraImage.ID: Snippet] = [:]
-    private(set) var unreadCount = 0
     private(set) var searchError: String?
     var isSearching = false
     private(set) var searchRequests = 0
@@ -81,7 +81,6 @@ final class LibraryModel {
             searches.cancel()
             hitOrder = nil
             snippets = [:]
-            unreadCount = 0
             searchError = nil
         } else if let client {
             searches.start(query) { try await client.search($0) }
@@ -94,7 +93,6 @@ final class LibraryModel {
         case .success(let response):
             hitOrder = response.hits.map(\.hash)
             snippets = response.snippets
-            unreadCount = response.unread
             searchError = nil
             rebuildVisible()
         case .failure(let error):
@@ -185,18 +183,34 @@ final class LibraryModel {
         await edit { try await $0.setCaption(image.hash, source: .manual, text: text) }
     }
 
-    func useReadText(_ image: KuraImage) async -> EditFailure? {
-        let failure = await edit { try await $0.clearCaption(image.hash, source: .manual) }
-        captions.forget(image.hash)
-        captions.reconcile(images, backend: client)
-        return failure
+    func dragItem(_ image: KuraImage) -> NSItemProvider {
+        let type = image.mimeType.flatMap { UTType(mimeType: $0) } ?? .image
+        let provider = NSItemProvider()
+        provider.suggestedName = type.preferredFilenameExtension.map { "\(image.name).\($0)" } ?? image.name
+        let client = client
+        provider.registerDataRepresentation(for: type, visibility: .all) { done in
+            nonisolated(unsafe) let done = done
+            Task {
+                guard let client else { return done(nil, URLError(.cannotConnectToHost)) }
+                do { done(try await client.file(image), nil) } catch { done(nil, error) }
+            }
+            return nil
+        }
+        return provider
     }
 
-    func readTextAgain(_ image: KuraImage) async -> EditFailure? {
-        captions.forget(image.hash)
-        let failure = await edit { try await $0.clearCaption(image.hash, source: .ocr) }
-        captions.reconcile(images, backend: client)
-        return failure
+    func scanForText(_ image: KuraImage) async -> EditFailure? {
+        if image.caption?.isManual == true,
+            let failure = await edit({ try await $0.clearCaption(image.hash, source: .manual) })
+        {
+            return failure
+        }
+        captions.scan(image.hash)
+        return nil
+    }
+
+    func removeText(_ image: KuraImage) async -> EditFailure? {
+        await setCaption(image, to: "")
     }
 
     private func edit(_ operation: (KuraClient) async throws -> KuraImage) async -> EditFailure? {

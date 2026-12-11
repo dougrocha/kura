@@ -177,11 +177,11 @@ struct CaptionSection: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 content
                 Menu {
-                    Button("Edit Text…") { editing = true }
-                    if image.caption?.isManual == true {
-                        Button("Use Read Text") { run { await library.useReadText(image) } }
-                    } else if image.caption != nil {
-                        Button("Read Text Again") { run { await library.readTextAgain(image) } }
+                    Button(hasText ? "Edit Text…" : "Add Text…") { editing = true }
+                    Button(hasText ? "Scan Again" : "Scan for Text") { run { await library.scanForText(image) } }
+                        .disabled(scanning)
+                    if hasText {
+                        Button("Remove Text", role: .destructive) { run { await library.removeText(image) } }
                     }
                 } label: {
                     Image(systemName: "text.viewfinder")
@@ -200,24 +200,26 @@ struct CaptionSection: View {
         .sheet(isPresented: $editing) { CaptionEditSheet(image: image) }
     }
 
+    private var hasText: Bool { !(image.caption?.text.isEmpty ?? true) }
+    private var scanning: Bool { library.captions.isScanning(image.hash) }
+
     @ViewBuilder private var content: some View {
-        if let caption = image.caption {
-            if caption.text.isEmpty {
-                Text(caption.isManual ? "Marked as having no text" : "No text found")
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    Text(caption.text)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity, maxHeight: 72)
-                .help(caption.isManual ? "Edited by you" : "Read from the image")
+        if scanning {
+            Text("Scanning for text…").foregroundStyle(.secondary)
+        } else if let caption = image.caption, !caption.text.isEmpty {
+            ScrollView {
+                Text(caption.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: 72)
+            .help(caption.isManual ? "Edited by you" : "Read from the image")
+            .onTapGesture(count: 2) { editing = true }
         } else {
-            Text(library.captions.progress != nil ? "Reading text…" : "Text not read yet")
-                .foregroundStyle(.secondary)
+            Button("Scan for Text") { run { await library.scanForText(image) } }
+                .buttonStyle(.link)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

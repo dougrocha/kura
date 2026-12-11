@@ -13,6 +13,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(library.visibleImages, selection: $library.selection) { image in
                 ImageRow(image: image)
+                    .onDrag { library.dragItem(image) }
             }
             // Act on the rows SwiftUI passes: a right-clicked row needn't be selected.
             .contextMenu(forSelectionType: KuraImage.ID.self) { ids in
@@ -153,8 +154,7 @@ struct ContentView: View {
         }
         let total = library.images.count
         let shown = library.visibleImages.count
-        var count = library.searchText.isEmpty ? "\(total) images" : "\(shown) of \(total) images"
-        if !library.searchText.isEmpty && library.unreadCount > 0 { count += " · \(library.unreadCount) not read yet" }
+        let count = library.searchText.isEmpty ? "\(total) images" : "\(shown) of \(total) images"
         return library.isLive ? "\(count) · Live" : count
     }
 

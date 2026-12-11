@@ -36,7 +36,6 @@ struct SearchResponse: Decodable, Equatable, Sendable {
     let seq: UInt64
     let hits: [SearchHit]
     let images: Int
-    let unread: Int
 
     var snippets: [String: Snippet] {
         Dictionary(hits.compactMap { hit in hit.snippet.map { (hit.hash, $0) } }) { first, _ in first }
