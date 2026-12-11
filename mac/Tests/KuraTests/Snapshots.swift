@@ -69,6 +69,9 @@ struct Snapshots {
                              name: "mac-main-wide", title: "Kura")
             try await render(sample.window(ImageDetail(image: sample.images[3], renaming: true)), size: CGSize(width: 640, height: 560),
                              appearance: appearance, name: "mac-detail-rename")
+            // The copy burst held mid-play, on the list thumbnail and the picture, to check its shape.
+            try await render(sample.window(ContentView().environment(\.copyBurstFrozenAt, 0.4)),
+                             size: CGSize(width: 960, height: 620), appearance: appearance, name: "mac-copy-burst-picture", title: "Kura")
             library.searchText = "brain"
             try await render(sample.window(ContentView()), size: CGSize(width: 960, height: 620), appearance: appearance,
                              name: "mac-main-search", title: "Kura")
@@ -90,6 +93,7 @@ struct Snapshots {
         let sample = try await SampleLibrary(in: folder)
         defer { sample.close() }
         let control = SyncControl(address: sample.server.control)
+        sample.library.serverStartedAt = .now.addingTimeInterval(-2 * 3600)
         func model(_ devices: [DeviceRow], tailscale: Bool) -> DevicesModel {
             DevicesModel(control: control, thisDevice: Samples.thisDevice(tailscale: tailscale), devices: devices)
         }
@@ -112,12 +116,17 @@ struct Snapshots {
                                  size: CGSize(width: SettingsView.paneWidth, height: 600),
                                  appearance: appearance, name: name, title: "Kura")
             }
+            try await render(sample.window(KuraPane(model: model(Samples.devices, tailscale: true), config: Samples.config, polling: false)
+                                .environment(\.copyBurstFrozenAt, 0.4)),
+                             size: CGSize(width: SettingsView.paneWidth, height: 600),
+                             appearance: appearance, name: "mac-copy-burst-address", title: "Kura")
             try await render(DevicesPane(model: model([], tailscale: true), polling: false), size: size,
                              appearance: appearance, name: "mac-settings-devices-empty", title: "Devices")
             for (device, name) in [(Samples.devices[0], "synced"), (Samples.devices[1], "offline"), (Samples.devices[2], "refused"),
                                    (Samples.devices[4], "unpaired")] {
                 try await render(
                     DeviceInfo(device: device, thisDevice: "Alex's MacBook Pro", pairAgain: {}, remove: {})
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .background(.regularMaterial),
                     size: CGSize(width: 280, height: 300), appearance: appearance, name: "mac-device-popover-\(name)")
             }
@@ -130,7 +139,7 @@ struct Snapshots {
         let model = DevicesModel(control: SyncControl(address: sample.server.control), thisDevice: Samples.thisDevice(tailscale: true),
                                  devices: Samples.devices)
         for appearance in Self.appearances {
-            try await render(PairingCodeSheet(model: model).background(.regularMaterial), size: CGSize(width: 320, height: 470),
+            try await render(PairingCodeSheet(model: model).frame(maxHeight: .infinity, alignment: .top).background(.regularMaterial), size: CGSize(width: 320, height: 470),
                              appearance: appearance, name: "mac-add-device")
         }
     }

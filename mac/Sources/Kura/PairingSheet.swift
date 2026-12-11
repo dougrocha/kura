@@ -83,19 +83,18 @@ struct PairingCodeSheet: View {
                 }
                 if !expired {
                     Text(code.code.chunked)
-                        .font(.largeTitle.monospaced().weight(.semibold))
+                        .font(.largeTitle.weight(.semibold))
+                        .monospacedDigit()
                         .textSelection(.enabled)
-                    // Typing the code by hand also needs this Mac's address.
-                    if let address = code.link?.address {
-                        Text("Or enter \(address) and this code")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
                 }
-                Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
+                // One small footer for typing it by hand: the address, and how long the code lasts.
+                Text(footer(code, expired: expired))
+                    .font(.footnote)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         } else if let failure {
             ErrorLabel(message: failure)
@@ -105,9 +104,16 @@ struct PairingCodeSheet: View {
         }
     }
 
+    private func footer(_ code: PairingCode, expired: Bool) -> String {
+        if expired { return "Code expired" }
+        let left = Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond))
+        guard let address = code.link?.address else { return "Expires in \(left)" }
+        return "By hand, enter \(address) and this code.\nExpires in \(left)."
+    }
+
     private var renew: some View {
         Button("New Code", systemImage: "arrow.clockwise") { issue += 1 }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.borderedProminent)
     }
 
     private func start() async {
@@ -233,6 +239,7 @@ private struct CodeEntry: View {
                 Button("Show Code", action: back)
                     .keyboardShortcut(.cancelAction)
                 Button("Pair", action: pair)
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ready || working)
             }

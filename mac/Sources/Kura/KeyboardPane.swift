@@ -34,23 +34,19 @@ struct KeyboardPane: View {
             } header: {
                 SectionTitle("App")
             } footer: {
-                Text("Click a shortcut, then press keys. Right-click to reset.")
-            }
-        }
-        .formStyle(.grouped)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu("More", systemImage: "ellipsis") {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Click a shortcut, then press keys. Right-click to reset.")
+                    Spacer(minLength: 12)
                     Button("Restore Defaults") {
                         keys.resetAll()
                         keys.quickPickEnabled = true
                     }
+                    .buttonStyle(.bordered)
                     .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault) && keys.quickPickEnabled)
                 }
-                .menuIndicator(.hidden)
-                .help("More")
             }
         }
+        .formStyle(.grouped)
         .alert(
             "Shortcut in Use",
             isPresented: Binding(get: { conflict != nil }, set: { if !$0 { conflict = nil } }),
@@ -134,7 +130,7 @@ private struct ShortcutRecorder: View {
     @State private var hovering = false
 
     /// Every shortcut sits in a field of the same width, so all rows end on one edge.
-    private static let width: CGFloat = 160
+    private static let width: CGFloat = 120
     private static let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
     var body: some View {

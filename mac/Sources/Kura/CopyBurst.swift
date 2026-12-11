@@ -1,16 +1,25 @@
 import SwiftUI
 
 extension View {
-    func copyBurst(_ trigger: Int, color: Color = .primary) -> some View {
-        modifier(CopyBurst(trigger: trigger, color: color))
+    /// Plays the copy burst over this view, clipped to `shape`: the shape the view is drawn in, so the
+    /// burst never spills past it. Buttons are capsules; pass the corner radius of a picture or tile.
+    func copyBurst(_ trigger: Int, in shape: some Shape = Capsule(), color: Color = .primary) -> some View {
+        modifier(CopyBurst(trigger: trigger, shape: AnyShape(shape), color: color))
     }
+}
+
+extension EnvironmentValues {
+    /// Holds every burst still at this progress (0 to 1), for screenshots.
+    @Entry var copyBurstFrozenAt: Double?
 }
 
 private struct CopyBurst: ViewModifier {
     let trigger: Int
+    let shape: AnyShape
     let color: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.copyBurstFrozenAt) private var frozen
     @State private var start: Date?
 
     private static let cell: CGFloat = 12
@@ -22,13 +31,18 @@ private struct CopyBurst: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if let start {
+                if let frozen {
+                    Canvas { context, size in draw(&context, size: size, progress: frozen) }
+                        .clipShape(shape)
+                        .allowsHitTesting(false)
+                } else if let start {
                     TimelineView(.animation) { timeline in
                         let progress = min(max(timeline.date.timeIntervalSince(start) / duration, 0), 1)
                         Canvas { context, size in
                             draw(&context, size: size, progress: progress)
                         }
                     }
+                    .clipShape(shape)
                     .allowsHitTesting(false)
                     .task(id: start) {
                         try? await Task.sleep(for: .seconds(duration))

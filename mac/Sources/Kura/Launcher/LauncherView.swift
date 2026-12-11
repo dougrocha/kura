@@ -7,8 +7,9 @@ struct LauncherView: View {
 
     /// How many match, only while a query narrows the list.
     private var countLabel: String {
-        guard !launcher.query.isEmpty else { return "" }
         let count = launcher.page.items.count
+        // "No Matches" in the middle already says none.
+        guard !launcher.query.isEmpty, count > 0 else { return "" }
         let noun = launcher.page.title.lowercased()
         return "\(count) \(count == 1 && noun.hasSuffix("s") ? String(noun.dropLast()) : noun)"
     }
@@ -115,13 +116,14 @@ private struct LauncherResults: View {
                             }
                         }
                         .padding(12)
+                        .padding(.bottom, 12)
                     }
                 }
-                // The last row fades into the footer instead of being cut by it.
+                // The last row fades softly into the footer instead of being cut by it.
                 .mask {
                     VStack(spacing: 0) {
                         Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 12)
+                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 28)
                     }
                 }
                 .onChange(of: launcher.highlighted) {
@@ -175,11 +177,11 @@ private struct LauncherTile: View {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.accentColor, lineWidth: highlighted ? 2 : 0)
                 }
+            // One weight for every name; only the colour marks the highlighted one.
             Text(item.title)
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .lineLimit(1)
-                .fontWeight(highlighted ? .semibold : .regular)
-                .foregroundStyle(Color(nsColor: .labelColor).opacity(highlighted ? 1 : 0.8))
+                .foregroundStyle(highlighted ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
         }
     }
 }
@@ -239,15 +241,6 @@ private struct LauncherActionPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let current = launcher.current {
-                Text(current.title)
-                    .font(.caption)
-                    .foregroundStyle(hintColor)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
-                    .padding(.bottom, 4)
-            }
             ForEach(Array(launcher.actions.enumerated()), id: \.element.id) { offset, action in
                 let highlighted = offset == launcher.actionHighlighted
                 HStack(spacing: 10) {

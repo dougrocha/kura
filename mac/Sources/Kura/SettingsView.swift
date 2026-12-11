@@ -149,7 +149,7 @@ struct KuraPane: View {
         Form {
             Section {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    SettingRow("Kura Server", running(now: context.date)) {
+                    SettingRow("Server", running(now: context.date)) {
                         Button("Restart…") { restarting = true }
                     }
                 }
@@ -184,6 +184,7 @@ struct KuraPane: View {
             if let model { TailscaleSection(model: model) }
         }
         .formStyle(.grouped)
+        .buttonStyle(.bordered)
         .confirmationDialog("Restart Kura Server?", isPresented: $restarting) {
             Button("Restart") { Task { await library.restartServer() } }
         } message: {
@@ -199,12 +200,13 @@ struct KuraPane: View {
     }
 
     private func running(now: Date) -> String {
+        // The sidebar already says Running; this line says for how long.
         if library.error != nil { return "Stopped" }
-        if library.isStarting { return "Starting" }
-        guard let started = library.serverStartedAt else { return "Running" }
+        if library.isStarting { return "Starting…" }
+        guard let started = library.serverStartedAt else { return "Running on this Mac" }
         let minutes = Int(now.timeIntervalSince(started) / 60)
         return switch minutes {
-        case ..<1: "Running"
+        case ..<1: "Just started"
         case ..<60: "Running for \(minutes) min"
         case ..<1440: "Running for \(minutes / 60) hr"
         case ..<2880: "Running for 1 day"
@@ -257,7 +259,7 @@ private struct UpdateCard: View {
                 }
                 Spacer()
                 if updater.phase.needsYou {
-                    Button("Install") { updater.relaunch() }.buttonStyle(.borderedProminent)
+                    Button("Install") { updater.relaunch() }
                 } else {
                     Button("Check Now") { updater.checkForUpdates() }
                 }
