@@ -74,6 +74,10 @@ impl Notifier {
         Self { tx: watch::Sender::new(0) }
     }
 
+    pub(crate) fn subscribe(&self) -> watch::Receiver<u64> {
+        self.tx.subscribe()
+    }
+
     pub(crate) fn notify(&self) {
         self.tx.send_modify(|n| *n = n.wrapping_add(1));
     }
