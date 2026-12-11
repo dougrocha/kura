@@ -91,19 +91,19 @@ enum Samples {
     }
 
     static let devices = [
-        device("Alex's iPhone", address: "100.64.0.12:7890", synced: 40, trust: ["tailnet", "code"]),
-        device("Studio Mac", address: "192.168.1.40:7890", synced: 3 * 86400 + 600, trust: ["code"], problem: "offline",
+        device("Alex's iPhone", address: "100.64.0.12:7879", synced: 40, trust: ["tailnet", "code"]),
+        device("Studio Mac", address: "192.168.1.40:7879", synced: 3 * 86400 + 600, trust: ["code"], problem: "offline",
                error: "connection refused"),
-        device("Alex's iPad", address: "100.64.0.31:7890", synced: 86400, trust: ["code"], problem: "refused"),
-        device("home-server", address: "192.168.1.7:7890", synced: 7200, trust: ["code"], problem: "diverged"),
-        device("Old Laptop", address: "192.168.1.52:7890", synced: nil, trust: []),
+        device("Alex's iPad", address: "100.64.0.31:7879", synced: 86400, trust: ["code"], problem: "refused"),
+        device("home-server", address: "192.168.1.7:7879", synced: 7200, trust: ["code"], problem: "diverged"),
+        device("Old Laptop", address: "192.168.1.52:7879", synced: nil, trust: []),
     ]
 
     static func thisDevice(tailscale: Bool) -> ThisDevice {
         let state = tailscale
             ? #"{"enabled": true, "login": "alex@example.com", "address": "alexs-macbook-pro.tail1234.ts.net"}"#
             : #"{"enabled": false, "off": "Tailscale isn't running. Open it and sign in."}"#
-        let json = #"{"name": "Alex's MacBook Pro", "fingerprint": "\#(hash("me"))", "short": "\#(short(hash("me")))", "port": 7890, "tailscale": \#(state)}"#
+        let json = #"{"name": "Alex's MacBook Pro", "fingerprint": "\#(hash("me"))", "short": "\#(short(hash("me")))", "port": 7879, "tailscale": \#(state)}"#
         return try! KuraClient.decoder.decode(ThisDevice.self, from: Data(json.utf8))
     }
 
