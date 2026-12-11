@@ -19,7 +19,7 @@ struct TailscaleSection: View {
     #endif
 
     private enum Reading {
-        case on(account: String?, address: String)
+        case on(address: String)
         case off
         case notInstalled
         case checking
@@ -28,44 +28,70 @@ struct TailscaleSection: View {
     private var reading: Reading {
         #if os(macOS)
         switch model.thisDevice?.tailscale.state {
-        case .signedIn(let account): .on(account: account.login, address: Tailnet.current() ?? account.address)
+        case .signedIn(let account): .on(address: Tailnet.current() ?? account.address)
         case .off(let why): why.contains("isn't installed") ? .notInstalled : .off
         case nil: .checking
         }
         #else
-        if let address { return .on(account: nil, address: address) }
+        if let address { return .on(address: address) }
         return UIApplication.shared.canOpenURL(Self.app) ? .off : .notInstalled
         #endif
     }
 
     private static let app = URL(string: "tailscale://")!
 
+    /// Where other devices reach this one: the tailnet address, with the sync port when known.
+    private func syncAddress(_ address: String) -> String {
+        model.thisDevice.map { "\(address):\($0.port)" } ?? address
+    }
+
+    /// One line per state, and the one button that state needs. Pairing without a code is said once, on the
+    /// Mac's toggle; the iPhone can't ask Tailscale who a device is, so it says it still needs one.
     var body: some View {
         Section {
-            HStack {
-                row
-                Spacer(minLength: 8)
-                trailing
+            HStack(spacing: 12) {
+                TailscaleIcon(size: RowIcon.side)
+                switch reading {
+                case .on(let address):
+                    // The iPhone row is too narrow for the port; Copy Address still copies it.
+                    #if os(macOS)
+                    titles("Tailscale", syncAddress(address), on: true)
+                    #else
+                    titles("Tailscale", address, on: true)
+                    #endif
+                    Spacer(minLength: 8)
+                    Button("Copy Address") {
+                        Pasteboard.copy(syncAddress(address))
+                        copies += 1
+                    }
+                    .fixedSize()
+                    .copyBurst(copies)
+                case .off:
+                    titles("Tailscale is off")
+                    Spacer(minLength: 8)
+                    Button("Open Tailscale", action: openTailscale).fixedSize()
+                case .notInstalled:
+                    titles("Tailscale isn't installed")
+                    Spacer(minLength: 8)
+                    Button("Get Tailscale", action: getTailscale).fixedSize()
+                case .checking:
+                    titles("Tailscale", "Checking…")
+                    Spacer(minLength: 8)
+                }
             }
-            #if os(macOS)
-            if case .on(_, let address) = reading, let port = model.thisDevice?.port {
-                SyncAddressRow(address: "\(address):\(port)")
-            }
-            Toggle(isOn: enabled) {
-                Text("Sync with Tailscale devices")
-                Text("Devices on your Tailscale sync without a code.")
-            }
-            .disabled(model.thisDevice == nil)
+            #if os(iOS)
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             #endif
-        } header: {
             #if os(macOS)
-            SectionTitle("Tailscale")
-            #else
-            Text("Tailscale")
+            if case .on = reading {
+                Toggle("Sync with Tailscale devices without a code", isOn: enabled)
+                .disabled(model.thisDevice == nil)
+            }
             #endif
         } footer: {
             #if os(iOS)
-            Text("Syncs away from home. Pairing still needs a code.")
+            if case .on = reading { Text("Pairing still needs a code.") }
             #endif
         }
         #if os(iOS)
@@ -75,34 +101,20 @@ struct TailscaleSection: View {
         #endif
     }
 
-    @ViewBuilder private var row: some View {
-        switch reading {
-        case .on(let account, let address):
-            Button {
-                Pasteboard.copy(address)
-                copies += 1
-            } label: {
-                label("Signed in to Tailscale", account.map { "Signed in as \($0)" } ?? address, .green)
+    private func titles(_ title: String, _ subtitle: String? = nil, on: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+            if let subtitle {
+                HStack(spacing: 5) {
+                    if on { StatusDot(tone: .green) }
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                }
+                .font(.subheadline)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Copies the address")
-            .contextMenu { Button("Copy Address") { Pasteboard.copy(address) } }
-            .copyBurst(copies)
-        case .off: label("Tailscale is off", "Open it to sync away from home", .grey)
-        case .notInstalled: label("Tailscale isn't installed", "Get it to sync away from home", .grey)
-        case .checking: label("Tailscale", "Checking…", .grey)
-        }
-    }
-
-    private func label(_ title: String, _ subtitle: String, _ tone: StatusDot.Tone) -> some View {
-        RowLabel(title: title, subtitle: subtitle, tone: tone, prominent: true) { TailscaleIcon(size: RowIcon.side) }
-    }
-
-    @ViewBuilder private var trailing: some View {
-        switch reading {
-        case .on, .off: Button("Open Tailscale", action: openTailscale)
-        case .notInstalled: Button("Get Tailscale", action: getTailscale)
-        case .checking: EmptyView()
         }
     }
 
@@ -145,29 +157,6 @@ struct TailscaleSection: View {
     }
     #endif
 }
-
-#if os(macOS)
-/// Where other devices reach this Mac over Tailscale, with a button that copies it.
-private struct SyncAddressRow: View {
-    let address: String
-    @State private var copies = 0
-
-    var body: some View {
-        LabeledContent {
-            Button("Copy", systemImage: "doc.on.doc") {
-                Pasteboard.copy(address)
-                copies += 1
-            }
-            .labelStyle(.iconOnly)
-            .help("Copy the address")
-            .copyBurst(copies)
-        } label: {
-            Text("Sync address")
-            Text(address).textSelection(.enabled)
-        }
-    }
-}
-#endif
 
 enum Tailnet {
     static func current() -> String? {

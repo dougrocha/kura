@@ -26,12 +26,13 @@ struct AddDeviceView: View {
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
     // The iPhone can't ask Tailscale who a device is, so it always pairs by code.
-    private var ready: Bool { !target.isEmpty && code.count == 6 && !pairing }
+    private var filled: Bool { !target.isEmpty && code.count == 6 }
+    private var ready: Bool { filled && !pairing }
     private var scanning: Bool { access.canScan && !typing }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
+            VStack(spacing: 16) {
                 if scanning { scanner } else { fields }
             }
             .padding(.horizontal, 20)
@@ -53,6 +54,7 @@ struct AddDeviceView: View {
         .disabled(pairing)
         .animation(.default, value: failure)
         .animation(.default, value: scanning)
+        .animation(.default, value: filled)
         .sensoryFeedback(.success, trigger: paired)
         .sensoryFeedback(.error, trigger: failure) { _, new in new != nil }
         .task {
@@ -103,12 +105,11 @@ struct AddDeviceView: View {
     }
 
     @ViewBuilder private var fields: some View {
-        Text("Type the address and code that Add Device shows on your Mac.")
+        Text("Enter the code shown on your Mac.")
             .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
         VStack(spacing: 0) {
-            TextField("Address", text: $address, prompt: Text("Name or address"))
+            TextField("Address", text: $address, prompt: Text("Mac name or address"))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
@@ -117,7 +118,8 @@ struct AddDeviceView: View {
                 .submitLabel(.next)
                 .onSubmit { focus = .code }
                 .task { focus = address.isEmpty ? .address : .code }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
             Divider().padding(.leading, 16)
             TextField("Code", text: $code, prompt: Text("6-digit code"))
                 .keyboardType(.numberPad)
@@ -128,22 +130,26 @@ struct AddDeviceView: View {
                     let digits = String(typed.filter(\.isNumber).prefix(6))
                     if digits != typed { code = digits }
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
         }
         .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
         if let failure {
             ErrorLabel(message: failure).frame(maxWidth: .infinity, alignment: .leading)
         }
-        Button(action: pair) {
-            Group {
-                if pairing { ProgressView() } else { Text("Pair") }
+        // Pair appears once there is something to pair with, so the sheet never shows a dead button.
+        if filled || pairing {
+            Button(action: pair) {
+                Group {
+                    if pairing { ProgressView() } else { Text("Pair") }
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.glassProminent)
-        .controlSize(.large)
-        .disabled(!ready)
-        if access.canScan {
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(!ready)
+            .transition(.opacity)
+        } else if access.canScan {
             Button("Scan Code", action: switchMode)
         }
     }

@@ -82,18 +82,19 @@ struct PairingCodeSheet: View {
                     renew
                 }
                 if !expired {
-                    VStack(spacing: 4) {
-                        Text(code.code.chunked)
-                            .font(.largeTitle.monospaced().weight(.semibold))
-                            .textSelection(.enabled)
-                        if let address = code.link?.address {
-                            Text(address).monospaced().foregroundStyle(.secondary).textSelection(.enabled)
+                    // The QR carries the address; typing it by hand is rare, so it lives in the code's menu.
+                    Text(code.code.chunked)
+                        .font(.largeTitle.monospaced().weight(.semibold))
+                        .textSelection(.enabled)
+                        .contextMenu {
+                            if let address = code.link?.address {
+                                Button("Copy Address (\(address))") { Pasteboard.copy(address) }
+                            }
                         }
-                    }
                 }
                 Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         } else if let failure {
             ErrorLabel(message: failure)

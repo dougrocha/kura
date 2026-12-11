@@ -132,6 +132,7 @@ struct KuraPane: View {
     @Environment(LibraryModel.self) private var library
     @State private var model: DevicesModel?
     @State private var restarting = false
+    @AppStorage(Appearance.key) private var appearance = Appearance.system
     private let sample: KuraConfig?
     private let polling: Bool
 
@@ -147,58 +148,36 @@ struct KuraPane: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 12) {
-                    AppIconImage(size: 32)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Kura Server").font(.headline)
-                        TimelineView(.periodic(from: .now, by: 60)) { context in
-                            Text(running(now: context.date)).font(.subheadline).foregroundStyle(.secondary)
-                        }
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    SettingRow("Kura Server", running(now: context.date)) {
+                        Button("Restart…") { restarting = true }
                     }
-                    Spacer()
-                    Button("Restart Server…") { restarting = true }
                 }
-                .padding(.vertical, 2)
                 if let error = library.error {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
-            } header: {
-                SectionTitle("Server")
-            }
-
-            if let config = sample ?? library.config {
-                if Self.hasUpdates { UpdateCard(config: config) }
-
-                Section {
-                    LabeledContent {
-                        HStack {
-                            Button("Show in Finder") {
-                                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
-                            }
-                            Button("Change…", action: choose)
-                            if config.library != nil {
-                                Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
-                            }
+                if let config = sample ?? library.config {
+                    SettingRow("Library", libraryLine(config)) {
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
                         }
-                    } label: {
-                        Text(library.countLabel)
-                        Text(tildePath(config.libraryFolder))
-                            .truncationMode(.middle)
-                            .lineLimit(1)
-                            .textSelection(.enabled)
+                        Button("Change…", action: choose)
+                        if config.library != nil {
+                            Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
+                        }
                     }
-                } header: {
-                    SectionTitle("Library")
-                } footer: {
-                    Text("Existing images stay where they are.")
-                }
-
-                Section {
                     Toggle("Hide after copying", isOn: library.setting("pick.close_after_copy", config.closeAfterCopy))
-                } header: {
-                    SectionTitle("Copying")
                 }
+                Picker("Appearance", selection: $appearance) {
+                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: appearance) { _, new in new.apply() }
+            } header: {
+                SectionTitle("General")
             }
+
+            if let config = sample ?? library.config, Self.hasUpdates { UpdateCard(config: config) }
 
             ConfigErrorSection()
 
@@ -231,6 +210,12 @@ struct KuraPane: View {
         case ..<2880: "Running for 1 day"
         default: "Running for \(minutes / 1440) days"
         }
+    }
+
+    /// "13 images in ~/Pictures/kura".
+    private func libraryLine(_ config: KuraConfig) -> String {
+        let folder = tildePath(config.libraryFolder)
+        return library.isStarting ? folder : "\(library.countLabel) in \(folder)"
     }
 
     private func choose() {
@@ -347,21 +332,44 @@ extension LibraryModel {
     }
 }
 
-/// A section heading: bold, as in System Settings, with an optional grey line under it.
-struct SectionTitle: View {
+/// A title with a grey line under it, and its buttons centred on the right, as in System Settings.
+struct SettingRow<Controls: View>: View {
     let title: String
-    var detail: String?
+    let subtitle: String
+    @ViewBuilder let controls: Controls
 
-    init(_ title: String, detail: String? = nil) {
+    init(_ title: String, _ subtitle: String, @ViewBuilder controls: () -> Controls) {
         self.title = title
-        self.detail = detail
+        self.subtitle = subtitle
+        self.controls = controls()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.headline).foregroundStyle(.primary)
-            if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            HStack { controls }.fixedSize()
         }
     }
 }
 
+/// A section heading: bold, as in System Settings.
+struct SectionTitle: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title).font(.headline).foregroundStyle(.primary)
+    }
+}
