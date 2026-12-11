@@ -15,6 +15,8 @@ struct ImageEditor: View {
     @State private var replacing = false
     @State private var finished = false
     @State private var duration: Double?
+    /// The sheet's height: the form's, so the sheet ends where the card does.
+    @State private var fitted: CGFloat = 640
     @FocusState private var focused: Field?
 
     private enum Field { case name, tag, text }
@@ -42,6 +44,10 @@ struct ImageEditor: View {
             .accessibilityLabel("Done")
         }
         .notice(library.notice, at: .bottom) { library.dismissNotice() }
+        .presentationDetents([.height(fitted)])
+        .presentationDragIndicator(.visible)
+        // Solid, not glass: a sheet shorter than the screen would otherwise take on the tiles' colours.
+        .presentationBackground(Color(.systemGroupedBackground))
         .onDisappear { if !finished { commitAll() } }
     }
 
@@ -57,7 +63,7 @@ struct ImageEditor: View {
             Section {
                 VStack(spacing: 12) {
                     preview(image)
-                        .frame(maxWidth: .infinity, maxHeight: 300)
+                        .frame(maxWidth: .infinity, maxHeight: 360)
                     actions(image)
                 }
                 .listRowInsets(EdgeInsets())
@@ -96,7 +102,7 @@ struct ImageEditor: View {
                             Text("Scanning…").foregroundStyle(.secondary)
                         }
                     } else {
-                        TextField(library.captions.outcomes[image.hash]?.words ?? "None", text: $text, axis: .vertical)
+                        TextField(library.captions.outcomes[image.hash]?.words ?? "Add text", text: $text, axis: .vertical)
                             .focused($focused, equals: .text)
                             .lineLimit(1...6)
                             .onAppear { text = image.caption?.text ?? "" }
@@ -123,7 +129,7 @@ struct ImageEditor: View {
                         }
                         .accessibilityLabel("Text in this image")
                     } else {
-                        Button("Scan") { Task { failure = await library.scanForText(image) } }
+                        Button("Scan for Text") { Task { failure = await library.scanForText(image) } }
                             .buttonStyle(.bordered)
                             .tint(.primary)
                             .buttonBorderShape(.capsule)
@@ -142,7 +148,12 @@ struct ImageEditor: View {
         }
         .contentMargins(.top, Self.closeTop + Self.closeSize + 8, for: .scrollContent)
         .contentMargins(.horizontal, Self.margin, for: .scrollContent)
-        .listSectionSpacing(20)
+        .contentMargins(.bottom, 8, for: .scrollContent)
+        .listSectionSpacing(16)
+        .environment(\.defaultMinListRowHeight, 44)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.top } action: { _, height in
+            if height > 0 { fitted = height }
+        }
         .onChange(of: focused) { old, _ in
             switch old {
             case .name: commitName(image)
@@ -232,6 +243,7 @@ struct ImageEditor: View {
             content().frame(maxWidth: .infinity, minHeight: Self.line, alignment: .leading)
             trailing().frame(height: Self.line)
         }
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
     /// "PNG, 1200 × 800" or "GIF, 4 s, 480 × 270".
