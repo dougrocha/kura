@@ -5,8 +5,6 @@ import Carbon.HIToolbox
 /// keystroke feed), unlike an `NSEvent` global monitor.
 @MainActor
 final class HotKey {
-    static let quickPick = (keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | optionKey), label: "⌃⌥K")
-
     private var hotKey: EventHotKeyRef?
     private static var handler: EventHandlerRef?
     private static var actions: [UInt32: @MainActor () -> Void] = [:]

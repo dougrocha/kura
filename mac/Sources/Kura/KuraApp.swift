@@ -18,18 +18,18 @@ struct KuraApp: App {
                 Button("Check for Updates…") { appDelegate.updater.checkForUpdates() }
             }
             CommandGroup(replacing: .newItem) {
-                Button("Quick Pick  \(HotKey.quickPick.label)") { appDelegate.launcher.show() }
+                Button(quickPickTitle) { appDelegate.launcher.show() }
                 Button("Add Images…") { appDelegate.library.requestAdd() }
-                    .keyboardShortcut("o")
+                    .keyboardShortcut(keys.shortcut(for: .addImages))
             }
             CommandGroup(after: .textEditing) {
                 Button("Find") { appDelegate.library.focusSearch() }
-                    .keyboardShortcut("f")
+                    .keyboardShortcut(keys.shortcut(for: .find))
             }
-            ImageCommands(library: appDelegate.library)
+            ImageCommands(library: appDelegate.library, keys: keys)
             CommandGroup(after: .toolbar) {
                 Button("Reload") { Task { await appDelegate.library.load() } }
-                    .keyboardShortcut("r")
+                    .keyboardShortcut(keys.shortcut(for: .reload))
             }
         }
 
@@ -37,22 +37,32 @@ struct KuraApp: App {
             SettingsView()
                 .environment(appDelegate.library)
                 .environment(appDelegate.updater)
+                .environment(appDelegate.keybindings)
+                .environment(appDelegate.hotKeyStatus)
         }
+    }
+
+    private var keys: Keybindings { appDelegate.keybindings }
+
+    private var quickPickTitle: String {
+        guard keys.quickPickEnabled, let label = keys.label(for: .quickPick) else { return "Quick Pick" }
+        return "Quick Pick  \(label)"
     }
 }
 
 struct ImageCommands: Commands {
     let library: LibraryModel
+    let keys: Keybindings
 
     private var enabled: Bool { library.selected != nil && !library.isSearching }
 
     var body: some Commands {
         CommandMenu("Image") {
             Button("Rename…") { library.requestRename() }
-                .keyboardShortcut("e")
+                .keyboardShortcut(keys.shortcut(for: .rename))
                 .disabled(!enabled)
             Button("Delete…") { library.requestDelete() }
-                .keyboardShortcut(.delete, modifiers: .command)
+                .keyboardShortcut(keys.shortcut(for: .delete))
                 .disabled(!enabled)
         }
     }
@@ -62,6 +72,8 @@ struct ImageCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let library = LibraryModel()
     let updater = Updater()
+    let keybindings = Keybindings()
+    let hotKeyStatus = HotKeyStatus()
     lazy var launcher = LauncherPanel(launcher: Launcher(root: MemesPage(library: library)))
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -71,8 +83,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         updater.relaunchWhenHidden = { [library] in library.config?.relaunchWhenHidden ?? true }
         updater.start()
-        if !launcher.registerHotKey() {
-            print("Kura: \(HotKey.quickPick.label) is taken by another app; Quick Pick is in the File menu")
+        registerQuickPick()
+        keybindings.onChange = { [weak self] command in
+            if command == .quickPick { self?.registerQuickPick() }
+        }
+    }
+
+    private func registerQuickPick() {
+        guard keybindings.quickPickEnabled else {
+            launcher.registerHotKey(nil)
+            hotKeyStatus.taken = nil
+            return
+        }
+        let combo = keybindings.combo(for: .quickPick)
+        hotKeyStatus.taken = launcher.registerHotKey(combo) ? nil : combo
+        if let taken = hotKeyStatus.taken {
+            print("Kura: \(taken.label) is taken by another app; Quick Pick is in the File menu")
         }
     }
 
@@ -83,4 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
+}
+
+@MainActor
+@Observable
+final class HotKeyStatus {
+    var taken: KeyCombo?
 }
