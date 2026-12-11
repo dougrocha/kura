@@ -113,12 +113,13 @@ pub async fn run_reporting(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _warnings = kura_core::set_warning_sink(Box::new(|message| eprintln!("kura-server: {message}")));
     let pictures = paths.pictures.clone();
+    let thumbnails = paths.cache.clone();
     let device_dir = paths.device.clone();
     let library = Library::open(paths).await?;
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     let mut app = router(library.clone());
     if args.config_api {
-        app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures }));
+        app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures, thumbnails }));
     }
     let mut syncing = None;
     let mut sync_ready = None;

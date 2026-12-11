@@ -319,9 +319,9 @@ impl SyncStatus {
         self.0.rounds.send_modify(|r| r.asked_finished += 1);
     }
 
-    fn looping(&self) -> Looping {
+    fn mark_loop_running(&self) -> LoopRunning {
         self.0.loops.fetch_add(1, Ordering::SeqCst);
-        Looping(self.clone())
+        LoopRunning(self.clone())
     }
 
     pub fn events(&self) -> broadcast::Receiver<SyncEvent> {
@@ -411,8 +411,7 @@ impl SyncStatus {
             let tracked = devices.entry(fingerprint).or_default();
             tracked.status = DeviceStatus { last_synced: Some(at), last_error: None, problem: None };
             let recovery = tracked.backoff.record_success();
-            let stale = tracked.stamped.is_none_or(|stamped| at.duration_since(stamped) >= STAMP_WRITTEN_EVERY);
-            let write = stale || recovery == Recovery::Recovered;
+            let write = stamp_is_due(tracked.stamped, at, recovery);
             if write {
                 tracked.stamped = Some(at);
             }
@@ -446,6 +445,10 @@ impl SyncStatus {
     }
 }
 
+fn stamp_is_due(last_written: Option<Timestamp>, now: Timestamp, recovery: Recovery) -> bool {
+    recovery == Recovery::Recovered || last_written.is_none_or(|written| now.duration_since(written) >= STAMP_WRITTEN_EVERY)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sighting {
     First,
@@ -476,9 +479,9 @@ pub enum RoundNotDone {
     NotRunning,
 }
 
-struct Looping(SyncStatus);
+struct LoopRunning(SyncStatus);
 
-impl Drop for Looping {
+impl Drop for LoopRunning {
     fn drop(&mut self) {
         self.0.0.loops.fetch_sub(1, Ordering::SeqCst);
     }
@@ -734,9 +737,9 @@ async fn pull_device_with(
 }
 
 fn spawn_sync_loop(library: Library, ctx: Arc<Context>, every: Duration) -> AbortHandle {
-    let looping = ctx.status.looping();
+    let running = ctx.status.mark_loop_running();
     tokio::spawn(async move {
-        let _looping = looping;
+        let _running = running;
         let mut rounds = tokio::time::interval(every);
         rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

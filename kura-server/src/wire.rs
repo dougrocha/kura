@@ -221,6 +221,8 @@ pub struct Config {
     pub library: Option<String>,
     /// The images folder this server is using now.
     pub library_folder: String,
+    /// The folder the server keeps thumbnails in.
+    pub thumbnail_folder: String,
     pub close_after_copy: bool,
     pub relaunch_when_hidden: bool,
 }

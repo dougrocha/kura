@@ -108,7 +108,7 @@ enum Samples {
     }
 
     static let config = try! KuraClient.decoder.decode(KuraConfig.self, from: Data(
-        #"{"path": "~/.config/kura/config.toml", "library": null, "library_folder": "/Users/alex/Pictures/kura", "close_after_copy": true, "relaunch_when_hidden": true}"#.utf8))
+        #"{"path": "~/.config/kura/config.toml", "library": null, "library_folder": "/Users/alex/Pictures/kura", "thumbnail_folder": "/Users/alex/Library/Caches/com.kura", "close_after_copy": true, "relaunch_when_hidden": true}"#.utf8))
 }
 
 final class FakeKura: @unchecked Sendable {
