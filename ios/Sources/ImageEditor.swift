@@ -29,7 +29,7 @@ struct ImageEditor: View {
                 ContentUnavailableView("Image Deleted", systemImage: "trash")
             }
         }
-        // The close button floats in the sheet's corner, above the picture.
+        // The close button floats on the picture's top corner, so nothing sits above the picture but the grabber.
         .overlay(alignment: .topTrailing) {
             Button(action: done) {
                 Image(systemName: "xmark")
@@ -39,8 +39,8 @@ struct ImageEditor: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .padding(.top, Self.closeTop)
-            .padding(.trailing, Self.margin)
+            .padding(.top, Self.top + 8)
+            .padding(.trailing, Self.margin + 8)
             .accessibilityLabel("Done")
         }
         .notice(library.notice, at: .bottom) { library.dismissNotice() }
@@ -59,7 +59,7 @@ struct ImageEditor: View {
 
     private func form(_ image: KuraImage) -> some View {
         Form {
-            // The picture starts under the close button, then a row of small actions.
+            // The picture starts at the top of the sheet, then a row of small actions.
             Section {
                 VStack(spacing: 12) {
                     preview(image)
@@ -102,7 +102,8 @@ struct ImageEditor: View {
                             Text("Scanning…").foregroundStyle(.secondary)
                         }
                     } else {
-                        TextField(library.captions.outcomes[image.hash]?.words ?? "Add text", text: $text, axis: .vertical)
+                        // The placeholder shows only while typing: until then the Scan for Text capsule is the row's one prompt.
+                        TextField("Text", text: $text, prompt: textPrompt(image), axis: .vertical)
                             .focused($focused, equals: .text)
                             .lineLimit(1...6)
                             .onAppear { text = image.caption?.text ?? "" }
@@ -128,7 +129,7 @@ struct ImageEditor: View {
                                 .contentShape(.rect)
                         }
                         .accessibilityLabel("Text in this image")
-                    } else {
+                    } else if focused != .text {
                         Button("Scan for Text") { Task { failure = await library.scanForText(image) } }
                             .buttonStyle(.bordered)
                             .tint(.primary)
@@ -146,7 +147,7 @@ struct ImageEditor: View {
                 }
             }
         }
-        .contentMargins(.top, Self.closeTop + Self.closeSize + 8, for: .scrollContent)
+        .contentMargins(.top, Self.top, for: .scrollContent)
         .contentMargins(.horizontal, Self.margin, for: .scrollContent)
         .contentMargins(.bottom, 8, for: .scrollContent)
         .listSectionSpacing(16)
@@ -183,6 +184,12 @@ struct ImageEditor: View {
 
     private func hasText(_ image: KuraImage) -> Bool { image.caption?.text.isEmpty == false }
 
+    /// What a scan found to say ("No text found"), else "Add text" while typing, else nothing.
+    private func textPrompt(_ image: KuraImage) -> Text {
+        if let words = library.captions.outcomes[image.hash]?.words { return Text(words) }
+        return Text(focused == .text ? "Add text" : "")
+    }
+
     private func scanTitle(_ image: KuraImage) -> String {
         guard hasText(image) else { return "Scan for Text" }
         return image.caption?.isManual == true ? "Replace with Scan" : "Scan Again"
@@ -217,8 +224,7 @@ struct ImageEditor: View {
         }
         .buttonBorderShape(.circle)
         .controlSize(.regular)
-        // The row is clipped to a rounded card: keep the circles clear of its bottom corners.
-        .padding(.horizontal, 4)
+        // Flush with the picture and the card; the row is clipped to a rounded card, so the circles stay clear of its bottom corners.
         .padding(.bottom, 6)
     }
 
@@ -230,7 +236,8 @@ struct ImageEditor: View {
     }
 
     private static let margin: CGFloat = 20
-    private static let closeTop: CGFloat = 16
+    /// Room for the grabber above the picture.
+    private static let top: CGFloat = 16
     private static let closeSize: CGFloat = 36
     private static let line: CGFloat = 28
 
