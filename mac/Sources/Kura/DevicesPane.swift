@@ -525,7 +525,14 @@ struct DevicesPane: View {
         Form {
             Section {
                 if model.devices.isEmpty {
-                    Text("No devices yet").foregroundStyle(.secondary)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("No devices yet").font(.headline)
+                            Text("Pair your iPhone or another Mac to sync pictures.").foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Button("Add Device…") { adding = AddRequest() }
+                    }
                 } else {
                     ForEach(model.devices) { device in
                         DeviceRowView(
@@ -537,9 +544,11 @@ struct DevicesPane: View {
                     ErrorLabel(message: message).font(.footnote)
                 }
             } header: {
-                HStack {
-                    Spacer()
-                    Button("Add Device…") { adding = AddRequest() }
+                if !model.devices.isEmpty {
+                    HStack {
+                        Spacer()
+                        Button("Add Device…") { adding = AddRequest() }
+                    }
                 }
             }
 

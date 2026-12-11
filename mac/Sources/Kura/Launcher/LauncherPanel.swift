@@ -25,7 +25,9 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
         panel.hasShadow = true
         panel.animationBehavior = .utilityWindow
         panel.delegate = self
-        panel.contentView = NSHostingView(rootView: LauncherView(launcher: launcher))
+        let hosting = NSHostingView(rootView: LauncherView(launcher: launcher))
+        hosting.sizingOptions = []
+        panel.contentView = hosting
         return panel
     }()
 
@@ -33,6 +35,28 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
         self.launcher = launcher
         super.init()
         launcher.close = { [weak self] in self?.close() }
+        followHeight()
+    }
+
+    private func followHeight() {
+        withObservationTracking {
+            _ = launcher.height
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.fit()
+                self?.followHeight()
+            }
+        }
+    }
+
+    private func fit() {
+        guard panel.isVisible else { return }
+        var frame = panel.frame
+        let height = launcher.height
+        guard abs(frame.height - height) > 0.5 else { return }
+        frame.origin.y = frame.maxY - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true)
     }
 
     @discardableResult
@@ -51,10 +75,12 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
 
     func show() {
         launcher.opened()
+        panel.setContentSize(NSSize(width: LauncherView.size.width, height: launcher.height))
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
+            let top = frame.midY + LauncherView.size.height / 2
+            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: top - size.height))
         }
         panel.makeKeyAndOrderFront(nil)
     }
