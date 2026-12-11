@@ -47,7 +47,7 @@ struct SettingsList: View {
                 LabeledContent("Version", value: AppVersion.text)
             }
         }
-        .listSectionSpacing(24)
+        .listSectionSpacing(16)
         .modifier(Polling(model: model, removing: $removing))
         .navigationDestination(for: AddRequest.self) { request in
             if let model { AddDeviceView(model: model, enterCodeFor: request.name) }
