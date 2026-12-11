@@ -13,6 +13,7 @@ use crate::{
 pub(crate) struct ConfigState {
     pub(crate) file: ConfigFile,
     pub(crate) pictures: PathBuf,
+    pub(crate) thumbnails: PathBuf,
 }
 
 pub(crate) fn router(state: ConfigState) -> Router {
@@ -41,6 +42,7 @@ fn snapshot(state: &ConfigState) -> ApiResult<wire::Config> {
         path: state.file.path().display().to_string(),
         library: state.file.get("library").map_err(api_error)?,
         library_folder: state.pictures.display().to_string(),
+        thumbnail_folder: state.thumbnails.display().to_string(),
         close_after_copy: config.close_after_copy,
         relaunch_when_hidden: config.relaunch_when_hidden,
     })

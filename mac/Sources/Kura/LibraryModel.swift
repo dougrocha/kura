@@ -426,7 +426,6 @@ final class LibraryModel {
                 serverStartedAt = .now
                 sync = started.sync
             }
-            if let folder = Self.thumbnailFolder(library: environment["KURA_LIBRARY"]) { thumbnailFolder = folder }
             refreshVisible()
             Task {
                 try? await Task.sleep(for: .seconds(1))
@@ -436,23 +435,6 @@ final class LibraryModel {
             self.error = error.localizedDescription
         }
     }
-
-    private static func thumbnailFolder(library: String?) -> URL? {
-        #if os(macOS)
-        guard let library, !library.isEmpty else { return nil }
-        return URL(filePath: library).appending(path: "cache", directoryHint: .isDirectory)
-        #else
-        return EmbeddedServer.defaultLibrary.appending(path: "cache", directoryHint: .isDirectory)
-        #endif
-    }
-
-    #if os(macOS)
-    nonisolated static func thumbnailFolder(of config: KuraConfig) -> URL {
-        config.library == nil
-            ? URL.cachesDirectory.appending(path: "com.kura", directoryHint: .isDirectory)
-            : URL(filePath: config.libraryFolder).deletingLastPathComponent().appending(path: "cache", directoryHint: .isDirectory)
-    }
-    #endif
 
     func refresh() async {
         guard case .control(let address) = sync, !isRefreshing else { return }
@@ -464,15 +446,13 @@ final class LibraryModel {
     func refreshConfig() async {
         guard let client, serverStartedAt != nil else { return }
         config = try? await client.config()
-        #if os(macOS)
-        if let config, ProcessInfo.processInfo.environment["KURA_LIBRARY"].map(\.isEmpty) ?? true {
-            let folder = Self.thumbnailFolder(of: config)
+        if let config {
+            let folder = URL(filePath: config.thumbnailFolder, directoryHint: .isDirectory)
             if folder != thumbnailFolder {
                 thumbnailFolder = folder
                 saveSnapshot()
             }
         }
-        #endif
     }
 
     func setConfig(_ key: String, to value: String?) async {

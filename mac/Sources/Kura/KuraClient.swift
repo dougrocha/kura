@@ -101,6 +101,7 @@ struct KuraConfig: Decodable, Equatable, Sendable {
     let path: String
     let library: String?
     let libraryFolder: String
+    let thumbnailFolder: String
     var closeAfterCopy: Bool
     var relaunchWhenHidden: Bool
 }
