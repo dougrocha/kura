@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Must run on macOS and Linux: use ps and lsof (or ss), never /proc or setsid.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -230,10 +229,18 @@ cmd_keys() {
   rex send-key -b "$(<"$d/tui-block")" "$@"
 }
 
+text_box_open() { grep -qE '┌(Search|Rename|Add tag|Remove tag)' <<<"$(rex capture -b "$1" --trim)"; }
+
 cmd_type() {
-  need_run; local name="${1:-a}" d; d="$(dir_of "$name")"; shift
+  need_run; local name="${1:-a}" d blk i; d="$(dir_of "$name")"; shift
   [[ -f "$d/tui-block" ]] || die "instance $name has no TUI: run 'kv.sh tui $name'"
-  rex send -b "$(<"$d/tui-block")" "$*"
+  blk="$(<"$d/tui-block")"
+  for i in $(seq 1 20); do
+    text_box_open "$blk" && break
+    ((i < 20)) || die "no text box is open in $name's TUI, and on the list letters are commands (o opens the image on the user's screen): press / first, 'kv.sh keys $name /'"
+    sleep 0.1
+  done
+  rex send -b "$blk" "$*"
 }
 
 cmd_screen() {
@@ -268,26 +275,27 @@ cmd_down() {
   case "$(scratch)" in /tmp/kv-?*) rm -rf "$(scratch)" ;; *) die "refusing to remove $(scratch)" ;; esac
   [[ ! -e "$(scratch)" ]] || { echo "kv: $(scratch) is still there" >&2; left=1; }
   [[ -d "$(evidence)" ]] || { echo "kv: evidence folder $(evidence) is missing" >&2; left=1; }
+  local keys; keys="$(grep -rl -e '-----BEGIN [A-Z ]*PRIVATE KEY-----' "$(evidence)" 2>/dev/null || true)"
+  [[ -z "$keys" ]] || { echo "kv: evidence holds a private key (never copy device.pem); delete it:" >&2; echo "$keys" >&2; left=1; }
   ((left)) && exit 1
   echo "removed $(scratch); no process of this run is left; evidence kept in $(evidence)"
 }
 
 usage() {
-  sed -n '2p' "$0"
   cat <<'EOF'
 usage:
   kv.sh build                              build the debug kura binary
-  kv.sh up [name] [--sync]                 start an isolated instance; prints its env, KV_RUN first
+  kv.sh up [name] [--sync]                 start an isolated instance and print its env
   kv.sh bundle [name]                      macOS: build Kura.app, start its bundled server (--sync) as an instance
-  kv.sh doctor [name]                      read-only health and isolation check; exit 0 only when OK
-  kv.sh cli <name> <kura args>             run kura on that instance's library, state and config (the only way to run kura)
+  kv.sh doctor [name]                      read-only health and isolation check
+  kv.sh cli <name> <kura args>             run kura on that instance's library, state and config
   kv.sh ctl <name> <METHOD> <path> [json]  call that instance's sync control socket
-  kv.sh tui <name>                         kura tui in a new Rex tab (instance must not run --sync)
-  kv.sh keys <name> <key>...               press keys in that TUI (rex send-key names: down, esc, /, q; never enter or o)
-  kv.sh type <name> <text>                 type text into that TUI
+  kv.sh tui <name>                         kura tui in a new Rex tab
+  kv.sh keys <name> <key>...               press keys in that TUI (rex send-key names: down, esc, /, q)
+  kv.sh type <name> <text>                 type into that TUI's open text box
   kv.sh screen <name>                      print that TUI's screen
   kv.sh png <path> <seed>                  write a small PNG unique to the seed
-  kv.sh down                               stop this run, close its TUIs, remove scratch, keep evidence; exit 1 naming what is left
+  kv.sh down                               stop this run, close its TUIs, remove scratch, keep evidence
 EOF
   exit 2
 }

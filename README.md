@@ -92,9 +92,9 @@ and tags can still match the start of a word in the image's caption (`wal`
 finds "WHEN THE BOSS WALKS IN"), and a caption hit shows the matching words
 after its name.
 
-Only the Mac app reads text out of images (Apple Vision), so images added from
-the terminal are found by caption once the app has read them. The list's
-footer says how many are `not read yet`.
+Only the Mac and iPhone apps read text out of images (Apple Vision), so images
+added from the terminal are found by caption once an app has read them. The
+list's footer says how many are `not read yet`.
 
 ### Picker
 

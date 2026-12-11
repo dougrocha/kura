@@ -7,7 +7,3 @@ Preconditions: `$KV up t`, two or three images added as in [add-and-list.md](./a
 - **Move.** `$KV keys t down`. The `>` moves to the second row.
 - **Search.** `$KV keys t /`, then `$KV type t cat`. The title reads `Images 1/2  /cat  [Esc] clear` and only matching images stay. `$KV keys t esc` clears it.
 - **Proof.** `$KV screen t > $E/<step>.txt` after each step, with the keys you sent.
-
-`$KV type` only after `/`: on the list, letters are commands (`o` opens the image on the user's screen).
-
-A footer `can't reach <device>` on an instance with paired devices is correct, not a failure.
