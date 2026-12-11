@@ -15,7 +15,6 @@
 		6982E82384482ED911122DD0 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 089121AD81ED557CB3BA35D5 /* SettingsView.swift */; };
 		4D2669D433FB2E6290074DAC /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2197F83EE7017C07D6388F1 /* DevicesView.swift */; };
 		08224E99ABDAAED20E8AD799 /* CopyBurst.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC49093DDA793F929708358A /* CopyBurst.swift */; };
-		DD266CF9D2CCACD9DCFF6568 /* AnimatedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DAD99FE5C5C5D6B9585CA5 /* AnimatedImage.swift */; };
 		D89861807EDB7513A6BC2680 /* ImageEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */; };
 		497819307542602BD6567900 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B61A33538951D56F5A76F56 /* AddDeviceView.swift */; };
 		C94FFD021CF9059B581B0791 /* TailnetStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 377A02BC50DBD6B48932DC79 /* TailnetStatus.swift */; };
@@ -36,6 +35,7 @@
 		A6CA853E3D3DEF8EF7C59540 /* PairingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FE2133C5A228956CC4C5D7 /* PairingSheet.swift */; };
 		26BB56C89F38FD92071E5F36 /* AppIconImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4258904B3F85B9BD2A249B53 /* AppIconImage.swift */; };
 		3963EF16F499A6F97F366DCD /* LibraryCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63B1CA8B21A2B6D4BEC64262 /* LibraryCache.swift */; };
+		EF6A7DE565CADC6FB188D481 /* AnimatedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A98700ECA3404582C5CBD52C /* AnimatedImage.swift */; };
 		08DA985C1E88615F32CF3F4B /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1010F83D3DA1A01D7134A40F /* ShareInbox.swift */; };
 		7CB64DAC08895E4CC1ABD95F /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D6AB3D9DF38B65B80036F05 /* ShareViewController.swift */; };
 		29E0DEB5E0E1E4834073E496 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A013639E13B5CFBCEF1D43D7 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -75,7 +75,6 @@
 		089121AD81ED557CB3BA35D5 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A2197F83EE7017C07D6388F1 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
 		DC49093DDA793F929708358A /* CopyBurst.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyBurst.swift; sourceTree = "<group>"; };
-		B5DAD99FE5C5C5D6B9585CA5 /* AnimatedImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedImage.swift; sourceTree = "<group>"; };
 		4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEditor.swift; sourceTree = "<group>"; };
 		4B61A33538951D56F5A76F56 /* AddDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDeviceView.swift; sourceTree = "<group>"; };
 		377A02BC50DBD6B48932DC79 /* TailnetStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TailnetStatus.swift; sourceTree = "<group>"; };
@@ -96,6 +95,7 @@
 		D8FE2133C5A228956CC4C5D7 /* PairingSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingSheet.swift; sourceTree = "<group>"; };
 		4258904B3F85B9BD2A249B53 /* AppIconImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIconImage.swift; sourceTree = "<group>"; };
 		63B1CA8B21A2B6D4BEC64262 /* LibraryCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCache.swift; sourceTree = "<group>"; };
+		A98700ECA3404582C5CBD52C /* AnimatedImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimatedImage.swift; sourceTree = "<group>"; };
 		1D6AB3D9DF38B65B80036F05 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		28C51CFD6B79FC8122D0D479 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A5D845E50CB4ACA4CB32ABD4 /* Kura.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Kura.entitlements; sourceTree = "<group>"; };
@@ -150,7 +150,6 @@
 				089121AD81ED557CB3BA35D5,
 				A2197F83EE7017C07D6388F1,
 				DC49093DDA793F929708358A,
-				B5DAD99FE5C5C5D6B9585CA5,
 				4BB8A3B38A96E4E6E89C4BD2,
 				4B61A33538951D56F5A76F56,
 				377A02BC50DBD6B48932DC79,
@@ -188,6 +187,7 @@
 				D8FE2133C5A228956CC4C5D7,
 				4258904B3F85B9BD2A249B53,
 				63B1CA8B21A2B6D4BEC64262,
+				A98700ECA3404582C5CBD52C,
 			);
 			name = "Shared with the Mac";
 			path = ../mac/Sources/Kura;
@@ -329,7 +329,6 @@
 				6982E82384482ED911122DD0,
 				4D2669D433FB2E6290074DAC,
 				08224E99ABDAAED20E8AD799,
-				DD266CF9D2CCACD9DCFF6568,
 				D89861807EDB7513A6BC2680,
 				497819307542602BD6567900,
 				C94FFD021CF9059B581B0791,
@@ -350,6 +349,7 @@
 				A6CA853E3D3DEF8EF7C59540,
 				26BB56C89F38FD92071E5F36,
 				3963EF16F499A6F97F366DCD,
+				EF6A7DE565CADC6FB188D481,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

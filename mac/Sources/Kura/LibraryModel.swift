@@ -5,6 +5,12 @@ import Foundation
 import UniformTypeIdentifiers
 import Observation
 
+/// The last animated image copied, and when.
+struct CopyStamp: Equatable, Hashable {
+    let hash: String
+    let at: Date
+}
+
 @MainActor
 @Observable
 final class LibraryModel {
@@ -34,6 +40,7 @@ final class LibraryModel {
     private(set) var isRefreshing = false
     private(set) var thumbnailFolder: URL?
     private(set) var hasLibrary = false
+    private(set) var lastCopy: CopyStamp?
 
     #if os(macOS)
     @ObservationIgnored private let server = ServerProcess()
@@ -169,6 +176,7 @@ final class LibraryModel {
             try Pasteboard.write(data, of: image)
             usage.record(image.hash)
             show("Copied \(image.name)")
+            if image.isAnimatable { lastCopy = CopyStamp(hash: image.hash, at: Date()) }
             return true
         } catch {
             failed()

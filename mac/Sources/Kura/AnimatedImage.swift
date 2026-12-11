@@ -1,0 +1,211 @@
+import ImageIO
+import SwiftUI
+
+extension KuraImage {
+    /// A GIF or WebP, which may have more than one frame.
+    var isAnimatable: Bool { mimeType == "image/gif" || mimeType == "image/webp" }
+}
+
+/// The frames of one animation, already shrunk to the size they are shown at.
+struct Animation: @unchecked Sendable {
+    var hash = ""
+    let frames: [CGImage]
+    let delays: [Double]
+
+    var duration: Double { delays.reduce(0, +) }
+    var bytes: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
+
+    func frame(at time: Double) -> CGImage? {
+        guard !frames.isEmpty, duration > 0 else { return frames.first }
+        var left = time.truncatingRemainder(dividingBy: duration)
+        for (frame, delay) in zip(frames, delays) {
+            if left < delay { return frame }
+            left -= delay
+        }
+        return frames.last
+    }
+}
+
+/// Keeps the most recently used animations whose frames fit in `limit` bytes.
+final class AnimationCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(key: String, animation: Animation, cost: Int)] = []
+    let limit: Int
+
+    init(limit: Int) { self.limit = limit }
+
+    var count: Int { lock.withLock { entries.count } }
+
+    func get(_ key: String) -> Animation? {
+        lock.withLock {
+            guard let at = entries.firstIndex(where: { $0.key == key }) else { return nil }
+            entries.append(entries.remove(at: at))
+            return entries.last?.animation
+        }
+    }
+
+    /// Any cached size of this picture's animation.
+    func any(_ hash: String) -> Animation? {
+        lock.withLock { entries.first { $0.key.hasPrefix(hash + "@") }?.animation }
+    }
+
+    func set(_ animation: Animation, for key: String) {
+        let cost = animation.bytes
+        guard cost <= limit else { return }
+        lock.withLock {
+            entries.removeAll { $0.key == key }
+            entries.append((key, animation, cost))
+            while entries.reduce(0, { $0 + $1.cost }) > limit { entries.removeFirst() }
+        }
+    }
+}
+
+enum AnimationLoader {
+    /// The most memory one animation's frames may take; bigger ones are shown smaller.
+    static let frameBudget = 48 << 20
+    static let shared = AnimationCache(limit: 96 << 20)
+
+    static func cached(_ hash: String, maxPixel: Int) -> Animation? {
+        shared.get("\(hash)@\(maxPixel)")
+    }
+
+    /// Fetches the original and decodes it off the main thread. `nil` when it has one frame.
+    static func load(_ image: KuraImage, client: KuraClient?, maxPixel: Int) async -> Animation? {
+        let key = "\(image.hash)@\(maxPixel)"
+        if let hit = shared.get(key) { return hit.frames.isEmpty ? nil : hit }
+        guard let client, let data = try? await client.file(image) else { return nil }
+        let decoded = await Task.detached(priority: .userInitiated) { decode(data, maxPixel: maxPixel) }.value
+        // A single-frame file is remembered as empty so it isn't fetched again.
+        var result = decoded ?? Animation(frames: [], delays: [])
+        result.hash = image.hash
+        shared.set(result, for: key)
+        return decoded == nil ? nil : result
+    }
+
+    static func decode(_ data: Data, maxPixel: Int, budget: Int = frameBudget) -> Animation? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return nil }
+        let side = min(maxPixel, Int((Double(budget) / Double(4 * count)).squareRoot()))
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(side, 16),
+        ]
+        var frames: [CGImage] = []
+        var delays: [Double] = []
+        for index in 0..<count {
+            guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { continue }
+            frames.append(frame)
+            delays.append(delay(source, index))
+        }
+        return frames.count > 1 ? Animation(frames: frames, delays: delays) : nil
+    }
+
+    private static func delay(_ source: CGImageSource, _ index: Int) -> Double {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let candidates: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+        ]
+        for (dictionary, unclamped, clamped) in candidates {
+            guard let inner = properties?[dictionary] as? [CFString: Any] else { continue }
+            let value = (inner[unclamped] as? Double) ?? (inner[clamped] as? Double) ?? 0
+            return value < 0.02 ? 0.1 : value
+        }
+        return 0.1
+    }
+}
+
+/// The still picture, with the animation drawn over it while `playing`.
+struct AnimatedImage<Still: View>: View {
+    let image: KuraImage
+    let client: KuraClient?
+    let maxPixel: Int
+    let playing: Bool
+    let fill: Bool
+    let still: Still
+    @State private var animation: Animation?
+    @State private var started = Date()
+
+    init(
+        _ image: KuraImage, client: KuraClient?, maxPixel: Int, playing: Bool, fill: Bool = false,
+        @ViewBuilder still: () -> Still
+    ) {
+        self.image = image
+        self.client = client
+        self.maxPixel = maxPixel
+        self.playing = playing
+        self.fill = fill
+        self.still = still()
+    }
+
+    var body: some View {
+        still
+            .overlay {
+                if playing, let animation, animation.hash == image.hash {
+                    TimelineView(.animation) { context in
+                        if let frame = animation.frame(at: context.date.timeIntervalSince(started)) {
+                            if fill {
+                                Color.clear.overlay { Image(decorative: frame, scale: 1).resizable().scaledToFill() }.clipped()
+                            } else {
+                                Image(decorative: frame, scale: 1).resizable().scaledToFit()
+                            }
+                        }
+                    }
+                }
+            }
+            .task(id: "\(image.hash) \(playing)") {
+                guard playing, image.isAnimatable, animation?.hash != image.hash else { return }
+                animation = await AnimationLoader.load(image, client: client, maxPixel: maxPixel)
+            }
+            .onChange(of: playing) { started = Date() }
+    }
+}
+
+/// When a GIF is copied its picture plays for one loop, at most three seconds.
+struct CopyPlaying<Content: View>: View {
+    @Environment(LibraryModel.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let image: KuraImage
+    let content: (Bool) -> Content
+    @State private var until: Date?
+
+    init(_ image: KuraImage, @ViewBuilder content: @escaping (Bool) -> Content) {
+        self.image = image
+        self.content = content
+    }
+
+    var body: some View {
+        content(until != nil)
+            .task(id: library.lastCopy) {
+                guard let copy = library.lastCopy, copy.hash == image.hash, image.isAnimatable, !reduceMotion,
+                    -copy.at.timeIntervalSinceNow < 1
+                else { return }
+                let seconds = min(3, AnimationLoader.shared.any(image.hash)?.duration ?? 3)
+                let end = Date().addingTimeInterval(seconds)
+                until = end
+                try? await Task.sleep(for: .seconds(seconds))
+                if until == end { until = nil }
+            }
+    }
+}
+
+extension View {
+    /// A small "GIF" tag in the bottom-leading corner of an animated picture's tile.
+    func animatedBadge(_ animated: Bool, inset: CGFloat = 4) -> some View {
+        overlay(alignment: .bottomLeading) {
+            if animated {
+                Text("GIF")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(.regularMaterial, in: .capsule)
+                    .padding(inset)
+                    .accessibilityLabel("Animated")
+            }
+        }
+    }
+}

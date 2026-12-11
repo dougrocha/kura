@@ -158,6 +158,7 @@ private struct LauncherTile: View {
         VStack(spacing: 10) {
             Thumbnail(source: item.image, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
+                .animatedBadge(item.animated, inset: 6)
                 .overlay {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                 }

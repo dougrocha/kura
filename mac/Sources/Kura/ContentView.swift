@@ -176,12 +176,23 @@ struct ContentView: View {
 
 struct ImageRow: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: KuraImage
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
-                .frame(width: 40, height: 40)
+            CopyPlaying(image) { copied in
+                AnimatedImage(
+                    image, client: library.client, maxPixel: 128,
+                    playing: copied || (!reduceMotion && (hovering || library.selection == image.id)), fill: true
+                ) {
+                    Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(.rect(cornerRadius: 8))
+            .animatedBadge(image.isAnimatable, inset: 2)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(image.name).lineLimit(1)
@@ -194,6 +205,7 @@ struct ImageRow: View {
             }
         }
         .padding(.vertical, 2)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -244,24 +256,13 @@ struct PreviewImage: View {
 struct ImageDetail: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
-    @State private var animation: (hash: String, data: Data)?
 
     var body: some View {
         VStack(spacing: 12) {
-            Group {
-                if let animation, animation.hash == image.hash {
-                    AnimatedImage(data: animation.data)
-                } else {
-                    PreviewImage(source: library.thumbnail(image, size: .preview))
-                }
+            AnimatedImage(image, client: library.client, maxPixel: 1000, playing: true) {
+                PreviewImage(source: library.thumbnail(image, size: .preview))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task(id: image.hash) {
-                guard image.isAnimatable, let client = library.client,
-                    let data = try? await client.file(image), !Task.isCancelled
-                else { return }
-                animation = (image.hash, data)
-            }
 
             CaptionSection(image: image).id(image.hash)
         }
@@ -272,40 +273,5 @@ struct ImageDetail: View {
             TagBar(image: image).id(image.hash).padding(14)
         }
         .navigationTitle(image.name)
-    }
-}
-
-extension KuraImage {
-    var isAnimatable: Bool { mimeType == "image/gif" || mimeType == "image/webp" }
-}
-
-/// AppKit animates GIFs and WebPs; SwiftUI's `Image` shows only the first frame.
-struct AnimatedImage: NSViewRepresentable {
-    let data: Data
-
-    func makeNSView(context: Context) -> NSImageView {
-        let view = NSImageView()
-        view.imageScaling = .scaleProportionallyUpOrDown
-        view.animates = true
-        view.isEditable = false
-        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
-            view.setContentCompressionResistancePriority(.defaultLow, for: axis)
-            view.setContentHuggingPriority(.defaultLow, for: axis)
-        }
-        return view
-    }
-
-    /// Only on new data: setting the image again would restart the animation
-    /// and decode every frame again on each re-render.
-    func updateNSView(_ view: NSImageView, context: Context) {
-        guard context.coordinator.data != data else { return }
-        context.coordinator.data = data
-        view.image = NSImage(data: data)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    final class Coordinator {
-        var data: Data?
     }
 }

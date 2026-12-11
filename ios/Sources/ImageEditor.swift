@@ -41,7 +41,7 @@ struct ImageEditor: View {
     private func form(_ image: KuraImage) -> some View {
         Form {
             Section {
-                preview
+                preview(image)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
@@ -117,13 +117,13 @@ struct ImageEditor: View {
         .task(id: hash) { await load(image) }
     }
 
-    @ViewBuilder private var preview: some View {
-        if let data {
-            AnimatedImage(data: data)
-        } else if loadFailed {
+    @ViewBuilder private func preview(_ image: KuraImage) -> some View {
+        if loadFailed {
             ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
         } else {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true) {
+                StillImage(source: library.thumbnail(image, size: .preview))
+            }
         }
     }
 
