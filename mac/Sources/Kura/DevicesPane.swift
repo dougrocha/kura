@@ -239,7 +239,7 @@ enum DeviceState: Equatable {
 
     var explanation: String? {
         switch self {
-        case .refused(let name): "Pair again to resume syncing with \(name)."
+        case .refused: "Pair again to resume syncing."
         case .diverged: "Both sides hold different edits. Run kura sync repair, then try again."
         case .failed(let message): message
         case .synced, .neverSynced, .offline, .unpaired: nil
@@ -475,7 +475,7 @@ struct DeviceInfo: View {
     @State private var showingDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             DeviceLine(device: device) { EmptyView() }
             if let why = device.state.explanation ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
                 Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -499,6 +499,7 @@ struct DeviceInfo: View {
                 Button(action: remove) { Text("Remove…").foregroundStyle(.red) }
             }
             .buttonStyle(.bordered)
+            .padding(.top, -4)
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)

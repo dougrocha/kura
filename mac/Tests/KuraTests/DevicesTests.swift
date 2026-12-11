@@ -118,7 +118,7 @@ struct DeviceProblemTests {
     @Test func aDeviceThatRemovedThisOneIsNotPairedAndSaysSoInOneLine() throws {
         let refused = try row(#""problem":"refused","last_error":"x","#)
         #expect(refused.state == .refused(by: "pi") && refused.state.words() == "Removed this Mac" && refused.state.action == .pair)
-        #expect(refused.state.explanation == "Pair again to resume syncing with pi.")
+        #expect(refused.state.explanation == "Pair again to resume syncing.")
     }
 
     @Test func anOfflineDeviceThatNeverSyncedIsJustOffline() throws {
