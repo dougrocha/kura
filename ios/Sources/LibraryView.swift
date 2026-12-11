@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @Environment(LibraryModel.self) private var library
@@ -55,7 +56,7 @@ struct LibraryView: View {
                 DefaultToolbarItem(kind: .search, placement: .bottomBar)
                 ToolbarSpacer(.fixed, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
-                    PhotosPicker(selection: $picked, matching: .images) {
+                    PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
                         Label("Add", systemImage: "plus")
                     }
                     .disabled(library.client == nil)
@@ -94,12 +95,19 @@ struct LibraryView: View {
         picked = []
         Task {
             var images: [NewImage] = []
+            var movies: [URL] = []
             for item in items {
-                if let data = try? await item.loadTransferable(type: Data.self) {
+                if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                    if let movie = try? await item.loadTransferable(type: PickedMovie.self) {
+                        movies.append(movie.file)
+                        images.append(.file(movie.file))
+                    }
+                } else if let data = try? await item.loadTransferable(type: Data.self) {
                     images.append(.data(data, fileName: nil))
                 }
             }
             await library.add(images)
+            for movie in movies { try? FileManager.default.removeItem(at: movie.deletingLastPathComponent()) }
         }
     }
 }
@@ -284,5 +292,19 @@ private struct FullImage: View {
         }
         .frame(width: 320, height: 320 / max(ratio, 0.4))
         .task { data = try? await client?.file(image) }
+    }
+}
+
+private struct PickedMovie: Transferable {
+    let file: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appending(path: received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: file)
+            return PickedMovie(file: file)
+        }
     }
 }
