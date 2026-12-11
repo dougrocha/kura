@@ -16,7 +16,16 @@ final class CaptionQueue {
         var total: Int
     }
 
+    /// How the last scan of an image ended, when it found nothing or failed.
+    enum Outcome: Equatable {
+        case noText
+        case failed
+
+        var words: String { self == .noText ? "No text found" : "Couldn't read text" }
+    }
+
     private(set) var progress: Progress?
+    private(set) var outcomes: [String: Outcome] = [:]
 
     @ObservationIgnored var onWrite: ((KuraImage) -> Void)?
 
@@ -52,6 +61,7 @@ final class CaptionQueue {
     func scan(_ hash: String) {
         requested.insert(hash)
         attempts[hash] = nil
+        outcomes[hash] = nil
         startIfNeeded()
     }
 
@@ -103,6 +113,7 @@ final class CaptionQueue {
                 let text = try await read(try await backend.file(image))
                 let updated = try await backend.setCaption(image.hash, source: .ocr, text: text, engine: engine)
                 requested.remove(image.hash)
+                outcomes[image.hash] = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .noText : nil
                 if let index = latest.firstIndex(where: { $0.hash == updated.hash }) { latest[index] = updated }
                 onWrite?(updated)
             } catch {
@@ -115,6 +126,7 @@ final class CaptionQueue {
                     return
                 default:
                     attempts[image.hash, default: 0] += 1
+                    if attempts[image.hash, default: 0] >= Self.maxAttempts { outcomes[image.hash] = .failed }
                 }
             }
         }

@@ -6,10 +6,10 @@ import Observation
 final class MemesPage: LauncherPage {
     static let limit = 60
 
-    let title = "Memes"
-    let placeholder = "Find a meme by name, tag or the words in it"
+    let title = "Images"
+    let placeholder = "Search images"
     let layout = LauncherLayout.grid(columns: 5)
-    var emptyTitle: String { query.isEmpty ? "No Memes Yet" : "No Matches" }
+    var emptyTitle: String { query.isEmpty ? "No Images Yet" : "No Matches" }
 
     var query = "" {
         didSet { refresh() }
@@ -34,7 +34,7 @@ final class MemesPage: LauncherPage {
         return images.map { image in
             LauncherItem(
                 id: image.hash, title: image.name, subtitle: image.subtitle(snippets[image.id]),
-                image: library.thumbnail(image, size: .grid), animated: image.isAnimatable)
+                image: library.thumbnail(image, size: .grid), animated: image.showsGIFBadge)
         }
     }
 

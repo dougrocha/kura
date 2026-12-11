@@ -4,6 +4,11 @@ import SwiftUI
 extension KuraImage {
     /// A GIF or WebP, which may have more than one frame.
     var isAnimatable: Bool { mimeType == "image/gif" || mimeType == "image/webp" }
+
+    /// Whether to mark it GIF: a GIF always, a WebP once a load found more than one frame.
+    var showsGIFBadge: Bool {
+        mimeType == "image/gif" || (isAnimatable && AnimationLoader.shared.any(hash)?.frames.isEmpty == false)
+    }
 }
 
 /// The frames of one animation, already shrunk to the size they are shown at.
@@ -13,6 +18,7 @@ struct Animation: @unchecked Sendable {
     let delays: [Double]
 
     var duration: Double { delays.reduce(0, +) }
+    var minDelay: Double { delays.min() ?? 0.1 }
     var bytes: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
 
     func frame(at time: Double) -> CGImage? {
@@ -119,19 +125,26 @@ enum AnimationLoader {
     }
 }
 
-/// The still picture, with the animation drawn over it while `playing`.
+/// The still picture, with the animation drawn over it while it plays. With `togglable`,
+/// a click pauses or plays it.
 struct AnimatedImage<Still: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: KuraImage
     let client: KuraClient?
     let maxPixel: Int
     let playing: Bool
     let fill: Bool
+    let badgeInset: CGFloat?
+    let togglable: Bool
+    let loaded: ((Animation) -> Void)?
     let still: Still
     @State private var animation: Animation?
     @State private var started = Date()
+    @State private var choice: Bool?
 
     init(
         _ image: KuraImage, client: KuraClient?, maxPixel: Int, playing: Bool, fill: Bool = false,
+        badgeInset: CGFloat? = nil, togglable: Bool = false, loaded: ((Animation) -> Void)? = nil,
         @ViewBuilder still: () -> Still
     ) {
         self.image = image
@@ -139,14 +152,21 @@ struct AnimatedImage<Still: View>: View {
         self.maxPixel = maxPixel
         self.playing = playing
         self.fill = fill
+        self.badgeInset = badgeInset
+        self.togglable = togglable
+        self.loaded = loaded
         self.still = still()
+    }
+
+    private var shows: Bool {
+        playing && (choice ?? true) && animation?.hash == image.hash
     }
 
     var body: some View {
         still
             .overlay {
-                if playing, let animation, animation.hash == image.hash {
-                    TimelineView(.animation) { context in
+                if shows, let animation {
+                    TimelineView(.animation(minimumInterval: max(animation.minDelay, 1.0 / 60))) { context in
                         if let frame = animation.frame(at: context.date.timeIntervalSince(started)) {
                             if fill {
                                 Color.clear.overlay { Image(decorative: frame, scale: 1).resizable().scaledToFill() }.clipped()
@@ -155,13 +175,35 @@ struct AnimatedImage<Still: View>: View {
                             }
                         }
                     }
+                    .transition(.opacity)
                 }
             }
-            .task(id: "\(image.hash) \(playing)") {
-                guard playing, image.isAnimatable, animation?.hash != image.hash else { return }
-                animation = await AnimationLoader.load(image, client: client, maxPixel: maxPixel)
+            .animation(reduceMotion ? nil : .easeIn(duration: 0.12), value: shows)
+            .overlay(alignment: .bottomLeading) {
+                if let badgeInset, image.showsGIFBadge {
+                    Text("GIF")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(badgeInset)
+                        .opacity(shows ? 0 : 1)
+                        .animation(.easeOut(duration: 0.15), value: shows)
+                }
             }
-            .onChange(of: playing) { started = Date() }
+            .contentShape(.rect)
+            .onTapGesture {
+                if togglable, image.showsGIFBadge { choice = !shows }
+            }
+            .task(id: "\(image.hash) \(playing)") {
+                guard playing, image.isAnimatable else { return }
+                if animation?.hash != image.hash {
+                    animation = await AnimationLoader.load(image, client: client, maxPixel: maxPixel)
+                }
+                if let animation, animation.hash == image.hash { loaded?(animation) }
+            }
+            .onChange(of: shows) { started = Date() }
+            .onChange(of: image.hash) { choice = nil }
     }
 }
 
@@ -202,9 +244,9 @@ extension View {
                     .font(.system(size: 9, weight: .bold, design: .rounded))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(.regularMaterial, in: .capsule)
+                    .glassEffect(.regular, in: .capsule)
                     .padding(inset)
-                    .accessibilityLabel("Animated")
+                    .accessibilityHidden(true)
             }
         }
     }

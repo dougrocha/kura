@@ -12,6 +12,8 @@ struct ImageEditor: View {
     @State private var text = ""
     @State private var failure: EditFailure?
     @State private var deleting = false
+    @State private var replacing = false
+    @State private var finished = false
     @FocusState private var focused: Field?
 
     private enum Field { case name, tag, text }
@@ -30,18 +32,26 @@ struct ImageEditor: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        if let image = library.image(hash: hash) { commitText(image) }
+                        commitAll()
+                        finished = true
                         dismiss()
                     }
                 }
             }
+            .notice(library.notice, at: .bottom) { library.dismissNotice() }
         }
+        .onDisappear { if !finished { commitAll() } }
     }
 
     private func form(_ image: KuraImage) -> some View {
         Form {
             Section {
                 preview(image)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            Section {
+                actions(image)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
@@ -52,9 +62,6 @@ struct ImageEditor: View {
                     .onSubmit { commitName(image) }
                     .onAppear { name = image.name }
                     .onChange(of: image.name) { if focused != .name { name = image.name } }
-                if let failure {
-                    Text(failure.message(for: name)).font(.footnote).foregroundStyle(.red)
-                }
             }
             Section("Tags") {
                 if !image.tags.isEmpty {
@@ -79,64 +86,118 @@ struct ImageEditor: View {
                         Text("Scanning for text…").foregroundStyle(.secondary)
                     }
                 } else {
-                    TextField("None", text: $text, axis: .vertical)
+                    TextField("No text", text: $text, axis: .vertical)
                         .focused($focused, equals: .text)
                         .lineLimit(1...8)
                         .onAppear { text = image.caption?.text ?? "" }
                         .onChange(of: image.caption?.text) { if focused != .text { text = image.caption?.text ?? "" } }
-                        .onChange(of: focused) { old, _ in if old == .text { commitText(image) } }
+                    if let outcome = library.captions.outcomes[image.hash] {
+                        Text(outcome.words).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                Button(image.caption?.text.isEmpty == false ? "Scan Again" : "Scan for Text", systemImage: "text.viewfinder") {
-                    Task { failure = await library.scanForText(image) }
+                Button(scanTitle(image), systemImage: "text.viewfinder") {
+                    if image.caption?.isManual == true, hasText(image) {
+                        replacing = true
+                    } else {
+                        Task { failure = await library.scanForText(image) }
+                    }
                 }
                 .disabled(library.captions.isScanning(image.hash))
-                if image.caption?.text.isEmpty == false {
+                if hasText(image) {
                     Button("Remove Text", systemImage: "xmark", role: .destructive) {
                         Task { failure = await library.removeText(image) }
                     }
                 }
             }
-            Section {
-                if let data {
-                    ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
+            if let failure {
+                Section {
+                    Text(failure.message(for: name)).font(.footnote).foregroundStyle(.red)
                 }
-                Button("Copy", systemImage: "doc.on.doc") { Task { _ = await library.copy(image) } }
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+            }
+        }
+        .onChange(of: focused) { old, _ in
+            switch old {
+            case .name: commitName(image)
+            case .tag: addTag(image)
+            case .text: commitText(image)
+            case nil: break
             }
         }
         .confirmationDialog("Delete \(image.name)?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task {
                     await library.delete(image)
+                    finished = true
                     dismiss()
                 }
             }
         }
+        .confirmationDialog("Replace your text?", isPresented: $replacing, titleVisibility: .visible) {
+            Button("Replace", role: .destructive) { Task { failure = await library.scanForText(image) } }
+        } message: {
+            Text("Scanning replaces the text you wrote.")
+        }
         .task(id: hash) { await load(image) }
+    }
+
+    private func hasText(_ image: KuraImage) -> Bool { image.caption?.text.isEmpty == false }
+
+    private func scanTitle(_ image: KuraImage) -> String {
+        guard hasText(image) else { return "Scan for Text" }
+        return image.caption?.isManual == true ? "Replace with Scan" : "Scan Again"
+    }
+
+    private func actions(_ image: KuraImage) -> some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button("Copy", systemImage: "doc.on.doc") { Task { _ = await library.copy(image) } }
+                if let data {
+                    ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                } else {
+                    Button("Share", systemImage: "square.and.arrow.up") {}.disabled(true)
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .labelStyle(.titleAndIcon)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     @ViewBuilder private func preview(_ image: KuraImage) -> some View {
         if loadFailed {
             ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
         } else {
-            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true) {
+            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, togglable: true) {
                 StillImage(source: library.thumbnail(image, size: .preview))
             }
         }
     }
 
     private func chip(_ tag: String, _ image: KuraImage) -> some View {
-        Button {
-            Task { failure = await library.removeTag(image, tag) }
-        } label: {
-            Label(tag, systemImage: "xmark.circle.fill")
-                .labelStyle(ChipLabelStyle())
+        HStack(spacing: 6) {
+            Text(tag).font(.subheadline)
+            Button {
+                Task {
+                    failure = await library.removeTag(image, tag)
+                    if failure == nil {
+                        library.show("Removed \(tag)", actionTitle: "Undo") {
+                            Task { _ = await library.addTag(image, tag) }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .accessibilityHint("Removes this tag")
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
     }
 
     private func load(_ image: KuraImage) async {
@@ -146,6 +207,14 @@ struct ImageEditor: View {
         } catch {
             loadFailed = true
         }
+    }
+
+    /// Saves what was typed and not yet entered: on blur, Done and swipe-down.
+    private func commitAll() {
+        guard let image = library.image(hash: hash) else { return }
+        commitName(image)
+        addTag(image)
+        commitText(image)
     }
 
     private func commitText(_ image: KuraImage) {
@@ -158,7 +227,6 @@ struct ImageEditor: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != image.name else {
             name = image.name
-            failure = nil
             return
         }
         Task {
@@ -171,20 +239,8 @@ struct ImageEditor: View {
     private func addTag(_ image: KuraImage) {
         let tag = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !tag.isEmpty else { return }
-        Task {
-            failure = await library.addTag(image, tag)
-            if failure == nil { newTag = "" }
-        }
-    }
-}
-
-private struct ChipLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.title
-            configuration.icon.imageScale(.small)
-        }
-        .font(.subheadline)
+        newTag = ""
+        Task { failure = await library.addTag(image, tag) }
     }
 }
 
