@@ -12,7 +12,6 @@ struct LibraryView: View {
     @State private var editing: String?
     /// One delete confirmation for the whole grid: one per tile is costly to keep up as tiles move.
     @State private var deleting: KuraImage?
-    @State private var detent = PresentationDetent.large
     @State private var position = ScrollPosition()
     @State private var probe = ScrollProbe()
     @State private var levels = Levels()
@@ -80,15 +79,15 @@ struct LibraryView: View {
                 }
             }
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+            // A bar, not an inset: the last row scrolls clear of it, and the grid fades to plain
+            // background under it, so the glass never takes on the colours of the tiles.
+            .safeAreaBar(edge: .bottom, spacing: 8) { bottomBar }
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .scrollDismissesKeyboard(.immediately)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
                 ImageEditor(hash: edited.id)
-                    .presentationDetents([.medium, .large], selection: $detent)
-                    .presentationDragIndicator(.visible)
             }
-            .onChange(of: editing) { detent = .large }
             .confirmationDialog(
                 "Delete \(deleting?.name ?? "")?",
                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -168,10 +167,8 @@ struct LibraryView: View {
         } else if library.images.isEmpty {
             ContentUnavailableView {
                 Text("No Images Yet")
-            } actions: {
-                PhotosPicker("Add Images", selection: $picked, matching: .any(of: [.images, .videos]))
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.capsule)
+            } description: {
+                Text("Tap + or share images to Kura.")
             }
         }
     }
@@ -871,8 +868,13 @@ private struct GridCell: View, Equatable {
             .onDrag { library.dragItem(image) }
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") { copy() }
+                ShareLink(item: SharedImage(client: library.client, image: image), preview: SharePreview(image.name)) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
                 Button("Edit", systemImage: "pencil") { edit() }
-                Button("Delete", systemImage: "trash", role: .destructive) { delete() }
+                Section {
+                    Button("Delete", systemImage: "trash", role: .destructive) { delete() }
+                }
             } preview: {
                 FullImage(client: library.client, image: image, source: library.thumbnail(image, size: .preview), ratio: ratio)
             }
@@ -926,6 +928,25 @@ struct StillImage: View {
             guard let source else { return }
             loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels)
             failed = loaded == nil
+        }
+    }
+}
+
+/// The picture as a file, fetched only when the share sheet asks for it.
+private struct SharedImage: Transferable {
+    let client: KuraClient?
+    let image: KuraImage
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .image) { shared in
+            guard let client = shared.client else { throw URLError(.cannotConnectToHost) }
+            let data = try await client.file(shared.image)
+            let type = shared.image.mimeType.flatMap { UTType(mimeType: $0) } ?? .image
+            let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appending(path: type.preferredFilenameExtension.map { "\(shared.image.name).\($0)" } ?? shared.image.name)
+            try data.write(to: url)
+            return SentTransferredFile(url, allowAccessingOriginalFile: false)
         }
     }
 }
