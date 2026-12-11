@@ -12,8 +12,6 @@ final class ScreenshotTests: XCTestCase {
         continueAfterFailure = true
         // The simulator shares the Mac's network: keep the app's sync server off the port a real Kura on this Mac uses.
         app.launchEnvironment["KURA_SYNC_BIND"] = "127.0.0.1:7893"
-        // A library folder on the Mac to open instead of the app's own (xcodebuild passes TEST_RUNNER_KURA_LIBRARY).
-        if let library = ProcessInfo.processInfo.environment["KURA_LIBRARY"] { app.launchEnvironment["KURA_LIBRARY"] = library }
         app.launch()
     }
 
@@ -53,6 +51,13 @@ final class ScreenshotTests: XCTestCase {
         settle(4)
         shot("ios-library")
 
+        // The bar button switches to small tiles in four columns and back.
+        tap("Small Tiles")
+        settle(2)
+        shot("ios-library-small")
+        tap("Large Tiles")
+        settle(2)
+
         // One tap on a picture copies it: the clipboard holds an image and the notice says so.
         UIPasteboard.general.items = []
         cell.tap()
@@ -83,32 +88,5 @@ final class ScreenshotTests: XCTestCase {
         tap("Add Device")
         settle(3)
         shot("ios-add-device")
-    }
-
-    /// Not a screenshot: pinches the grid out and in, slow and fast, several column counts at a time,
-    /// for a screen recording of the zoom. Each pinch is on the picture in the middle of the screen, so
-    /// the fingers start on the grid rather than on the status or bottom bar.
-    func testPinch() {
-        XCTAssertTrue(app.scrollViews.firstMatch.waitForExistence(timeout: 30))
-        settle(3)
-        for (scale, velocity) in [(0.55, -0.3), (0.3, -0.6), (2.5, 0.8), (4.0, 3.0), (0.45, -2.0), (1.6, 0.3)] {
-            middle().pinch(withScale: scale, velocity: velocity)
-            settle(1.5)
-        }
-    }
-
-    private func middle() -> XCUIElement {
-        let window = app.windows.firstMatch.frame
-        let center = CGPoint(x: window.midX, y: window.midY)
-        let buttons = app.buttons
-        var best: (button: XCUIElement, distance: CGFloat)?
-        for index in 0..<min(buttons.count, 60) {
-            let button = buttons.element(boundBy: index)
-            let frame = button.frame
-            guard frame.width < window.width / 2, frame.minY > 100, frame.maxY < window.maxY - 120 else { continue }
-            let distance = hypot(frame.midX - center.x, frame.midY - center.y)
-            if distance < (best?.distance ?? .infinity) { best = (button, distance) }
-        }
-        return best?.button ?? app.scrollViews.firstMatch
     }
 }
