@@ -206,8 +206,9 @@ struct ImageEditor: View {
         }
         .buttonBorderShape(.circle)
         .controlSize(.regular)
-        // Each circle sits in a 44 pt target; the outer ones line up with the picture's edges.
-        .padding(.horizontal, -4)
+        // The row is clipped to a rounded card: keep the circles clear of its bottom corners.
+        .padding(.horizontal, 4)
+        .padding(.bottom, 6)
     }
 
     /// A 17 pt symbol in a 36 pt circle.
