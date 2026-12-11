@@ -102,7 +102,7 @@ final class Launcher {
     private(set) var actionHighlighted = 0
     private(set) var message: String?
     private(set) var isRunning = false
-    private(set) var opens = 0
+    private(set) var focusRequests = 0
 
     @ObservationIgnored var close: () -> Void = {}
     @ObservationIgnored private var closedAt: Date?
@@ -141,7 +141,10 @@ final class Launcher {
         }
         actionsOpen = false
         message = nil
-        opens += 1
+    }
+
+    func focusSearch() {
+        focusRequests += 1
     }
 
     func closed(at now: Date = .now) {

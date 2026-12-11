@@ -22,6 +22,8 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.animationBehavior = .utilityWindow
         panel.delegate = self
         panel.contentView = NSHostingView(rootView: LauncherView(launcher: launcher))
         return panel
@@ -34,9 +36,12 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
     }
 
     @discardableResult
-    func registerHotKey() -> Bool {
-        let key = HotKey.quickPick
-        hotKey = HotKey(keyCode: key.keyCode, modifiers: key.modifiers) { [weak self] in self?.toggle() }
+    func registerHotKey(_ combo: KeyCombo?) -> Bool {
+        hotKey = nil
+        guard let combo else { return true }
+        hotKey = HotKey(keyCode: UInt32(combo.keyCode), modifiers: combo.carbonModifiers) { [weak self] in
+            self?.toggle()
+        }
         return hotKey != nil
     }
 
@@ -49,15 +54,20 @@ final class LauncherPanel: NSObject, NSWindowDelegate {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let frame = screen?.visibleFrame {
             let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.minY + frame.height * 0.6 - size.height / 2))
+            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
         }
         panel.makeKeyAndOrderFront(nil)
     }
 
     func close() {
         guard panel.isVisible else { return }
+        panel.makeFirstResponder(nil)
         panel.orderOut(nil)
         launcher.closed()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        launcher.focusSearch()
     }
 
     func windowDidResignKey(_ notification: Notification) {

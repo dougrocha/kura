@@ -8,7 +8,7 @@ struct SettingsView: View {
     @State private var deviceCount: Int?
 
     enum Pane: String, CaseIterable, Identifiable {
-        case library, general, devices
+        case library, general, keyboard, devices
 
         var id: Self { self }
 
@@ -16,6 +16,7 @@ struct SettingsView: View {
             switch self {
             case .library: "Library"
             case .general: "General"
+            case .keyboard: "Keyboard"
             case .devices: "Devices"
             }
         }
@@ -24,6 +25,7 @@ struct SettingsView: View {
             switch self {
             case .library: "photo.stack"
             case .general: "gearshape.fill"
+            case .keyboard: "keyboard.fill"
             case .devices: "laptopcomputer.and.iphone"
             }
         }
@@ -32,6 +34,7 @@ struct SettingsView: View {
             switch self {
             case .library: .indigo
             case .general: .gray
+            case .keyboard: .blue
             case .devices: .green
             }
         }
@@ -40,6 +43,7 @@ struct SettingsView: View {
             switch self {
             case .library: "kura images synced restart address server folder version"
             case .general: "updates version check install relaunch copy close hide return double-click library folder finder"
+            case .keyboard: "keybindings keybinds shortcuts hotkey quick pick keys record"
             case .devices: "sync pair add device code qr remove iphone mac tailscale"
             }
         }
@@ -100,6 +104,7 @@ struct SettingsView: View {
         switch pane {
         case .library: LibraryDetail()
         case .devices: DevicesDetail()
+        case .keyboard: KeyboardPane()
         case .general:
             if let config = library.config {
                 GeneralPane(config: config)

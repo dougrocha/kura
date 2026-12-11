@@ -5,6 +5,12 @@ struct LauncherView: View {
     let launcher: Launcher
     @FocusState private var focused: Bool
 
+    private var countLabel: String {
+        let count = launcher.page.items.count
+        let noun = launcher.page.title.lowercased()
+        return "\(count) \(count == 1 && noun.hasSuffix("s") ? String(noun.dropLast()) : noun)"
+    }
+
     var body: some View {
         @Bindable var launcher = launcher
         VStack(spacing: 0) {
@@ -16,41 +22,57 @@ struct LauncherView: View {
                         .padding(.vertical, 3)
                         .background(.quaternary, in: .capsule)
                 } else {
-                    Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 22))
+                        .foregroundStyle(launcher.query.isEmpty ? Color.secondary : .accentColor)
                 }
                 TextField(launcher.page.placeholder, text: $launcher.query)
                     .textFieldStyle(.plain)
-                    .font(.title2)
+                    .font(.system(size: 22))
                     .focused($focused)
                     .onKeyPress(phases: [.down, .repeat]) { press in
                         let command = LauncherCommand.from(
                             key: press.key, modifiers: press.modifiers, layout: launcher.page.layout)
                         return launcher.handle(command) ? .handled : .ignored
                     }
+                Text(countLabel)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if !launcher.query.isEmpty {
+                    Button {
+                        launcher.query = ""
+                        focused = true
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                }
             }
-            .padding(16)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 18)
 
-            Divider()
+            Divider().opacity(0.5)
 
             LauncherResults(launcher: launcher)
                 .frame(maxHeight: .infinity)
 
-            Divider()
+            Divider().opacity(0.5)
             LauncherFooter(launcher: launcher)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .overlay(alignment: .bottomTrailing) {
             if launcher.actionsOpen {
                 LauncherActionPanel(launcher: launcher)
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 44)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 48)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
         }
         .animation(.snappy(duration: 0.15), value: launcher.actionsOpen)
-        .onAppear { focused = true }
-        .onChange(of: launcher.opens) { focused = true }
+        .onChange(of: launcher.focusRequests) { focused = true }
     }
 }
 
@@ -60,7 +82,13 @@ private struct LauncherResults: View {
     var body: some View {
         let items = launcher.page.items
         if items.isEmpty {
-            ContentUnavailableView(launcher.page.emptyTitle, systemImage: "photo.on.rectangle.angled")
+            if launcher.query.isEmpty {
+                ContentUnavailableView(
+                    launcher.page.emptyTitle, systemImage: "photo.on.rectangle.angled",
+                    description: Text("Images you add to Kura show up here."))
+            } else {
+                ContentUnavailableView.search(text: launcher.query)
+            }
         } else {
             ScrollViewReader { scroller in
                 ScrollView {
@@ -110,14 +138,15 @@ private struct LauncherRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.headline).lineLimit(1)
                 if let subtitle = item.subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.caption).foregroundStyle(highlighted ? .white.opacity(0.8) : .secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
+        .foregroundStyle(highlighted ? .white : .primary)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(highlighted ? Color.accentColor.opacity(0.25) : .clear, in: .rect(cornerRadius: 10))
+        .background(highlighted ? Color.accentColor : .clear, in: .rect(cornerRadius: 10))
     }
 }
 
@@ -126,18 +155,25 @@ private struct LauncherTile: View {
     let highlighted: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 10) {
             Thumbnail(url: item.image, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(highlighted ? Color.accentColor : .clear, lineWidth: 3)
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                 }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14)
+                        .strokeBorder(Color.accentColor, lineWidth: highlighted ? 2 : 0)
+                        .padding(-4)
+                }
+                .shadow(color: .black.opacity(highlighted ? 0.25 : 0), radius: 8, y: 3)
             Text(item.title)
                 .font(.caption.weight(highlighted ? .semibold : .regular))
                 .lineLimit(1)
                 .foregroundStyle(highlighted ? .primary : .secondary)
         }
+        .scaleEffect(highlighted ? 1.03 : 1)
+        .animation(.snappy, value: highlighted)
     }
 }
 
@@ -145,7 +181,7 @@ private struct LauncherFooter: View {
     let launcher: Launcher
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             if let message = launcher.message {
                 Text(message).foregroundStyle(.secondary).lineLimit(1)
             } else if let current = launcher.current {
@@ -154,13 +190,21 @@ private struct LauncherFooter: View {
             Spacer()
             if let primary = launcher.actions.first {
                 KeyHint(title: primary.title, keys: LauncherShortcut.primary.label)
-                Divider().frame(height: 14)
+                HintDivider()
                 KeyHint(title: "Actions", keys: LauncherShortcut.actions.label)
+                HintDivider()
             }
+            KeyHint(title: "Close", keys: "esc")
         }
         .font(.caption)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 18)
         .padding(.vertical, 9)
+    }
+}
+
+private struct HintDivider: View {
+    var body: some View {
+        Divider().frame(height: 10).opacity(0.5)
     }
 }
 
@@ -170,12 +214,8 @@ private struct KeyHint: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).fontWeight(.medium)
-            Text(keys)
-                .font(.caption.monospaced())
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(.quaternary, in: .rect(cornerRadius: 4))
+            Text(title).fontWeight(.medium).foregroundStyle(.secondary)
+            Keycap(keys)
         }
     }
 }
@@ -195,27 +235,25 @@ private struct LauncherActionPanel: View {
                     .padding(.bottom, 2)
             }
             ForEach(Array(launcher.actions.enumerated()), id: \.element.id) { offset, action in
+                let highlighted = offset == launcher.actionHighlighted
                 HStack(spacing: 10) {
                     Image(systemName: action.systemImage).frame(width: 18)
                     Text(action.title)
                     Spacer(minLength: 20)
                     if let label = (offset == 0 ? .primary : offset == 1 ? .secondary : action.shortcut)?.label {
-                        Text(label).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Keycap(label)
                     }
                 }
-                .foregroundStyle(action.isDestructive ? .red : .primary)
+                .foregroundStyle(highlighted ? .white : action.isDestructive ? .red : .primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(
-                    offset == launcher.actionHighlighted ? Color.accentColor.opacity(0.25) : .clear,
-                    in: .rect(cornerRadius: 8)
-                )
+                .background(highlighted ? Color.accentColor : .clear, in: .rect(cornerRadius: 8))
                 .contentShape(.rect)
                 .onTapGesture { launcher.run(offset) }
             }
         }
         .padding(6)
         .frame(width: 300)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .glassEffect(.regular, in: .rect(cornerRadius: 16))
     }
 }
