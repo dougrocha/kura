@@ -432,17 +432,19 @@ impl Library {
     pub async fn sweep(&self) -> Result<Health> {
         let Findings { health, orphans } = self.findings().await?;
 
-        let mut tx = self.inner.store.begin_write().await?;
-        for (hash, extension) in &orphans {
-            let image = tx.images(Query::by_hash(hash)).await?;
-            if image.first().is_none_or(|image| image.extension != *extension) {
-                self.inner.layout.remove_image_file(hash, extension).await?;
+        if !orphans.is_empty() || health.old_changes > 0 {
+            let mut tx = self.inner.store.begin_write().await?;
+            for (hash, extension) in &orphans {
+                let image = tx.images(Query::by_hash(hash)).await?;
+                if image.first().is_none_or(|image| image.extension != *extension) {
+                    self.inner.layout.remove_image_file(hash, extension).await?;
+                }
             }
+            if health.old_changes > 0 {
+                tx.trim_changes(KEEP_CHANGES).await?;
+            }
+            tx.commit().await?;
         }
-        if health.old_changes > 0 {
-            tx.trim_changes(KEEP_CHANGES).await?;
-        }
-        tx.commit().await?;
 
         for path in health.stale_staging.iter().chain(&health.orphan_thumbnails) {
             let _ = tokio::fs::remove_file(path).await;

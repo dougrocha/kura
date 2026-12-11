@@ -115,17 +115,7 @@ pub async fn run_reporting(
     let pictures = paths.pictures.clone();
     let device_dir = paths.device.clone();
     let library = Library::open(paths).await?;
-    let health = library.sweep().await?;
-    let removed = health.orphan_files.len() + health.stale_staging.len() + health.orphan_thumbnails.len();
-    if removed > 0 {
-        println!("kura-server: removed {} from earlier crashes", plural(removed as u64, "leftover file"));
-    }
-    if !health.missing_files.is_empty() {
-        println!(
-            "kura-server: {} missing their file; run `kura doctor`",
-            plural(health.missing_files.len() as u64, "image")
-        );
-    }
+    let listener = tokio::net::TcpListener::bind(args.bind).await?;
     let mut app = router(library.clone());
     if args.config_api {
         app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures }));
@@ -158,10 +148,11 @@ pub async fn run_reporting(
             }
         }
     }
-    let listener = tokio::net::TcpListener::bind(args.bind).await?;
     let url = format!("http://{}", listener.local_addr()?);
     println!("kura-server listening on {url}");
     ready(serde_json::to_string(&Ready { url, sync: sync_ready })?);
+    let sweeping = library.clone();
+    tokio::spawn(async move { sweep(&sweeping).await });
     let serving = async {
         tokio::select! {
             served = axum::serve(listener, app).into_future() => served,
@@ -174,6 +165,23 @@ pub async fn run_reporting(
     };
     drop(syncing);
     Ok(served?)
+}
+
+async fn sweep(library: &Library) {
+    let health = match library.sweep().await {
+        Ok(health) => health,
+        Err(e) => return eprintln!("kura-server: couldn't sweep the library: {e}"),
+    };
+    let removed = health.orphan_files.len() + health.stale_staging.len() + health.orphan_thumbnails.len();
+    if removed > 0 {
+        println!("kura-server: removed {} from earlier crashes", plural(removed as u64, "leftover file"));
+    }
+    if !health.missing_files.is_empty() {
+        println!(
+            "kura-server: {} missing their file; run `kura doctor`",
+            plural(health.missing_files.len() as u64, "image")
+        );
+    }
 }
 
 async fn stdin_closed() {
