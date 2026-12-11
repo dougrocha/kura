@@ -34,7 +34,7 @@ struct KeyboardPane: View {
                 SectionTitle("App")
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(recording == nil ? "Click a shortcut, then press keys." : "Esc cancels, Delete clears.")
+                    Text(recording == nil ? "Click a shortcut, then press keys." : "")
                     Spacer(minLength: 12)
                     Button("Restore Defaults") {
                         keys.resetAll()
@@ -71,7 +71,12 @@ struct KeyboardPane: View {
     }
 
     private func row(_ command: KeyCommand) -> some View {
-        LabeledContent(command.title) { recorder(command) }
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(command.title) { recorder(command) }
+            if recording == command {
+                Text("Esc cancels, Delete clears.").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func shown(_ command: KeyCommand) -> KeyCombo? {
