@@ -103,18 +103,20 @@ impl From<bool> for TailscaleSync {
     }
 }
 
+/// A caller Tailscale says is one of this account's nodes. `Device::trust` still has to
+/// check it against the block list before it trusts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Vouched(Node);
+pub(crate) struct TailnetClaim(Node);
 
-impl Vouched {
+impl TailnetClaim {
     pub(crate) fn node(&self) -> &Node {
         &self.0
     }
 }
 
 #[cfg(test)]
-pub(crate) fn vouched(node: Node) -> Vouched {
-    Vouched(node)
+pub(crate) fn claim(node: Node) -> TailnetClaim {
+    TailnetClaim(node)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,9 +149,9 @@ impl Arrival {
         if me.ips.iter().any(|ip| ip.to_canonical() == self.local) { Ok(me) } else { Err(Refusal::ArrivedOffTailnet) }
     }
 
-    fn caller_is_my_node(&self, me: &Node, whois: Option<Node>) -> Result<Vouched, Refusal> {
+    fn caller_is_my_node(&self, me: &Node, whois: Option<Node>) -> Result<TailnetClaim, Refusal> {
         let node = whois.ok_or(Refusal::UnknownToTailscale)?;
-        if is_mine(me, &node) { Ok(Vouched(node)) } else { Err(Refusal::NotMine) }
+        if is_mine(me, &node) { Ok(TailnetClaim(node)) } else { Err(Refusal::NotMine) }
     }
 }
 
@@ -197,7 +199,7 @@ impl Link {
         self.backend.status().await
     }
 
-    pub(crate) async fn vouch(&self, arrival: Arrival) -> Result<Vouched, Refusal> {
+    pub(crate) async fn claim(&self, arrival: Arrival) -> Result<TailnetClaim, Refusal> {
         arrival.caller_is_on_tailnet()?;
         if !self.enabled_off_thread().await {
             return Err(Refusal::SettingOff);
@@ -532,7 +534,7 @@ mod tests {
     }
 
     struct Decision {
-        vouch: Result<Vouched, Refusal>,
+        claim: Result<TailnetClaim, Refusal>,
         trust: Option<Trust>,
         tailscale_runs: usize,
     }
@@ -591,10 +593,10 @@ mod tests {
                 device.blocked.add(blocked.clone()).unwrap();
             }
             let address = SocketAddr::new(self.peer, 51000);
-            let vouch = link.vouch(Arrival::new(SocketAddr::new(self.local, 7879), address)).await;
-            let caller = Caller { fingerprint: fp(2), address, vouched: vouch.clone().ok() };
+            let claim = link.claim(Arrival::new(SocketAddr::new(self.local, 7879), address)).await;
+            let caller = Caller { fingerprint: fp(2), address, claim: claim.clone().ok() };
             let trust = device.trust(&caller, link.enabled().into()).unwrap();
-            Decision { vouch, trust, tailscale_runs: runs.load(Ordering::SeqCst) }
+            Decision { claim, trust, tailscale_runs: runs.load(Ordering::SeqCst) }
         }
     }
 
@@ -602,7 +604,7 @@ mod tests {
     async fn a_device_of_mine_is_trusted_over_tailscale_when_all_eight_conditions_hold() {
         let scene = Scene::all_conditions_met();
         let decision = scene.decide().await;
-        assert_eq!(decision.vouch, Ok(Vouched(scene.caller.clone())));
+        assert_eq!(decision.claim, Ok(TailnetClaim(scene.caller.clone())));
         assert_eq!(decision.trust, Some(Trust::Tailnet(scene.caller.id.clone())));
         assert_eq!(decision.tailscale_runs, 2);
 
@@ -651,7 +653,7 @@ mod tests {
             breakage(&mut scene);
             let decision = scene.decide().await;
             assert_eq!(decision.trust, None, "{broken}");
-            assert_eq!(decision.vouch.err(), refusal, "{broken}");
+            assert_eq!(decision.claim.err(), refusal, "{broken}");
             assert_eq!(decision.tailscale_runs, tailscale_runs, "{broken}");
         }
     }

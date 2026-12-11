@@ -37,6 +37,7 @@ use crate::{
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
+    peer::Bind,
     tailnet::{self, Link, Node, NodeId, Route, Tailnet},
     tls::{self, Caller},
 };
@@ -188,7 +189,7 @@ pub async fn start(
     }
     syncing.not_announced = not_announced;
     syncing.tasks.push(tokio::spawn(poke_when_edited(library.clone(), syncing.ctx.clone())).abort_handle());
-    syncing.tasks.push(tokio::spawn(keep_in_sync(library, syncing.ctx.clone(), every)).abort_handle());
+    syncing.tasks.push(spawn_sync_loop(library, syncing.ctx.clone(), every));
     Ok(syncing)
 }
 
@@ -294,7 +295,7 @@ impl SyncStatus {
         self.0.poked.notify_one();
     }
 
-    pub(crate) fn heard_from(&self, fingerprint: Fingerprint) {
+    pub(crate) fn retry_if_failing(&self, fingerprint: Fingerprint) {
         if self.devices().get(&fingerprint).is_some_and(|t| t.backoff.failures > 0) {
             self.poked_by(fingerprint);
         }
@@ -575,7 +576,7 @@ async fn require_trusted(
     let (device, link, who) = (ctx.device.clone(), ctx.link.clone(), caller.clone());
     match blocking(move || device.trust(&who, link.enabled().into())).await {
         Ok(Some(_)) => {
-            ctx.status.heard_from(caller.fingerprint);
+            ctx.status.retry_if_failing(caller.fingerprint);
             next.run(request).await
         }
         Ok(None) => ApiError::request(
@@ -622,19 +623,25 @@ pub async fn pull_peer(library: &Library, peer: &HttpPeer, repair: bool) -> kura
     if repair { library.repair_from(peer).await } else { library.pull_from(peer).await }
 }
 
+/// A pull from a paired device, and the address it answered at.
+pub struct Pulled {
+    pub report: PullReport,
+    pub address: String,
+}
+
 pub async fn pull_device(
     library: &Library,
     device: &Device,
     discovery: Option<&Discovery>,
     them: &PairedDevice,
     repair: bool,
-) -> kura_core::Result<(PullReport, String)> {
+) -> kura_core::Result<Pulled> {
     let kept_error = match &them.address {
         Some(address) => {
             let peer = HttpPeer::connect_pinned(address, device, them.fingerprint)?;
             match pull_peer(library, &peer, repair).await {
                 Err(e) if e.is_unreachable() => e,
-                pulled => return Ok((pulled?, address.clone())),
+                pulled => return Ok(Pulled { report: pulled?, address: address.clone() }),
             }
         }
         None => kura_core::Error::Sync(format!(
@@ -643,20 +650,23 @@ pub async fn pull_device(
         )),
     };
     match discover::find(discovery, them.fingerprint, FIND_TIMEOUT).await {
-        Ok(Some(nearby)) if Some(&nearby.address) != them.address.as_ref() => {
-            let peer = HttpPeer::connect_pinned(&nearby.address, device, them.fingerprint)?;
+        Ok(Some(nearby)) if Some(nearby.address.to_string()) != them.address => {
+            let address = nearby.address.to_string();
+            let peer = HttpPeer::connect_pinned(&address, device, them.fingerprint)?;
             let report = pull_peer(library, &peer, repair).await?;
-            let (paired, fingerprint, address) = (device.paired.clone(), them.fingerprint, nearby.address.clone());
-            blocking(move || paired.set_address(fingerprint, &address)).await?;
-            Ok((report, nearby.address))
+            let (paired, fingerprint, kept) = (device.paired.clone(), them.fingerprint, address.clone());
+            blocking(move || paired.set_address(fingerprint, &kept)).await?;
+            Ok(Pulled { report, address })
         }
         _ => Err(kept_error),
     }
 }
 
-pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> impl Future<Output = ()> + Send + 'static {
+/// The loop counts as running from here, before the task first runs, so a `sync_now`
+/// right after `start` waits for a round instead of finding nothing running.
+fn spawn_sync_loop(library: Library, ctx: Arc<Context>, every: Duration) -> AbortHandle {
     let looping = ctx.status.looping();
-    async move {
+    tokio::spawn(async move {
         let _looping = looping;
         let mut rounds = tokio::time::interval(every);
         rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -679,7 +689,8 @@ pub fn keep_in_sync(library: Library, ctx: Arc<Context>, every: Duration) -> imp
                 ctx.status.asked_round_finished();
             }
         }
-    }
+    })
+    .abort_handle()
 }
 
 async fn poke_when_edited(library: Library, ctx: Arc<Context>) {
@@ -729,7 +740,7 @@ async fn routes_to_poke(ctx: &Context, blocked: &[Blocked]) -> Vec<Route> {
 
 async fn poke_node(device: &Device, route: Route) {
     let pin = tls::Pin::Tailnet(device.blocked.clone());
-    if let Ok(peer) = HttpPeer::build(&route.remote.to_string(), device, pin, Some(route.local)) {
+    if let Ok(peer) = HttpPeer::build(&route.remote.to_string(), device, pin, Bind::Tailnet(route.local)) {
         let _ = peer.poke().await;
     }
 }
@@ -758,7 +769,7 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
             continue;
         }
         match pull_device(library, device, discovery.as_ref(), them, false).await {
-            Ok((report, _)) => report_pulled(status, &them.name, them.fingerprint, &report),
+            Ok(pulled) => report_pulled(status, &them.name, them.fingerprint, &pulled.report),
             Err(e) => report_failed(status, &them.name, them.fingerprint, &e),
         }
     }
@@ -805,14 +816,14 @@ struct Failed {
 
 async fn pull_node(library: &Library, device: &Device, route: Route) -> Result<Reached, Failed> {
     let pin = tls::Pin::Tailnet(device.blocked.clone());
-    let peer = HttpPeer::build(&route.remote.to_string(), device, pin, Some(route.local))
+    let peer = HttpPeer::build(&route.remote.to_string(), device, pin, Bind::Tailnet(route.local))
         .map_err(|error| Failed { error, fingerprint: None })?;
     match pull_peer(library, &peer, false).await {
         Ok(report) => {
-            let fingerprint = peer.fingerprint().expect("a reply means TLS showed a certificate");
+            let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
             Ok(Reached { report, fingerprint })
         }
-        Err(error) => Err(Failed { error, fingerprint: peer.fingerprint() }),
+        Err(error) => Err(Failed { error, fingerprint: peer.last_accepted_fingerprint() }),
     }
 }
 
@@ -997,7 +1008,7 @@ mod tests {
             let stranger = Caller {
                 fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
                 address: "127.0.0.1:1".parse().unwrap(),
-                vouched: None,
+                claim: None,
             };
             let app = router(ctx).layer(Extension(stranger)).with_state(library);
 
@@ -1018,7 +1029,7 @@ mod tests {
 
             let started = block_reads_of(&mine.dir.join("blocked.json"));
             let pin = tls::Pin::Tailnet(mine.blocked.clone());
-            let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, None).unwrap();
+            let peer = HttpPeer::build(&server.address.to_string(), &mine, pin, Bind::Any).unwrap();
             let hello = free_while_reading(started, tokio::spawn(async move { kura_core::Peer::hello(&peer).await }));
             assert!(matches!(hello.await, Err(kura_core::Error::Refused { .. })));
         });
@@ -1198,8 +1209,8 @@ mod tests {
         status.synced(fine);
         assert!(!status.due(failing, now));
 
-        status.heard_from(failing);
-        status.heard_from(fine);
+        status.retry_if_failing(failing);
+        status.retry_if_failing(fine);
 
         assert!(status.due(failing, now), "it is retried now, not in a minute");
         assert!(status.0.poked.notified().now_or_never().is_some(), "the pull loop is woken once");

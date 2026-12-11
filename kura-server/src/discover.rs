@@ -81,7 +81,7 @@ fn truncate(text: &str, max: usize) -> &str {
 pub struct Nearby {
     pub name: String,
     pub fingerprint: Fingerprint,
-    pub address: String,
+    pub address: SocketAddr,
 }
 
 const NEARBY_LISTEN: Duration = Duration::from_millis(1500);
@@ -144,11 +144,7 @@ fn parse(service: &ResolvedService) -> Option<Nearby> {
         service.get_addresses().iter().map(|a| a.to_ip_addr()).filter(|a| !is_link_local_v6(a)).collect();
     addresses.sort_by_key(|a| (a.is_ipv6(), *a));
     let address = SocketAddr::new(*addresses.first()?, service.get_port());
-    Some(Nearby {
-        name: clean_name(&mdns_sd::instance_name_unescaped(&service.fullname)),
-        fingerprint,
-        address: address.to_string(),
-    })
+    Some(Nearby { name: clean_name(&mdns_sd::instance_name_unescaped(&service.fullname)), fingerprint, address })
 }
 
 fn is_link_local_v6(address: &IpAddr) -> bool {
@@ -178,6 +174,6 @@ mod tests {
         let device = parse(&service(&[("fp", FP), ("v", "1")], "fe80::1,2001:db8::7,192.168.0.59")).unwrap();
         assert_eq!(device.name, "server");
         assert_eq!(device.fingerprint, FP.parse().unwrap());
-        assert_eq!(device.address, "192.168.0.59:7879");
+        assert_eq!(device.address, "192.168.0.59:7879".parse().unwrap());
     }
 }

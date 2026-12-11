@@ -117,18 +117,30 @@ pub struct Row {
     pub address: Option<String>,
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
-    pub trust: Vec<String>,
+    pub trust: Vec<Trust>,
 }
 
+/// Why this device syncs with another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trust {
+    /// It was paired with a code.
+    Code,
+    /// It is one of this account's devices on Tailscale.
+    Tailnet,
+}
+
+/// Every device this one knows: those paired with a code and those only seen on Tailscale.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Rows {
-    pub paired: Vec<Row>,
+    #[serde(rename = "paired")]
+    pub devices: Vec<Row>,
 }
 
 async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     let device = ctx.device.clone();
     let (paired, blocked) = blocking(move || Ok::<_, Error>((device.paired.list()?, device.blocked.list()?))).await?;
-    Ok(Json(Rows { paired: rows(&paired, &blocked, &ctx.status, ctx.link.enabled_off_thread().await) }))
+    Ok(Json(Rows { devices: rows(&paired, &blocked, &ctx.status, ctx.link.enabled_off_thread().await) }))
 }
 
 pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, tailscale: bool) -> Vec<Row> {
@@ -137,7 +149,7 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     let removed = |fingerprint: Fingerprint, seen: Option<&Seen>| {
         blocked.iter().any(|b| b.fingerprint == fingerprint || seen.is_some_and(|s| b.node.as_ref() == Some(&s.node)))
     };
-    let row = |who, address, fingerprint: Fingerprint, trust: Vec<String>| {
+    let row = |who, address, fingerprint: Fingerprint, trust: Vec<Trust>| {
         let status = status.of(fingerprint);
         Row { who, address, last_synced: status.last_synced, last_error: status.last_error, trust }
     };
@@ -145,9 +157,9 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     let mut rows = Vec::new();
     for d in paired {
         let tailnet = seen.iter().find(|(fingerprint, _)| *fingerprint == d.fingerprint).map(|(_, s)| s);
-        let mut trust = vec!["code".to_owned()];
+        let mut trust = vec![Trust::Code];
         if tailnet.is_some() && tailscale {
-            trust.push("tailnet".to_owned());
+            trust.push(Trust::Tailnet);
         }
         let address = tailnet.map_or(d.address.clone(), |s| Some(s.address.clone()));
         rows.push(row(Identity::new(&d.name, d.fingerprint), address, d.fingerprint, trust));
@@ -156,7 +168,7 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
         if paired.iter().any(|d| d.fingerprint == *fingerprint) || removed(*fingerprint, Some(s)) {
             continue;
         }
-        let trust = if tailscale { vec!["tailnet".to_owned()] } else { Vec::new() };
+        let trust = if tailscale { vec![Trust::Tailnet] } else { Vec::new() };
         rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), *fingerprint, trust));
     }
     rows
@@ -208,7 +220,7 @@ async fn nearby(State(ctx): State<Arc<Context>>) -> ApiResult<Json<NearbyList>> 
         .map(|them| NearbyView {
             paired: paired.contains(&them.fingerprint),
             who: Identity::new(&them.name, them.fingerprint),
-            address: them.address,
+            address: them.address.to_string(),
         })
         .collect();
     Ok(Json(NearbyList { nearby }))
@@ -239,8 +251,9 @@ async fn pair_with(
         let them = pair::pair_with(address, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port())).await?;
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
-    let found = pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?;
-    let Some(found) = found else {
+    let pair::TailnetPairing::Paired(found) =
+        pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?
+    else {
         return Err(ApiError::request(
             StatusCode::CONFLICT,
             "code_needed",
@@ -357,11 +370,28 @@ mod tests {
             let rows = rows(&paired, std::slice::from_ref(&removed_node), &status, tailscale);
             rows.into_iter().map(|row| (row.who.name, row.trust)).collect::<Vec<_>>()
         };
-        let strings = |trust: &[&str]| trust.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(
             listed(true),
-            [("paired".to_owned(), strings(&["code", "tailnet"])), ("tailnet2".to_owned(), strings(&["tailnet"])),]
+            [("paired".to_owned(), vec![Trust::Code, Trust::Tailnet]), ("tailnet2".to_owned(), vec![Trust::Tailnet])]
         );
-        assert_eq!(listed(false), [("paired".to_owned(), strings(&["code"])), ("tailnet2".to_owned(), strings(&[])),]);
+        assert_eq!(listed(false), [("paired".to_owned(), vec![Trust::Code]), ("tailnet2".to_owned(), vec![])]);
+    }
+
+    #[test]
+    fn the_device_list_keeps_its_json_shape() {
+        let json = serde_json::json!({
+            "paired": [{
+                "name": "mac",
+                "fingerprint": "01".repeat(32),
+                "short": "0101 0101 0101",
+                "address": "100.64.0.1:7879",
+                "last_synced": null,
+                "last_error": null,
+                "trust": ["code", "tailnet"],
+            }]
+        });
+        let rows: Rows = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(rows.devices[0].trust, [Trust::Code, Trust::Tailnet]);
+        assert_eq!(serde_json::to_value(&rows).unwrap(), json);
     }
 }
