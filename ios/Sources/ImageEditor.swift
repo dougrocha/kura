@@ -27,18 +27,18 @@ struct ImageEditor: View {
                 ContentUnavailableView("Image Deleted", systemImage: "trash")
             }
         }
-        // The close button floats over the sheet, over the picture's corner, outside the form's rows.
+        // The close button floats in the sheet's corner, above the picture.
         .overlay(alignment: .topTrailing) {
             Button(action: done) {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
-                    .frame(width: 36, height: 36)
+                    .frame(width: Self.closeSize, height: Self.closeSize)
                     .contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .padding(.top, 26)
-            .padding(.trailing, 26)
+            .padding(.top, Self.closeTop)
+            .padding(.trailing, Self.margin)
             .accessibilityLabel("Done")
         }
         .notice(library.notice, at: .bottom) { library.dismissNotice() }
@@ -53,17 +53,15 @@ struct ImageEditor: View {
 
     private func form(_ image: KuraImage) -> some View {
         Form {
-            // The picture starts right under the grabber.
+            // The picture starts under the close button, then a row of small actions.
             Section {
-                preview(image)
-                    .frame(maxWidth: .infinity, maxHeight: 320)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-            Section {
-                actions(image)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
+                VStack(spacing: 12) {
+                    preview(image)
+                        .frame(maxWidth: .infinity, maxHeight: 300)
+                    actions(image)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             }
             // One card, as on the Mac: a title on the left of each row, its content after it.
             Section {
@@ -141,11 +139,9 @@ struct ImageEditor: View {
                     Text(failure.message(for: name)).font(.footnote).foregroundStyle(.red)
                 }
             }
-            Section {
-                Button("Delete Image", role: .destructive) { deleting = true }
-            }
         }
-        .contentMargins(.top, 16, for: .scrollContent)
+        .contentMargins(.top, Self.closeTop + Self.closeSize + 8, for: .scrollContent)
+        .contentMargins(.horizontal, Self.margin, for: .scrollContent)
         .listSectionSpacing(20)
         .onChange(of: focused) { old, _ in
             switch old {
@@ -172,6 +168,8 @@ struct ImageEditor: View {
         .task(id: hash) { await load(image) }
     }
 
+    private var pixels: CGSize? { data.flatMap(PixelSize.of) }
+
     private func hasText(_ image: KuraImage) -> Bool { image.caption?.text.isEmpty == false }
 
     private func scanTitle(_ image: KuraImage) -> String {
@@ -179,37 +177,49 @@ struct ImageEditor: View {
         return image.caption?.isManual == true ? "Replace with Scan" : "Scan Again"
     }
 
-    /// Copy is what you came for; Share sits beside it. Delete is the last row of the sheet.
+    /// Copy is what you came for, so it leads, filled; Share beside it; Delete at the far end, in red.
     private func actions(_ image: KuraImage) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button { Task { _ = await library.copy(image) } } label: {
-                actionLabel("Copy", "doc.on.doc")
+                actionIcon("doc.on.doc")
             }
             .buttonStyle(.borderedProminent)
+            .accessibilityLabel("Copy")
             Group {
                 if let data {
                     ShareLink(item: ImageFile(data: data, name: image.name), preview: SharePreview(image.name)) {
-                        actionLabel("Share", "square.and.arrow.up")
+                        actionIcon("square.and.arrow.up")
                     }
                 } else {
-                    Button {} label: { actionLabel("Share", "square.and.arrow.up") }.disabled(true)
+                    Button {} label: { actionIcon("square.and.arrow.up") }.disabled(true)
                 }
             }
             .buttonStyle(.bordered)
+            .accessibilityLabel("Share")
+            Spacer(minLength: 0)
+            Button(role: .destructive) { deleting = true } label: {
+                actionIcon("trash")
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .accessibilityLabel("Delete Image")
         }
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
+        .buttonBorderShape(.circle)
+        .controlSize(.regular)
+        // Each circle sits in a 44 pt target; the outer ones line up with the picture's edges.
+        .padding(.horizontal, -4)
     }
 
-    private func actionLabel(_ title: String, _ symbol: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-            Text(title)
-        }
-        .fontWeight(.semibold)
-        .frame(maxWidth: .infinity)
+    /// A 17 pt symbol in a 36 pt circle.
+    private func actionIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.body.weight(.medium))
+            .frame(width: 22, height: 22)
     }
 
+    private static let margin: CGFloat = 20
+    private static let closeTop: CGFloat = 16
+    private static let closeSize: CGFloat = 36
     private static let line: CGFloat = 28
 
     /// A card row: the title in a fixed column, then the content, then an optional control.
@@ -228,7 +238,7 @@ struct ImageEditor: View {
         let gif = image.showsGIFBadge
         var parts = [gif ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
         if gif, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
-        if let size = data.flatMap(PixelSize.of) { parts.append("\(Int(size.width)) × \(Int(size.height))") }
+        if let size = pixels { parts.append("\(Int(size.width)) × \(Int(size.height))") }
         return parts.joined(separator: ", ")
     }
 
@@ -236,10 +246,13 @@ struct ImageEditor: View {
         if loadFailed {
             ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
         } else {
-            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, togglable: true,
+            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, badgeInset: 10, togglable: true,
                           loaded: { duration = $0.duration }) {
                 StillImage(source: library.thumbnail(image, size: .preview))
             }
+            // Shaped like the picture, so the GIF badge sits on its corner.
+            .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: 16))
         }
     }
 

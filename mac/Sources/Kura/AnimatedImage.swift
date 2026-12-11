@@ -149,7 +149,7 @@ enum AnimationLoader {
 }
 
 /// The still picture, with the animation drawn over it while it plays. With `togglable`,
-/// a click pauses or plays it.
+/// a click pauses or plays it and a play or pause glyph shows for a moment.
 struct AnimatedImage<Still: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: KuraImage
@@ -158,19 +158,19 @@ struct AnimatedImage<Still: View>: View {
     let playing: Bool
     let fill: Bool
     let badgeInset: CGFloat?
+    let compactBadge: Bool
     let togglable: Bool
     let loaded: ((Animation) -> Void)?
     let still: Still
     @State private var animation: Animation?
     @State private var started = Date()
     @State private var choice: Bool?
-    @State private var hovering = false
-
-    private var paused: Bool { togglable && choice == false }
+    @State private var glyph: String?
+    @State private var flashes = 0
 
     init(
         _ image: KuraImage, client: KuraClient?, maxPixel: Int, playing: Bool, fill: Bool = false,
-        badgeInset: CGFloat? = nil, togglable: Bool = false, loaded: ((Animation) -> Void)? = nil,
+        badgeInset: CGFloat? = nil, compactBadge: Bool = false, togglable: Bool = false, loaded: ((Animation) -> Void)? = nil,
         @ViewBuilder still: () -> Still
     ) {
         self.image = image
@@ -179,6 +179,7 @@ struct AnimatedImage<Still: View>: View {
         self.playing = playing
         self.fill = fill
         self.badgeInset = badgeInset
+        self.compactBadge = compactBadge
         self.togglable = togglable
         self.loaded = loaded
         self.still = still()
@@ -206,36 +207,39 @@ struct AnimatedImage<Still: View>: View {
             }
             .animation(reduceMotion ? nil : .easeIn(duration: 0.12), value: shows)
             .overlay(alignment: .bottomLeading) {
+                // A tile's badge gives way to the animation; a togglable picture keeps it.
                 if let badgeInset, image.showsGIFBadge {
-                    GIFBadge()
+                    GIFBadge(compact: compactBadge)
                         .padding(badgeInset)
-                        .opacity(shows ? 0 : 1)
+                        .opacity(shows && !togglable ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: shows)
                 }
             }
             .overlay {
-                if togglable, image.showsGIFBadge, hovering || (paused && animation?.hash == image.hash) {
-                    Image(systemName: shows ? "pause.fill" : "play.fill")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 40, height: 40)
+                if let glyph {
+                    Image(systemName: glyph)
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 48, height: 48)
                         #if os(macOS)
                         .background(.regularMaterial, in: .circle)
                         #else
                         .glassEffect(.regular, in: .circle)
                         #endif
-                        .transition(.opacity)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
-            .animation(.easeOut(duration: 0.15), value: hovering)
-            #if os(macOS)
-            .onHover { hovering = $0 }
-            #endif
+            .animation(.easeOut(duration: 0.18), value: glyph)
             .contentShape(.rect)
             // Only a togglable picture takes taps: an always-on tap here would swallow the tap
             // of the view around it, such as the iPhone grid's tap to copy.
-            .gesture(TapGesture().onEnded { if image.showsGIFBadge { choice = !shows } }, isEnabled: togglable)
+            .gesture(TapGesture().onEnded(toggle), isEnabled: togglable)
+            .task(id: flashes) {
+                guard glyph != nil else { return }
+                try? await Task.sleep(for: .milliseconds(650))
+                if !Task.isCancelled { glyph = nil }
+            }
             .task(id: "\(image.hash) \(playing)") {
                 guard playing, image.isAnimatable else { return }
                 if animation?.hash != image.hash {
@@ -244,7 +248,18 @@ struct AnimatedImage<Still: View>: View {
                 if let animation, animation.hash == image.hash { loaded?(animation) }
             }
             .onChange(of: shows) { started = Date() }
-            .onChange(of: image.hash) { choice = nil }
+            .onChange(of: image.hash) {
+                choice = nil
+                glyph = nil
+            }
+    }
+
+    private func toggle() {
+        guard image.showsGIFBadge else { return }
+        let play = !shows
+        choice = play
+        glyph = play ? "play.fill" : "pause.fill"
+        flashes += 1
     }
 }
 
@@ -276,14 +291,16 @@ struct CopyPlaying<Content: View>: View {
     }
 }
 
-/// The "GIF" mark on a tile: one size and one frosted capsule everywhere.
+/// The "GIF" mark on a tile: one frosted capsule everywhere, smaller on a list row's thumbnail.
 struct GIFBadge: View {
+    var compact = false
+
     var body: some View {
         Text("GIF")
-            .font(.caption2.weight(.semibold))
+            .font(compact ? .system(size: 8, weight: .bold) : .caption2.weight(.semibold))
             .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, compact ? 3.5 : 6)
+            .padding(.vertical, compact ? 1 : 2.5)
             #if os(macOS)
             .background(.regularMaterial, in: .capsule)
             #else

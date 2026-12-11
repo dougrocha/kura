@@ -5,7 +5,6 @@ struct ContentView: View {
     @FocusState private var searchFocused: Bool
     @State private var choosingFiles = false
     @State private var dropTargeted = false
-    @State private var renaming: KuraImage?
     @State private var deleting: KuraImage?
 
     var body: some View {
@@ -20,8 +19,11 @@ struct ContentView: View {
                 let image = library.image(in: ids)
                 Button("Copy") { Task { await library.copy(image) } }
                 Divider()
-                Button("Rename…") { renaming = image }
-                    .disabled(image == nil)
+                Button("Rename") {
+                    library.selection = image?.id
+                    library.requestRename()
+                }
+                .disabled(image == nil)
                 Button("Delete…", role: .destructive) { deleting = image }
                     .disabled(image == nil)
             } primaryAction: { ids in
@@ -97,13 +99,9 @@ struct ContentView: View {
             Task { await library.add(urls.map(NewImage.file)) }
         }
         .onChange(of: library.addRequests) { choosingFiles = true }
-        .onChange(of: library.renameRequests) {
-            if renaming == nil && deleting == nil { renaming = library.selected }
-        }
         .onChange(of: library.deleteRequests) {
-            if renaming == nil && deleting == nil { deleting = library.selected }
+            if deleting == nil { deleting = library.selected }
         }
-        .sheet(item: $renaming) { image in RenameSheet(image: image) }
         .confirmationDialog(
             "Delete “\(deleting?.name ?? "")”?",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -183,7 +181,7 @@ struct ImageRow: View {
             CopyPlaying(image) { copied in
                 AnimatedImage(
                     image, client: library.client, maxPixel: 128,
-                    playing: copied || (!reduceMotion && hoverPlays), fill: true
+                    playing: copied || (!reduceMotion && hoverPlays), fill: true, badgeInset: 3, compactBadge: true
                 ) {
                     Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
                 }
@@ -192,27 +190,18 @@ struct ImageRow: View {
             .clipShape(.rect(cornerRadius: 8))
             .burstOnCopy(image)
 
-            // A row without tags centres its title on the thumbnail. A GIF says so on the
-            // second line, as a small outlined tag: a badge would cover a quarter of a 40-pt thumbnail.
-            VStack(alignment: .leading, spacing: 2) {
+            // A row without tags centres its title on the thumbnail.
+            VStack(alignment: .leading, spacing: 1) {
                 Text(image.name).lineLimit(1)
-                if image.showsGIFBadge || subtitle != nil {
-                    HStack(spacing: 5) {
-                        if image.showsGIFBadge {
-                            Text("GIF")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .overlay { Capsule().strokeBorder(.secondary, lineWidth: 1) }
-                        }
-                        if let subtitle { subtitle.font(.caption).lineLimit(1) }
-                    }
-                    .foregroundStyle(.secondary)
+                if let subtitle {
+                    subtitle
+                        .font(.subheadline)
+                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .lineLimit(1)
                 }
             }
         }
         .frame(height: 40)
-        .padding(.vertical, 2)
         .accessibilityLabel(image.showsGIFBadge ? "\(image.name), GIF" : image.name)
         .onHover { hovering = $0 }
         .task(id: hovering) {
@@ -278,6 +267,12 @@ struct ImageDetail: View {
     let image: KuraImage
     @State private var duration: Double?
     @State private var pixels: CGSize?
+    @State private var renaming: String?
+
+    init(image: KuraImage, renaming: Bool = false) {
+        self.image = image
+        _renaming = State(initialValue: renaming ? image.hash : nil)
+    }
 
     /// "PNG, 1200 × 800" or "GIF, 4 s, 480 × 270".
     private var info: String {
@@ -289,25 +284,33 @@ struct ImageDetail: View {
     }
 
     var body: some View {
-        // One centred column: the picture, one quiet line saying what it is, then the pills.
+        // One centred column: the picture, its name, one quiet line saying what it is, then the pills.
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             AnimatedImage(
-                image, client: library.client, maxPixel: 1000, playing: true, togglable: true,
+                image, client: library.client, maxPixel: 1000, playing: true, badgeInset: 10, togglable: true,
                 loaded: { duration = $0.duration }
             ) {
                 PreviewImage(source: library.thumbnail(image, size: .preview))
             }
-            // Shaped like the picture once its size is known, so the caption sits right under it.
+            // Shaped like the picture once its size is known, so the badge sits on its corner
+            // and the name right under it.
             .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
+            .clipShape(.rect(cornerRadius: pixels == nil ? 0 : 10))
             .frame(maxWidth: .infinity, maxHeight: pixels == nil ? .infinity : nil)
             .layoutPriority(1)
             .burstOnCopy(image)
-            .padding(.bottom, 12)
+            .padding(.bottom, 14)
+            NameField(image: image, editing: Binding(
+                get: { renaming == image.hash },
+                set: { renaming = $0 ? image.hash : nil }
+            ))
+            .id(image.hash)
             Text(info)
-                .font(.footnote)
+                .font(.subheadline)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                .padding(.bottom, 8)
+                .padding(.top, 2)
+                .padding(.bottom, 14)
             DetailPills(image: image).id(image.hash)
                 .frame(maxWidth: 560)
             Spacer(minLength: 0)
@@ -315,8 +318,8 @@ struct ImageDetail: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: image.hash) { duration = nil }
+        .onChange(of: library.renameRequests) { renaming = library.selected?.hash }
         .task(id: image.hash) { pixels = await PixelSize.load(image, client: library.client) }
-        .navigationTitle(image.name)
     }
 }
 

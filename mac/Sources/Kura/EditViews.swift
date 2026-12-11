@@ -1,56 +1,67 @@
 import SwiftUI
 
-struct RenameSheet: View {
+/// The picture's name, in its own words. A click or Rename turns it into a field in place:
+/// Return or clicking away saves, Escape puts it back.
+struct NameField: View {
     @Environment(LibraryModel.self) private var library
-    @Environment(\.dismiss) private var dismiss
     let image: KuraImage
-    @State private var name: String
+    @Binding var editing: Bool
+    @State private var draft = ""
     @State private var failure: EditFailure?
-    @State private var saving = false
+    @State private var hovering = false
     @FocusState private var focused: Bool
 
-    init(image: KuraImage) {
-        self.image = image
-        _name = State(initialValue: image.name)
-    }
-
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSave: Bool { !trimmed.isEmpty && trimmed != image.name && !saving }
+    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Rename Image").font(.headline)
-            TextField("Name", text: $name)
-                .focused($focused)
-                .onSubmit(save)
-                .onChange(of: name) { failure = nil }
-            if let failure {
-                Text(failure.message(for: trimmed))
-                    .font(.callout)
-                    .foregroundStyle(.red)
+        VStack(spacing: 4) {
+            Group {
+                if editing {
+                    TextField("Name", text: $draft)
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.center)
+                        .frame(width: 320)
+                        .focused($focused)
+                        .onSubmit(save)
+                        .onExitCommand(perform: cancel)
+                        .onAppear {
+                            draft = image.name
+                            focused = true
+                        }
+                        .onChange(of: focused) { if !focused && editing { save() } }
+                        .onChange(of: draft) { failure = nil }
+                } else {
+                    Text(image.name)
+                        .lineLimit(1)
+                        .onTapGesture { editing = true }
+                        .help("Click to rename")
+                }
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Rename", action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.glassProminent)
-                    .disabled(!canSave)
+            .font(.title3.weight(.semibold))
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(Color.primary.opacity(editing ? 0.05 : hovering ? 0.06 : 0), in: .rect(cornerRadius: 7))
+            .overlay {
+                if editing { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5) }
+            }
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            if let failure {
+                Text(failure.message(for: trimmed)).font(.callout).foregroundStyle(.red)
             }
         }
-        .padding(20)
-        .frame(width: 360)
-        .onAppear { focused = true }
+    }
+
+    private func cancel() {
+        failure = nil
+        editing = false
     }
 
     private func save() {
-        guard canSave else { return }
-        saving = true
+        guard !trimmed.isEmpty, trimmed != image.name else { return cancel() }
         Task {
             failure = await library.rename(image, to: trimmed)
-            saving = false
-            if failure == nil { dismiss() }
+            if failure == nil { editing = false } else { focused = true }
         }
     }
 }
@@ -73,23 +84,23 @@ struct DetailPills: View {
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
                 if adding {
-                    TextField("Tag", text: $draft)
-                        .textFieldStyle(.plain)
-                        .font(.callout)
-                        .frame(width: 96)
-                        .focused($focused)
-                        .onSubmit(add)
-                        .onExitCommand(perform: cancel)
-                        .onAppear { focused = true }
-                        .padding(.horizontal, 12)
-                        .frame(height: Pill.height)
-                        .pill()
-                } else {
-                    Button { adding = true } label: {
-                        Label("Add Tag", systemImage: "plus").pillLabel()
+                    HStack(spacing: 6) {
+                        Image(systemName: "tag").foregroundStyle(Color.accentColor)
+                        TextField("Tag", text: $draft)
+                            .textFieldStyle(.plain)
+                            .frame(width: 96)
+                            .focused($focused)
+                            .onSubmit(add)
+                            .onExitCommand(perform: cancel)
+                            .onAppear { focused = true }
                     }
-                    .buttonStyle(.plain)
-                    .help("Add a tag")
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .frame(height: Pill.height)
+                    .overlay { Capsule(style: .circular).inset(by: 0.75).stroke(Color.accentColor.opacity(0.7), lineWidth: 1.5) }
+                } else {
+                    ActionPill("Add Tag", systemImage: "plus") { adding = true }
+                        .help("Add a tag")
                 }
                 TextPill(image: image, failure: $failure)
             }
@@ -129,25 +140,57 @@ struct DetailPills: View {
     }
 }
 
-/// The one pill shape under the picture: 28 pt high, a capsule, callout text.
+/// The pills under the picture are 28 pt capsules with callout text. A tag is filled with a tint
+/// of the accent colour; an action has no fill, a hairline outline, a leading symbol and accent text.
 enum Pill {
     static let height: CGFloat = 28
 }
 
-extension View {
-    func pill() -> some View {
-        background(Color.primary.opacity(0.06), in: .capsule)
-            .glassEffect(.regular, in: .capsule)
+/// An action under the picture, such as Add Tag: a plain button in the outlined shape.
+struct ActionPill: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    init(_ title: String, systemImage: String, action: @escaping () -> Void) {
+        self.title = title
+        self.systemImage = systemImage
+        self.action = action
     }
 
-    /// A pill button's label: secondary text and icon.
-    func pillLabel() -> some View {
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .labelStyle(PillLabelStyle())
+                .actionPill(fill: hovering ? 0.05 : 0)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// A symbol and a title, 6 pt apart.
+private struct PillLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.imageScale(.medium)
+            configuration.title
+        }
+    }
+}
+
+extension View {
+    /// The outlined action shape, for a button or for a state such as Scanning.
+    func actionPill(fill: Double = 0) -> some View {
         font(.callout)
-            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            .foregroundStyle(Color.accentColor)
             .padding(.horizontal, 12)
             .frame(height: Pill.height)
+            .background(Color.primary.opacity(fill), in: .capsule)
+            // A stroked path rather than a border: drawn the same in the app and in screenshots.
+            .overlay { Capsule(style: .circular).inset(by: 0.5).stroke(Color.primary.opacity(0.16), lineWidth: 1) }
             .contentShape(.capsule)
-            .pill()
     }
 }
 
@@ -173,7 +216,7 @@ private struct TagPill: View {
         .font(.callout)
         .padding(.horizontal, 12)
         .frame(height: Pill.height)
-        .pill()
+        .background(Color.accentColor.opacity(0.16), in: .capsule)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityAction(named: "Remove tag \(tag)", remove)
@@ -200,20 +243,14 @@ private struct TextPill: View {
                     ProgressView().controlSize(.mini)
                     Text("Scanning…")
                 }
-                .pillLabel()
+                .actionPill()
             } else if text.isEmpty {
                 let outcome = library.captions.outcomes[image.hash]
-                Button { scan() } label: {
-                    Label(outcome == nil ? "Scan for Text" : "Scan Again", systemImage: "text.viewfinder").pillLabel()
-                }
-                .buttonStyle(.plain)
+                ActionPill(outcome == nil ? "Scan for Text" : "Scan Again", systemImage: "text.viewfinder") { scan() }
                 .help(outcome?.words ?? "Read the words in this image, so search finds them")
                 .contextMenu { Button("Add Text…") { editing = true } }
             } else {
-                Button { showing.toggle() } label: {
-                    Label("Text", systemImage: "text.viewfinder").pillLabel()
-                }
-                .buttonStyle(.plain)
+                ActionPill("Text", systemImage: "text.quote") { showing.toggle() }
                 .help("The words in this image")
                 .popover(isPresented: $showing, arrowEdge: .bottom) { popover }
             }
