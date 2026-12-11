@@ -55,10 +55,7 @@ implicit_clone     = "warn"
 use_self           = "warn"
 
 [profile.release]
-codegen-units = 1
-lto           = true
-panic         = "abort"
-strip         = true
+strip = true
 
 [dependencies]
 clap = { workspace = true }
