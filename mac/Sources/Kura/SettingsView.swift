@@ -146,14 +146,6 @@ struct KuraPane: View {
     var body: some View {
         Form {
             Section {
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    SettingRow("Server", running(now: context.date)) {
-                        Button("Restart…") { restarting = true }
-                    }
-                }
-                if let error = library.error {
-                    Text(error).foregroundStyle(.red).textSelection(.enabled)
-                }
                 if let config = sample ?? library.config {
                     SettingRow("Library", libraryLine(config)) {
                         Button("Show in Finder") {
@@ -171,6 +163,14 @@ struct KuraPane: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: appearance) { _, new in new.apply() }
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    SettingRow("Server", running(now: context.date)) {
+                        Button("Restart…") { restarting = true }.buttonStyle(.borderless)
+                    }
+                }
+                if let error = library.error {
+                    Text(error).foregroundStyle(.red).textSelection(.enabled)
+                }
             }
 
             if let config = sample ?? library.config, Self.hasUpdates { UpdateCard(config: config) }
