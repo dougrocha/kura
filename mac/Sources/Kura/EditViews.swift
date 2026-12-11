@@ -75,7 +75,7 @@ struct DetailPills: View {
     var body: some View {
         VStack(spacing: 8) {
             FlowLayout(spacing: 8, centered: true) {
-                ActionPill("Copy", systemImage: "doc.on.doc") { Task { await library.copy(image) } }
+                ActionPill("Copy", systemImage: "doc.on.doc", prominent: true) { Task { await library.copy(image) } }
                     .help("Copy the image (⌘C)")
                 ForEach(image.tags, id: \.self) { tag in
                     TagPill(tag: tag) { remove(tag) }
@@ -145,20 +145,33 @@ enum Pill {
 struct ActionPill: View {
     let title: String
     let systemImage: String
+    var prominent = false
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: String, systemImage: String, action: @escaping () -> Void) {
+    init(_ title: String, systemImage: String, prominent: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.systemImage = systemImage
+        self.prominent = prominent
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .labelStyle(PillLabelStyle())
-                .actionPill(fill: hovering ? 0.05 : 0)
+            if prominent {
+                Label(title, systemImage: systemImage)
+                    .labelStyle(PillLabelStyle())
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: Pill.height)
+                    .background(Color.accentColor.opacity(hovering ? 0.85 : 1), in: .capsule)
+                    .contentShape(.capsule)
+            } else {
+                Label(title, systemImage: systemImage)
+                    .labelStyle(PillLabelStyle())
+                    .actionPill(fill: hovering ? 0.05 : 0)
+            }
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

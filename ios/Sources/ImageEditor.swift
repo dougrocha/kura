@@ -244,7 +244,7 @@ struct ImageEditor: View {
 
     private func info(_ image: KuraImage) -> String {
         let gif = image.showsGIFBadge
-        var parts = [gif ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
+        var parts = gif ? [] : [image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
         if gif, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
         if let size = pixels { parts.append("\(Int(size.width)) × \(Int(size.height))") }
         return parts.joined(separator: ", ")

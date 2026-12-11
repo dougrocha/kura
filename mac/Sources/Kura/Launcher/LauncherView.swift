@@ -4,7 +4,7 @@ struct LauncherView: View {
     static let size = CGSize(width: 720, height: 520)
     let launcher: Launcher
     @FocusState private var focused: Bool
-    @State private var panelSize = CGSize(width: 300, height: 120)
+    @State private var panelSize = CGSize(width: ActionPanelPlacement.width, height: 120)
 
     private var countLabel: String {
         let count = launcher.page.items.count
@@ -83,17 +83,19 @@ private struct LauncherResults: View {
     var body: some View {
         let items = launcher.page.items
         if items.isEmpty {
-            if launcher.query.isEmpty {
+            VStack(spacing: 12) {
                 Text(launcher.page.emptyTitle)
                     .font(.title3)
                     .foregroundStyle(hintColor)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Text(launcher.page.emptyTitle)
-                    .font(.title3)
-                    .foregroundStyle(hintColor)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !launcher.query.isEmpty {
+                    Button("Clear Search") {
+                        launcher.query = ""
+                        launcher.focusSearch()
+                    }
+                    .controlSize(.large)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { scroller in
                 ScrollView {
@@ -198,6 +200,7 @@ struct ActionPanelPlacement {
     let origin: CGPoint
     let anchor: UnitPoint
 
+    static let width: CGFloat = 232
     static let gap: CGFloat = 8
     static let margin: CGFloat = 12
     static let footer: CGFloat = 36
@@ -281,7 +284,7 @@ private struct LauncherActionPanel: View {
             }
         }
         .padding(6)
-        .frame(width: 300)
+        .frame(width: ActionPanelPlacement.width)
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.9), in: .rect(cornerRadius: 12))
         .background(.thickMaterial, in: .rect(cornerRadius: 12))
         .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }

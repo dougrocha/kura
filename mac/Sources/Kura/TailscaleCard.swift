@@ -143,8 +143,8 @@ struct TailscaleSection: View {
 }
 
 enum TailscaleWords {
-    static let caption = "Pairs with a code once, then syncs anywhere."
-    static let offHint = "Syncs your devices away from home"
+    static let caption = "Syncs your devices anywhere over Tailscale."
+    static let offHint = "Turn it on to sync away from home"
 }
 
 enum Tailnet {

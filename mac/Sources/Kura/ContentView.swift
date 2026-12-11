@@ -276,8 +276,7 @@ struct ImageDetail: View {
     }
 
     private var info: String {
-        let kind = image.showsGIFBadge ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"
-        var parts = [kind]
+        var parts = image.showsGIFBadge ? [] : [image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
         if image.showsGIFBadge, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
         if let pixels { parts.append("\(Int(pixels.width)) × \(Int(pixels.height))") }
         return parts.joined(separator: ", ")
