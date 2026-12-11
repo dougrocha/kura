@@ -33,7 +33,7 @@ struct AddDeviceView: View {
         }
         .navigationTitle("Add Device")
         .navigationBarTitleDisplayMode(.large)
-        .navigationSubtitle(scanning ? "Scan the code shown on your Mac." : "Enter the code shown on your Mac.")
+        .navigationSubtitle(scanning ? "Scan the code shown on your Mac." : "Enter the address and code shown on your Mac.")
         .toolbar {
             if !scanning {
                 ToolbarItem(placement: .confirmationAction) {

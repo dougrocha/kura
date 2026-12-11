@@ -215,7 +215,8 @@ enum DeviceState: Equatable {
         case .synced(let date): DeviceRow.synced(date, now: now)
         case .neverSynced: "Not synced yet"
         case .offline(let date): date.map { "Offline, \(DeviceRow.synced($0, now: now).lowercased())" } ?? "Offline"
-        case .unpaired, .refused: "Not paired"
+        case .unpaired: "Not paired"
+        case .refused: "Removed \(DeviceWords.thisDevice)"
         case .diverged, .failed: "Sync failed"
         }
     }
@@ -238,7 +239,7 @@ enum DeviceState: Equatable {
 
     var explanation: String? {
         switch self {
-        case .refused(let name): "\(name) removed \(DeviceWords.thisDevice)."
+        case .refused(let name): "Pair again to resume syncing with \(name)."
         case .diverged: "Both sides hold different edits. Run kura sync repair, then try again."
         case .failed(let message): message
         case .synced, .neverSynced, .offline, .unpaired: nil
@@ -495,8 +496,7 @@ struct DeviceInfo: View {
                     Button(action.title, action: action == .pair ? pairAgain : tryAgain)
                 }
                 Spacer()
-                Button("Remove…", role: .destructive, action: remove)
-                    .foregroundStyle(.red)
+                Button(action: remove) { Text("Remove…").foregroundStyle(.red) }
             }
             .buttonStyle(.bordered)
         }
