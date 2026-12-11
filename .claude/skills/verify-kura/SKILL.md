@@ -1,6 +1,6 @@
 ---
 name: verify-kura
-description: Drive the real Kura app (the `kura` CLI, the HTTP API and its change feed, device sync between two instances, and the terminal UI) in isolated throwaway instances on this machine, macOS or Linux, and capture proof. Use when you need to show a Kura change works in the real binary rather than in unit tests, or to check sync, search, the API or the TUI. The SwiftUI Mac app is not driven.
+description: Drive the real Kura app (the `kura` CLI, the HTTP API and its change feed, device sync between two instances, and the terminal UI) in isolated throwaway instances on this machine, macOS or Linux, and capture proof. Use when you need to show a Kura change works in the real binary rather than in unit tests, or to check sync, search, the API or the TUI. The Mac and iPhone apps are not driven.
 ---
 
 # Verify Kura
@@ -41,11 +41,11 @@ Save evidence under `/tmp/kura-verify/$KV_RUN/<feature>/`.
 
 - Save each command with its output and exit code, e.g. `{ echo '$ kura list'; $KV cli a list; echo "exit=$?"; } | tee -a "$E/transcript.txt"`.
 - For an effect, add a second, read-only view of the stored result: the same data over HTTP, the file in `$KV_LIBRARY/pictures`, or `kura sync status`.
-- Never use test-only endpoints or write the database directly. Don't call `POST /imports`: it fetches from the network.
+- Never write the database directly. Don't call `POST /imports`: it fetches from the network.
 - A recipe that cannot reach its precondition is reported as failed, with the command tried and the unmet precondition. Never weaken it to pass, and never report an entry point as verified through a different one.
 
 Run `$KV down` after every attempt, including failed ones.
 
 ## Not covered
 
-The SwiftUI Mac app's UI and Apple Vision text reading (`mac/`): its unit tests are `just mac-test`.
+The SwiftUI apps (`mac/`, `ios/`), including Apple Vision text reading. The Mac app's unit tests are `just mac-test`.

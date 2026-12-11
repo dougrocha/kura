@@ -11,6 +11,6 @@ Preconditions: `$KV up a --sync` (export the `KV_RUN` it prints), `$KV up b --sy
 - **Converged.** `for n in a b; do . /tmp/kv-$KV_RUN/$n/env; curl -s $KV_URL/images | jq -S '[.[]|{hash,name,tags}]|sort_by(.hash)' > $E/$n-images.json; done; cmp $E/a-images.json $E/b-images.json && echo identical` prints `identical`. `$KV cli a sync status` and the same on b list both origins `up to #1` and end with `2 edit(s) kept to pass on, 1 device(s) known`.
 - **A later edit travels.** `$KV cli b tag beta bird`, then `$KV cli a sync pull "$B"` prints `1 edit(s) applied, 0 file(s) fetched`, and a lists `beta  [bird, dog]`.
 - **Round through the socket.** `$KV ctl b POST /sync/now | jq -c '.paired[0]|{last_synced,last_error}'` prints a timestamp and `null`. Only a round run by the server fills `last_synced`: after a CLI `sync pull`, that side's list still shows `null`.
-- **Proof.** Both sides' `list` before pairing and after each pull, the two JSON files, the `/sync/devices` bodies and both `sync status` outputs. The pairing code is single use, so the transcript may keep it. Never copy `device.pem` or other key files.
+- **Proof.** Both sides' `list` before pairing and after each pull, the two JSON files, the `/sync/devices` bodies and both `sync status` outputs. The pairing code is single use, so the transcript may keep it.
 
 Not covered: Tailscale trust. Two instances on one machine are one tailnet node.
