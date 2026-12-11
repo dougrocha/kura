@@ -240,6 +240,17 @@ private struct Masonry {
     private(set) var tiles: [Placed] = []
     private(set) var height: CGFloat = 0
 
+    private static let fullWidthRatio: CGFloat = 1.5
+    private static let flushTolerance: CGFloat = 0.35
+
+    private static func spansBothColumns(_ ratio: CGFloat, columns: Int) -> Bool {
+        columns == 2 && ratio >= fullWidthRatio
+    }
+
+    private static func isNearlyFlush(feet: [CGFloat], columnWidth: CGFloat) -> Bool {
+        (feet.max() ?? 0) - (feet.min() ?? 0) < columnWidth * flushTolerance
+    }
+
     init(images: [KuraImage], ratio: (KuraImage) -> CGFloat, columns: Int, width: CGFloat) {
         let spacing: CGFloat = 8
         self.width = max(width, 0)
@@ -262,7 +273,7 @@ private struct Masonry {
 
         for image in images {
             let ratio = ratio(image)
-            if columns == 2, ratio >= 1.5 {
+            if Self.spansBothColumns(ratio, columns: columns) {
                 waiting.append(image)
             } else {
                 let column = feet.indices.min { feet[$0] < feet[$1] } ?? 0
@@ -271,7 +282,7 @@ private struct Masonry {
                 tiles.append(Placed(image: image, frame: CGRect(x: x, y: feet[column], width: columnWidth, height: height)))
                 feet[column] += height + spacing
             }
-            if !waiting.isEmpty, (feet.max() ?? 0) - (feet.min() ?? 0) < columnWidth * 0.35 { placeWaiting() }
+            if !waiting.isEmpty, Self.isNearlyFlush(feet: feet, columnWidth: columnWidth) { placeWaiting() }
         }
         if !waiting.isEmpty { placeWaiting() }
         height = max((feet.max() ?? 0) - spacing, 0)
@@ -350,6 +361,8 @@ private struct GridCell: View, Equatable {
             } preview: {
                 FullImage(client: library.client, image: image, source: library.thumbnail(image, size: .preview), ratio: ratio)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("tile-\(image.hash)")
             .accessibilityLabel(image.name)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Copies the image. Touch and hold for more.")
