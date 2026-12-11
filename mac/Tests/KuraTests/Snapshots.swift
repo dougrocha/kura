@@ -108,12 +108,12 @@ struct Snapshots {
             for (tailscale, name) in [(true, "mac-settings-kura-synced"), (false, "mac-settings-kura-tailscale-off")] {
                 try await render(sample.window(KuraPane(model: model(Samples.devices, tailscale: tailscale), config: Samples.config,
                                                         polling: false)),
-                                 size: CGSize(width: SettingsView.paneWidth, height: 600),
+                                 size: CGSize(width: SettingsView.paneWidth, height: SettingsView.minimum.height),
                                  appearance: appearance, name: name, title: "Kura")
             }
             try await render(sample.window(KuraPane(model: model(Samples.devices, tailscale: true), config: Samples.config, polling: false)
                                 .environment(\.copyBurstFrozenAt, 0.4)),
-                             size: CGSize(width: SettingsView.paneWidth, height: 600),
+                             size: CGSize(width: SettingsView.paneWidth, height: SettingsView.minimum.height),
                              appearance: appearance, name: "mac-copy-burst-address", title: "Kura")
             try await render(DevicesPane(model: model([], tailscale: true), polling: false), size: size,
                              appearance: appearance, name: "mac-settings-devices-empty", title: "Devices")

@@ -282,14 +282,10 @@ struct GIFBadge: View {
     var body: some View {
         Text("GIF")
             .font(compact ? .system(size: 8, weight: .bold) : .caption2.weight(.semibold))
-            .foregroundStyle(.primary)
+            .foregroundStyle(.white)
             .padding(.horizontal, compact ? 3.5 : 6)
             .padding(.vertical, compact ? 1 : 2.5)
-            #if os(macOS)
-            .background(.regularMaterial, in: .capsule)
-            #else
-            .glassEffect(.regular, in: .capsule)
-            #endif
+            .background(.black.opacity(0.55), in: .capsule)
             .accessibilityHidden(true)
     }
 }

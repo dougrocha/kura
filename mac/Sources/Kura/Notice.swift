@@ -28,9 +28,10 @@ struct SearchFallbackLine: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("Searching names and tags only").lineLimit(1)
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            Text("Text in images can't be searched").lineLimit(1)
             Spacer(minLength: 8)
-            Button("Try Again", action: retry)
+            Button("Retry", action: retry)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
         }

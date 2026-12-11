@@ -97,6 +97,7 @@ struct CopyButton: View {
 
     @State private var copies = 0
     @State private var copied = false
+    @Environment(\.copyBurstFrozenAt) private var frozen
 
     init(_ title: String, copy: @escaping () -> Void) {
         self.title = title
@@ -119,7 +120,7 @@ struct CopyButton: View {
             ZStack {
                 Text(title).hidden()
                 Self.copiedText.hidden()
-                if copied {
+                if copied || frozen != nil {
                     Self.copiedText.transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else {
                     Text(title).transition(.opacity)

@@ -579,6 +579,12 @@ private struct DeviceRowView: View {
             if let action = device.state.action {
                 Button(action.title) { run(action) }.disabled(working)
             }
+            Button { showingInfo = true } label: {
+                Image(systemName: "info.circle").imageScale(.large)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("Details")
         }
         .contentShape(.rect)
         .onTapGesture { showingInfo = true }

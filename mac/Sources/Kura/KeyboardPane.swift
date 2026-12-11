@@ -34,7 +34,7 @@ struct KeyboardPane: View {
                 SectionTitle("App")
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Click a shortcut, then press keys.")
+                    Text(recording == nil ? "Click a shortcut, then press keys." : "Esc cancels, Delete clears.")
                     Spacer(minLength: 12)
                     Button("Restore Defaults") {
                         keys.resetAll()
@@ -171,7 +171,7 @@ private struct ShortcutRecorder: View {
         } else if let combo {
             Text(combo.label).fontWeight(.medium).foregroundStyle(.primary)
         } else {
-            Text("Record Shortcut").foregroundStyle(.tertiary)
+            Text("Record Shortcut").foregroundStyle(.secondary)
         }
     }
 

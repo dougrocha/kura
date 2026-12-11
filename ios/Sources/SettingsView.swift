@@ -11,6 +11,7 @@ struct SettingsView: View {
                 .id(library.controlAddress)
                 .navigationTitle("Settings")
                 .navigationBarTitleDisplayMode(.inline)
+                .scrollEdgeEffectStyle(.hard, for: .top)
                 .toolbar { Button("Done") { dismiss() } }
         }
     }

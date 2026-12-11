@@ -118,6 +118,7 @@ struct LibraryView: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search", text: $library.searchText)
                         .focused($searchFocused)
+                        .focusEffectDisabled()
                         .submitLabel(.search)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -384,7 +385,7 @@ private struct FullImage: View {
     let ratio: CGFloat
 
     var body: some View {
-        AnimatedImage(image, client: client, maxPixel: 640, playing: true) {
+        AnimatedImage(image, client: client, maxPixel: 640, playing: true, badgeInset: 10) {
             StillImage(source: source)
         }
         .frame(width: 320, height: min(320 / max(ratio, 0.4), 520))
