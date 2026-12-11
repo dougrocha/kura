@@ -93,3 +93,45 @@ private struct CopyBurst: ViewModifier {
         }
     }
 }
+
+/// A button that copies: its label turns into "Copied" with a check for a moment, at the same width.
+/// The burst is for pictures; on a text button it would cover the label.
+struct CopyButton: View {
+    let title: String
+    let copy: () -> Void
+
+    @State private var copies = 0
+    @State private var copied = false
+
+    init(_ title: String, copy: @escaping () -> Void) {
+        self.title = title
+        self.copy = copy
+    }
+
+    var body: some View {
+        Button {
+            copy()
+            copies += 1
+        } label: {
+            ZStack {
+                Text(title).hidden()
+                Label("Copied", systemImage: "checkmark").hidden()
+                if copied {
+                    Label("Copied", systemImage: "checkmark")
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                } else {
+                    Text(title).transition(.opacity)
+                }
+            }
+        }
+        .fixedSize()
+        .sensoryFeedback(.success, trigger: copies)
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            withAnimation(.snappy(duration: 0.2)) { copied = true }
+            try? await Task.sleep(for: .seconds(1.4))
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy(duration: 0.25)) { copied = false }
+        }
+    }
+}

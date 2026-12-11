@@ -10,7 +10,6 @@ import Darwin
 struct TailscaleSection: View {
     let model: DevicesModel
     @Environment(\.openURL) private var openURL
-    @State private var copies = 0
     #if os(macOS)
     @State private var pending: Bool?
     #else
@@ -60,18 +59,7 @@ struct TailscaleSection: View {
                     titles("Tailscale", address, on: true)
                     #endif
                     Spacer(minLength: 8)
-                    Button("Copy Address") {
-                        Pasteboard.copy(syncAddress(address))
-                        copies += 1
-                    }
-                    .fixedSize()
-                    #if os(macOS)
-                    // The Mac's bordered button is a 6 pt rounded rectangle; the burst takes the same shape.
-                    .buttonBorderShape(.roundedRectangle(radius: 6))
-                    .copyBurst(copies, in: .rect(cornerRadius: 6))
-                    #else
-                    .copyBurst(copies)
-                    #endif
+                    CopyButton("Copy Address") { Pasteboard.copy(syncAddress(address)) }
                 case .off:
                     titles("Tailscale is off")
                     Spacer(minLength: 8)
