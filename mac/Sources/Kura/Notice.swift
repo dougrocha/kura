@@ -24,6 +24,27 @@ struct Notice: Equatable {
     }
 }
 
+/// One quiet line over the results when the server can't search: the list falls back to
+/// names and tags, and the line says so.
+struct SearchFallbackLine: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text("Names and tags only").lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Try Again", action: retry)
+                .buttonStyle(.plain)
+                .foregroundStyle(Color.accentColor)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .help(message)
+    }
+}
+
 private struct NoticeBar: View {
     let notice: Notice
     let dismiss: () -> Void

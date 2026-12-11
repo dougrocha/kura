@@ -45,15 +45,9 @@ struct ContentView: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = library.searchError {
-                    HStack {
-                        Text(message).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Button("Try Again") { library.retrySearch() }.buttonStyle(.link)
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    SearchFallbackLine(message: message) { library.retrySearch() }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
                 }
             }
             .onKeyPress("/") {
@@ -72,11 +66,13 @@ struct ContentView: View {
                     ImageDetail(image: image)
                 } else if !library.cantOpen && !library.isOpening {
                     if library.images.isEmpty {
-                        ContentUnavailableView(
-                            "No Images Yet", systemImage: "photo.on.rectangle.angled",
-                            description: Text("Drop, paste or press ⌘O to add images."))
+                        ContentUnavailableView {
+                            Text("No Images Yet")
+                        } actions: {
+                            Button("Add Images…") { choosingFiles = true }
+                        }
                     } else {
-                        ContentUnavailableView("No Image Selected", systemImage: "photo.on.rectangle.angled")
+                        Text("No Image Selected").foregroundStyle(.secondary)
                     }
                 }
             }
@@ -187,7 +183,7 @@ struct ImageRow: View {
             CopyPlaying(image) { copied in
                 AnimatedImage(
                     image, client: library.client, maxPixel: 128,
-                    playing: copied || (!reduceMotion && hoverPlays), fill: true, badgeInset: 2
+                    playing: copied || (!reduceMotion && hoverPlays), fill: true
                 ) {
                     Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
                 }
@@ -196,22 +192,40 @@ struct ImageRow: View {
             .clipShape(.rect(cornerRadius: 8))
             .burstOnCopy(image)
 
+            // A row without tags centres its title on the thumbnail. A GIF says so on the
+            // second line, as a small outlined tag: a badge would cover a quarter of a 40-pt thumbnail.
             VStack(alignment: .leading, spacing: 2) {
                 Text(image.name).lineLimit(1)
-                Text(image.subtitle(library.snippets[image.id]) ?? " ")
-                    .font(.caption)
+                if image.showsGIFBadge || subtitle != nil {
+                    HStack(spacing: 5) {
+                        if image.showsGIFBadge {
+                            Text("GIF")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .overlay { Capsule().strokeBorder(.secondary, lineWidth: 1) }
+                        }
+                        if let subtitle { subtitle.font(.caption).lineLimit(1) }
+                    }
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                }
             }
         }
         .frame(height: 40)
         .padding(.vertical, 2)
+        .accessibilityLabel(image.showsGIFBadge ? "\(image.name), GIF" : image.name)
         .onHover { hovering = $0 }
         .task(id: hovering) {
             guard hovering else { return hoverPlays = false }
             try? await Task.sleep(for: .milliseconds(350))
             if !Task.isCancelled { hoverPlays = true }
         }
+    }
+}
+
+extension ImageRow {
+    private var subtitle: Text? {
+        image.subtitle(library.snippets[image.id]).map { Text($0) }
     }
 }
 
@@ -263,30 +277,45 @@ struct ImageDetail: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
     @State private var duration: Double?
+    @State private var pixels: CGSize?
 
-    private var kind: String {
-        guard image.showsGIFBadge else { return image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? " " }
-        return duration.map { "GIF · \(max(1, Int($0.rounded()))) s" } ?? "GIF"
+    /// "PNG, 1200 × 800" or "GIF, 4 s, 480 × 270".
+    private var info: String {
+        let kind = image.showsGIFBadge ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"
+        var parts = [kind]
+        if image.showsGIFBadge, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
+        if let pixels { parts.append("\(Int(pixels.width)) × \(Int(pixels.height))") }
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        // One centred column: the picture, one quiet line saying what it is, then the pills.
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
             AnimatedImage(
                 image, client: library.client, maxPixel: 1000, playing: true, togglable: true,
                 loaded: { duration = $0.duration }
             ) {
                 PreviewImage(source: library.thumbnail(image, size: .preview))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Shaped like the picture once its size is known, so the caption sits right under it.
+            .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: pixels == nil ? .infinity : nil)
+            .layoutPriority(1)
             .burstOnCopy(image)
-            Text(kind).font(.footnote).foregroundStyle(.secondary)
-
-            TagBar(image: image).id(image.hash)
-            CaptionSection(image: image).id(image.hash)
+            .padding(.bottom, 12)
+            Text(info)
+                .font(.footnote)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .padding(.bottom, 8)
+            DetailPills(image: image).id(image.hash)
+                .frame(maxWidth: 560)
+            Spacer(minLength: 0)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: image.hash) { duration = nil }
+        .task(id: image.hash) { pixels = await PixelSize.load(image, client: library.client) }
         .navigationTitle(image.name)
     }
 }

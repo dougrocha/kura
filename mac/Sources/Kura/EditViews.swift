@@ -55,7 +55,9 @@ struct RenameSheet: View {
     }
 }
 
-struct TagBar: View {
+/// Under the picture: its tags, then Add Tag, then the text in it, as one centred row of
+/// pills that wraps to a second line only when it has to.
+struct DetailPills: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
     @State private var adding = false
@@ -64,80 +66,48 @@ struct TagBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
-            if let failure {
-                Text(failure)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
-            }
-            ScrollView(.horizontal) {
-              GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    Image(systemName: "tag")
-                        .foregroundStyle(.secondary)
-                        .padding(8)
-                        .glassEffect(.regular, in: .circle)
-                    ForEach(image.tags, id: \.self) { tag in
-                        HStack(spacing: 6) {
-                            Text(tag)
-                            Button { remove(tag) } label: {
-                                Image(systemName: "xmark").font(.system(size: 9, weight: .medium))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.tertiary)
-                            .help("Remove “\(tag)”")
-                            .accessibilityLabel("Remove tag \(tag)")
-                        }
-                        .padding(.leading, 12)
-                        .padding(.trailing, 9)
-                        .padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
-                    }
-                    if adding {
-                        TextField("Add tag", text: $draft)
-                            .textFieldStyle(.plain)
-                            .frame(width: 120)
-                            .focused($focused)
-                            .onSubmit(add)
-                            .onExitCommand(perform: cancel)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .glassEffect(.regular, in: .capsule)
-                    } else {
-                        Button {
-                            adding = true
-                            focused = true
-                        } label: {
-                            Label("Add Tag", systemImage: "plus")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .help("Add a tag")
-                        .accessibilityLabel("Add tag")
-                    }
+        VStack(spacing: 8) {
+            FlowLayout(spacing: 8, centered: true) {
+                ForEach(image.tags, id: \.self) { tag in
+                    TagPill(tag: tag) { remove(tag) }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
-              }
-              .padding(.vertical, 2)
+                if adding {
+                    TextField("Tag", text: $draft)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                        .frame(width: 96)
+                        .focused($focused)
+                        .onSubmit(add)
+                        .onExitCommand(perform: cancel)
+                        .onAppear { focused = true }
+                        .padding(.horizontal, 12)
+                        .frame(height: Pill.height)
+                        .pill()
+                } else {
+                    Button { adding = true } label: {
+                        Label("Add Tag", systemImage: "plus").pillLabel()
+                    }
+                    .buttonStyle(.plain)
+                    .help("Add a tag")
+                }
+                TextPill(image: image, failure: $failure)
             }
-            .scrollIndicators(.never)
-            .defaultScrollAnchor(.center)
+            .animation(.snappy(duration: 0.25), value: image.tags)
+            .animation(.snappy(duration: 0.2), value: adding)
+            if let failure {
+                Text(failure).font(.callout).foregroundStyle(.red)
+            }
         }
         .onChange(of: focused) {
-            if !focused && adding && draft.trimmingCharacters(in: .whitespaces).isEmpty { cancel() }
+            if !focused && adding { draft.trimmingCharacters(in: .whitespaces).isEmpty ? cancel() : add() }
         }
+        .onChange(of: draft) { failure = nil }
     }
 
     private func cancel() {
         adding = false
         draft = ""
-        failure = nil
     }
 
     private func add() {
@@ -147,58 +117,107 @@ struct TagBar: View {
             failure = "A tag can't contain a comma or a line break."
             return
         }
+        draft = ""
         Task {
-            if let result = await library.addTag(image, tag) {
-                failure = result.message()
-            } else {
-                cancel()
-            }
+            failure = await library.addTag(image, tag)?.message()
+            focused = true
         }
     }
 
     private func remove(_ tag: String) {
-        Task {
-            failure = await library.removeTag(image, tag)?.message()
-        }
+        Task { failure = await library.removeTag(image, tag)?.message() }
     }
 }
 
-struct CaptionSection: View {
-    @Environment(LibraryModel.self) private var library
-    let image: KuraImage
-    @State private var editing = false
-    @State private var replacing = false
-    @State private var failure: String?
+/// The one pill shape under the picture: 28 pt high, a capsule, callout text.
+enum Pill {
+    static let height: CGFloat = 28
+}
+
+extension View {
+    func pill() -> some View {
+        background(Color.primary.opacity(0.06), in: .capsule)
+            .glassEffect(.regular, in: .capsule)
+    }
+
+    /// A pill button's label: secondary text and icon.
+    func pillLabel() -> some View {
+        font(.callout)
+            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            .padding(.horizontal, 12)
+            .frame(height: Pill.height)
+            .contentShape(.capsule)
+            .pill()
+    }
+}
+
+/// One tag. Its remove button shows while the pointer is on it.
+private struct TagPill: View {
+    let tag: String
+    let remove: () -> Void
+    @State private var hovering = false
 
     var body: some View {
-        VStack(spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                content
-                if hasText || library.captions.outcomes[image.hash] != nil {
-                Menu {
-                    Button(hasText ? "Edit Text…" : "Add Text…") { editing = true }
-                    if hasText {
-                        Button(scanTitle) {
-                            if isManual { replacing = true } else { run { await library.scanForText(image) } }
-                        }
-                        .disabled(scanning)
-                        Button("Remove Text", role: .destructive) { run { await library.removeText(image) } }
-                    }
-                } label: {
-                    Image(systemName: "text.viewfinder")
+        HStack(spacing: 4) {
+            Text(tag).foregroundStyle(Color(nsColor: .labelColor))
+            if hovering {
+                Button(action: remove) {
+                    Image(systemName: "xmark.circle.fill")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Text in this image")
-                .accessibilityLabel("Text in this image")
-                }
-            }
-            if let failure {
-                Text(failure).font(.caption).foregroundStyle(.red)
+                .buttonStyle(.plain)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .help("Remove “\(tag)”")
+                .transition(.opacity)
             }
         }
-        .frame(maxWidth: 560)
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .frame(height: Pill.height)
+        .pill()
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .accessibilityAction(named: "Remove tag \(tag)", remove)
+    }
+}
+
+/// "Scan for Text" until the image has text, then "Text": a popover shows it, with Copy, Edit and Scan Again.
+private struct TextPill: View {
+    @Environment(LibraryModel.self) private var library
+    let image: KuraImage
+    @Binding var failure: String?
+    @State private var showing = false
+    @State private var editing = false
+    @State private var replacing = false
+
+    private var text: String { image.caption?.text ?? "" }
+    private var isManual: Bool { !text.isEmpty && image.caption?.isManual == true }
+    private var scanning: Bool { library.captions.isScanning(image.hash) }
+
+    var body: some View {
+        Group {
+            if scanning {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Scanning…")
+                }
+                .pillLabel()
+            } else if text.isEmpty {
+                let outcome = library.captions.outcomes[image.hash]
+                Button { scan() } label: {
+                    Label(outcome == nil ? "Scan for Text" : "Scan Again", systemImage: "text.viewfinder").pillLabel()
+                }
+                .buttonStyle(.plain)
+                .help(outcome?.words ?? "Read the words in this image, so search finds them")
+                .contextMenu { Button("Add Text…") { editing = true } }
+            } else {
+                Button { showing.toggle() } label: {
+                    Label("Text", systemImage: "text.viewfinder").pillLabel()
+                }
+                .buttonStyle(.plain)
+                .help("The words in this image")
+                .popover(isPresented: $showing, arrowEdge: .bottom) { popover }
+            }
+        }
         .sheet(isPresented: $editing) { CaptionEditSheet(image: image) }
         .confirmationDialog("Replace your text?", isPresented: $replacing, titleVisibility: .visible) {
             Button("Replace", role: .destructive) { run { await library.scanForText(image) } }
@@ -207,43 +226,83 @@ struct CaptionSection: View {
         }
     }
 
-    private var isManual: Bool { hasText && image.caption?.isManual == true }
-    private var scanTitle: String { isManual ? "Replace with Scan…" : hasText ? "Scan Again" : "Scan for Text" }
-
-    private var hasText: Bool { !(image.caption?.text.isEmpty ?? true) }
-    private var scanning: Bool { library.captions.isScanning(image.hash) }
-
-    @ViewBuilder private var content: some View {
-        if scanning {
-            Text("Scanning for text…").foregroundStyle(.secondary)
-        } else if let caption = image.caption, !caption.text.isEmpty {
+    private var popover: some View {
+        VStack(alignment: .leading, spacing: 12) {
             ScrollView {
-                Text(caption.text)
+                Text(text)
                     .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: 72)
-            .help(caption.isManual ? "Edited by you" : "Read from the image")
-            .onTapGesture(count: 2) { editing = true }
-        } else {
+            .frame(maxHeight: 160)
+            .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                if let outcome = library.captions.outcomes[image.hash] {
-                    Text(outcome.words).foregroundStyle(.secondary)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                    showing = false
                 }
-                Button(library.captions.outcomes[image.hash] == nil ? "Scan for Text" : "Scan Again") {
-                    run { await library.scanForText(image) }
+                Button("Edit…") {
+                    showing = false
+                    editing = true
                 }
-                .buttonStyle(.link)
+                Spacer(minLength: 8)
+                Button(isManual ? "Replace with Scan…" : "Scan Again") {
+                    showing = false
+                    if isManual { replacing = true } else { scan() }
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .controlSize(.small)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+
+    private func scan() { run { await library.scanForText(image) } }
+
+    private func run(_ action: @escaping () async -> EditFailure?) {
+        Task { failure = await action()?.message() }
+    }
+}
+
+/// Lays its children out in rows, wrapping when a row is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat
+    var centered = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(proposal.width ?? .infinity, subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let result = arrange(bounds.width, subviews)
+        for (index, (subview, point)) in zip(subviews, result.points).enumerated() {
+            // Centred: each line is shifted by half of the room it leaves.
+            let shift = centered ? (bounds.width - result.lineWidths[result.lines[index]]) / 2 : 0
+            subview.place(at: CGPoint(x: bounds.minX + shift + point.x, y: bounds.minY + point.y), proposal: .unspecified)
         }
     }
 
-    private func run(_ action: @escaping () async -> EditFailure?) {
-        Task {
-            failure = await action()?.message()
+    private func arrange(_ width: CGFloat, _ subviews: Subviews)
+        -> (size: CGSize, points: [CGPoint], lines: [Int], lineWidths: [CGFloat])
+    {
+        var points: [CGPoint] = [], lines: [Int] = [], lineWidths: [CGFloat] = [0]
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+                lineWidths.append(0)
+            }
+            points.append(CGPoint(x: x, y: y))
+            lines.append(lineWidths.count - 1)
+            lineWidths[lineWidths.count - 1] = x + size.width
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxX = max(maxX, x - spacing)
         }
+        return (CGSize(width: maxX, height: y + rowHeight), points, lines, lineWidths)
     }
 }
 

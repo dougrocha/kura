@@ -11,79 +11,99 @@ struct LibraryView: View {
     @State private var width: CGFloat = 0
     @State private var editing: String?
     @State private var detent = PresentationDetent.large
-    @State private var pinch: Pinch?
+    // Resets when the fingers lift or the scroll view cancels the pinch, and springs the scale back.
+    @GestureState(resetTransaction: Transaction(animation: LibraryView.settle)) private var pinch: Pinch?
     @State private var position = ScrollPosition()
     @State private var probe = ScrollProbe()
+    @FocusState private var searchFocused: Bool
+    @State private var scrollStep = 0
 
     var body: some View {
         @Bindable var library = library
         NavigationStack {
             ScrollView {
-                Masonry(images: library.visibleImages, shapes: shapes, columns: liveColumns) { image in
+                Masonry(layout: layout, window: window) { image in
                     GridCell(image: image, ratio: shapes[image.hash]) { editing = image.hash } measured: { ratio in
                         shapes.record(ratio, for: image.hash)
                     }
                 }
                 .equatable()
-                .padding(.horizontal, 8)
-                .animation(.snappy(duration: 0.3), value: liveColumns)
+                .padding(.horizontal, Self.margin)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // While the fingers are down the grid only scales, around the point under them;
+                // the columns change once, on release.
                 .scaleEffect(pinchScale, anchor: pinchAnchor)
             }
             .scrollPosition($position)
             .refreshable { await library.refresh() }
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+            .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.width) { width = $1 }
             .onScrollGeometryChange(for: ScrollSnapshot.self) { geometry in
                 ScrollSnapshot(
                     offset: geometry.contentOffset.y + geometry.contentInsets.top,
-                    content: geometry.contentSize.height, viewport: geometry.visibleRect.height)
+                    content: geometry.contentSize.height, viewport: geometry.visibleRect.height,
+                    inset: geometry.contentInsets.top)
             } action: { old, new in
                 probe.snapshot = new
-                // Keep the point under the fingers in place while the column count changes the height.
-                guard probe.holding, old.content != new.content, new.viewport > 0 else { return }
-                let y = probe.fraction * new.content - probe.anchorY
-                position.scrollTo(y: min(max(y, 0), max(new.content - new.viewport, 0)))
+                if let y = probe.pendingY, old.content != new.content {
+                    probe.pendingY = nil
+                    withAnimation(Self.settle) { position.scrollTo(y: y) }
+                }
+                // Only redraw the grid when the scroll crosses a step, so tiles near the screen exist.
+                let step = Int(new.offset / Self.step)
+                if step != scrollStep { scrollStep = step }
             }
             .simultaneousGesture(
                 MagnifyGesture()
-                    .onChanged { value in
+                    .updating($pinch) { value, pinch, _ in
                         if pinch == nil {
                             let shot = probe.snapshot
+                            probe.anchorX = value.startAnchor.x
                             probe.anchorY = value.startAnchor.y * shot.viewport
                             probe.fraction = (shot.offset + probe.anchorY) / max(shot.content, 1)
-                            pinch = Pinch(base: columns, magnification: value.magnification, anchor: value.startAnchor)
-                        } else {
-                            pinch?.magnification = value.magnification
+                            probe.base = columns
+                            probe.pick(
+                                at: CGPoint(
+                                    x: value.startLocation.x - Self.margin,
+                                    y: value.startLocation.y + shot.offset - shot.inset),
+                                in: layout)
                         }
-                    }
-                    .onEnded { _ in
-                        let final = liveColumns
-                        withAnimation(.spring(duration: 0.4, bounce: 0.15)) {
-                            chosenColumns = final
-                            pinch = nil
-                        }
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(600))
-                            if pinch == nil { probe.holding = false }
-                        }
+                        probe.magnification = value.magnification
+                        pinch = Pinch(base: probe.base, magnification: value.magnification, anchor: value.startAnchor)
                     }
             )
-            .onChange(of: liveColumns) { if pinch != nil { probe.holding = true } }
+            .onChange(of: pinch == nil) { _, ended in
+                guard ended else { return }
+                let final = min(max(Int((Double(probe.base) / probe.magnification).rounded()), 2), 6)
+                let shot = probe.snapshot
+                let after = MasonryFrames(
+                    images: library.visibleImages, shapes: shapes, columns: final, width: width - 2 * Self.margin)
+                // The new column count, the grid back to its size and the picture that was under the
+                // fingers kept under them, all on one spring. Tiles keep their identity, so they move
+                // to their new frames and nothing reloads; tiles new to the screen fade in.
+                withAnimation(Self.settle) {
+                    chosenColumns = final
+                    if let anchor = probe.anchor, let frame = after.frames[anchor] {
+                        let y = frame.minY + probe.within.y * frame.height - probe.anchorY + shot.inset
+                        let target = min(max(y, 0), max(after.height - shot.viewport + shot.inset, 0))
+                        // A grid that grows can only scroll there once it is tall enough: then it waits.
+                        if after.height > shot.content { probe.pendingY = target } else { position.scrollTo(y: target) }
+                    }
+                }
+            }
             .overlay { status }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = library.searchError {
-                    HStack {
-                        Text(message).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Button("Try Again") { library.retrySearch() }
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
+                    SearchFallbackLine(message: message) { library.retrySearch() }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
                 }
             }
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
-            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+            .scrollDismissesKeyboard(.immediately)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
                 ImageEditor(hash: edited.id)
@@ -91,25 +111,62 @@ struct LibraryView: View {
                     .presentationDragIndicator(.visible)
             }
             .onChange(of: editing) { detent = .large }
-            .searchable(text: $library.searchText, prompt: "Search")
-            .toolbar {
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
-                }
-                ToolbarSpacer(.fixed, placement: .bottomBar)
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-                ToolbarSpacer(.fixed, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
-                        Label("Add", systemImage: "plus")
-                    }
-                    .disabled(library.client == nil)
-                }
-            }
             .onChange(of: picked) { add() }
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
     }
+
+    nonisolated private static let margin: CGFloat = 8
+    nonisolated private static let step: CGFloat = 300
+    nonisolated static let settle = SwiftUI.Animation.spring(response: 0.35, dampingFraction: 0.85)
+
+    /// Settings, search and add, as three pieces of glass floating over the grid.
+    private var bottomBar: some View {
+        @Bindable var library = library
+        return GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                Button { showingSettings = true } label: {
+                    Image(systemName: "gearshape").barIcon()
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Settings")
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search", text: $library.searchText)
+                        .focused($searchFocused)
+                        .submitLabel(.search)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !library.searchText.isEmpty {
+                        Button { library.searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear Search")
+                    }
+                }
+                .font(.body)
+                .padding(.horizontal, 16)
+                .frame(height: Self.barHeight)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .onTapGesture { searchFocused = true }
+
+                PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
+                    Image(systemName: "plus").barIcon()
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .disabled(library.client == nil)
+                .accessibilityLabel("Add")
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+    }
+
+    nonisolated static let barHeight: CGFloat = 48
 
     @ViewBuilder private var status: some View {
         if library.cantOpen, let error = library.error {
@@ -125,9 +182,13 @@ struct LibraryView: View {
         } else if !library.searchText.isEmpty && library.visibleImages.isEmpty {
             ContentUnavailableView.search(text: library.searchText)
         } else if library.images.isEmpty {
-            ContentUnavailableView(
-                "No Images Yet", systemImage: "photo.on.rectangle.angled",
-                description: Text("Tap + or share to Kura. Tap an image to copy it."))
+            ContentUnavailableView {
+                Text("No Images Yet")
+            } actions: {
+                PhotosPicker("Add Images", selection: $picked, matching: .any(of: [.images, .videos]))
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+            }
         }
     }
 
@@ -159,21 +220,37 @@ extension LibraryView {
         chosenColumns > 0 ? chosenColumns : max(2, Int(width / 180))
     }
 
-    /// The column count while the fingers are down: it follows the pinch from 2 to 6, more than a step at a time.
-    private var liveColumns: Int {
-        guard let pinch else { return columns }
-        return min(max(Int((Double(pinch.base) / pinch.magnification).rounded()), 2), 6)
+    private var layout: MasonryFrames {
+        MasonryFrames(images: library.visibleImages, shapes: shapes, columns: columns, width: width - 2 * Self.margin)
     }
 
-    /// What is left of the pinch after the columns changed, so the tiles grow with the fingers.
+    /// The stretch of the grid that has tiles: the screen and a screen either side, and more while a
+    /// pinch shrinks the grid and shows what was off screen.
+    private var window: ClosedRange<CGFloat> {
+        let top = CGFloat(scrollStep) * Self.step
+        let screen = max(probe.snapshot.viewport, 800)
+        let reach = pinch == nil ? screen : screen * 2
+        return (top - reach)...(top + screen + reach)
+    }
+
+    /// The pinch itself, so the tiles grow and shrink with the fingers.
     private var pinchScale: CGFloat {
         guard let pinch else { return 1 }
-        return min(max(pinch.magnification * CGFloat(liveColumns) / CGFloat(pinch.base), 0.6), 1.6)
+        return min(max(pinch.magnification, 0.7), 2.2)
     }
 
+    /// Where the pinch started, kept after it ends so the spring back scales around the same point.
     private var pinchAnchor: UnitPoint {
-        guard let pinch else { return .center }
-        return UnitPoint(x: pinch.anchor.x, y: probe.fraction)
+        UnitPoint(x: probe.anchorX, y: probe.fraction)
+    }
+}
+
+private extension Image {
+    func barIcon() -> some View {
+        font(.title3)
+            .foregroundStyle(.tint)
+            .frame(width: LibraryView.barHeight, height: LibraryView.barHeight)
+            .contentShape(.circle)
     }
 }
 
@@ -187,14 +264,40 @@ private struct ScrollSnapshot: Equatable {
     var offset: CGFloat = 0
     var content: CGFloat = 1
     var viewport: CGFloat = 0
+    var inset: CGFloat = 0
 }
 
 /// What the pinch needs from the scroll view without redrawing the grid on every scroll.
 private final class ScrollProbe {
     var snapshot = ScrollSnapshot()
     var fraction: CGFloat = 0.5
+    var anchorX: CGFloat = 0.5
     var anchorY: CGFloat = 0
-    var holding = false
+    var base = 2
+    var magnification: CGFloat = 1
+    /// The picture the pinch started on, and where on it the fingers were, from 0 to 1.
+    var anchor: String?
+    var pendingY: CGFloat?
+    var within = CGPoint(x: 0.5, y: 0.5)
+
+    func pick(at point: CGPoint, in layout: MasonryFrames) {
+        let nearest = layout.frames.first { $0.value.contains(point) }
+            ?? layout.frames.min { $0.value.center.distance(to: point) < $1.value.center.distance(to: point) }
+        anchor = nearest?.key
+        if let frame = nearest?.value {
+            within = CGPoint(
+                x: min(max((point.x - frame.minX) / max(frame.width, 1), 0), 1),
+                y: min(max((point.y - frame.minY) / max(frame.height, 1), 0), 1))
+        }
+    }
+}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
+}
+
+private extension CGPoint {
+    func distance(to other: CGPoint) -> CGFloat { hypot(x - other.x, y - other.y) }
 }
 
 struct AspectRatios: Equatable {
@@ -209,35 +312,73 @@ struct AspectRatios: Equatable {
     }
 }
 
+/// The grid: every tile placed by hand from `MasonryFrames`, so a new column count moves each tile
+/// from its old frame to its new one in one animation and no tile is rebuilt. Only the tiles in
+/// `window` exist, which keeps a big library cheap.
 private struct Masonry<Cell: View>: View, Equatable {
-    let images: [KuraImage]
-    let shapes: AspectRatios
-    let columns: Int
+    let layout: MasonryFrames
+    let window: ClosedRange<CGFloat>
     @ViewBuilder let cell: (KuraImage) -> Cell
 
-    private let spacing: CGFloat = 8
-
     nonisolated static func == (a: Masonry, b: Masonry) -> Bool {
-        a.images == b.images && a.shapes == b.shapes && a.columns == b.columns
+        a.layout == b.layout && a.window == b.window
     }
 
     var body: some View {
-        LazyVStack(spacing: spacing) {
-            ForEach(MasonryLayout(images: images, shapes: shapes, columns: columns).bands) { band in
-                switch band.content {
-                case .wide(let image):
-                    cell(image)
-                case .columns(let columns):
-                    HStack(alignment: .top, spacing: spacing) {
-                        ForEach(columns.indices, id: \.self) { column in
-                            LazyVStack(spacing: spacing) {
-                                ForEach(columns[column]) { cell($0) }
-                            }
-                        }
-                    }
-                }
+        ZStack(alignment: .topLeading) {
+            ForEach(layout.images.filter { image in
+                layout.frames[image.hash].map { $0.maxY >= window.lowerBound && $0.minY <= window.upperBound } ?? false
+            }) { image in
+                let frame = layout.frames[image.hash] ?? .zero
+                cell(image)
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .transition(.opacity)
             }
         }
+        .frame(width: layout.width, height: layout.height, alignment: .topLeading)
+    }
+}
+
+/// Where every tile goes for a column count and width: `MasonryLayout`'s bands turned into frames.
+struct MasonryFrames: Equatable {
+    static let spacing: CGFloat = 8
+
+    let images: [KuraImage]
+    let width: CGFloat
+    private(set) var frames: [String: CGRect] = [:]
+    private(set) var height: CGFloat = 0
+
+    init(images: [KuraImage], shapes: AspectRatios, columns: Int, width: CGFloat) {
+        self.images = images
+        self.width = max(width, 0)
+        let spacing = Self.spacing
+        let columnWidth = max((self.width - CGFloat(columns - 1) * spacing) / CGFloat(max(columns, 1)), 1)
+        var y: CGFloat = 0
+        for band in MasonryLayout(images: images, shapes: shapes, columns: columns).bands {
+            if y > 0 { y += spacing }
+            switch band.content {
+            case .wide(let image):
+                let h = self.width / max(shapes[image.hash], 0.1)
+                frames[image.hash] = CGRect(x: 0, y: y, width: self.width, height: h)
+                y += h
+            case .columns(let stacks):
+                var tallest: CGFloat = 0
+                for (column, stack) in stacks.enumerated() {
+                    var cy = y
+                    let x = CGFloat(column) * (columnWidth + spacing)
+                    for (index, image) in stack.enumerated() {
+                        if index > 0 { cy += spacing }
+                        let h = columnWidth / max(shapes[image.hash], 0.4)
+                        frames[image.hash] = CGRect(x: x, y: cy, width: columnWidth, height: h)
+                        cy += h
+                    }
+                    tallest = max(tallest, cy - y)
+                }
+                y += tallest
+            }
+        }
+        height = y
     }
 }
 

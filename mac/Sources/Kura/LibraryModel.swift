@@ -121,13 +121,17 @@ final class LibraryModel {
         case .failure(let error):
             searchError = (error as? KuraError)?.code == "no_route"
                 ? "This server is too old to search. Update Kura." : error.localizedDescription
+            hitOrder = nil
+            snippets = [:]
+            rebuildVisible()
         }
     }
 
     private func rebuildVisible() {
         if let hitOrder {
             visibleImages = hitOrder.compactMap(image(hash:))
-        } else if client == nil, !searchText.isEmpty {
+        } else if client == nil || searchError != nil, !searchText.isEmpty {
+            // No server to ask: match names and tags here.
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             visibleImages = images.filter { image in
                 image.name.localizedStandardContains(query) || image.tags.contains { $0.localizedStandardContains(query) }

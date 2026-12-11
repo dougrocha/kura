@@ -23,22 +23,18 @@ struct LauncherView: View {
                         .background(.quaternary, in: .capsule)
                 } else {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 22))
+                        .font(.title2)
                         .foregroundStyle(launcher.query.isEmpty ? Color(nsColor: .secondaryLabelColor) : .accentColor)
                 }
                 TextField(launcher.page.placeholder, text: $launcher.query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 22))
+                    .font(.title2)
                     .focused($focused)
                     .onKeyPress(phases: [.down, .repeat]) { press in
                         let command = LauncherCommand.from(
                             key: press.key, modifiers: press.modifiers, layout: launcher.page.layout)
                         return launcher.handle(command) ? .handled : .ignored
                     }
-                Text(countLabel)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 if !launcher.query.isEmpty {
                     Button {
                         launcher.query = ""
@@ -53,13 +49,13 @@ struct LauncherView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 18)
 
-            Divider().opacity(0.5)
+            Hairline()
 
             LauncherResults(launcher: launcher)
                 .frame(maxHeight: .infinity)
 
-            Divider().opacity(0.5)
-            LauncherFooter(launcher: launcher)
+            Hairline()
+            LauncherFooter(launcher: launcher, count: countLabel)
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
@@ -83,12 +79,15 @@ private struct LauncherResults: View {
         let items = launcher.page.items
         if items.isEmpty {
             if launcher.query.isEmpty {
-                ContentUnavailableView(
-                    launcher.page.emptyTitle, systemImage: "photo.on.rectangle.angled",
-                    description: Text("Images you add to Kura show up here."))
+                Text(launcher.page.emptyTitle)
+                    .font(.title3)
+                    .foregroundStyle(hintColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView(launcher.page.emptyTitle, systemImage: "magnifyingglass")
-                    .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                Text(launcher.page.emptyTitle)
+                    .font(.title3)
+                    .foregroundStyle(hintColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else {
             ScrollViewReader { scroller in
@@ -116,6 +115,13 @@ private struct LauncherResults: View {
                         .padding(12)
                     }
                 }
+                // The last row fades into the footer instead of being cut by it.
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 12)
+                    }
+                }
                 .onChange(of: launcher.highlighted) {
                     if let id = launcher.current?.id { scroller.scrollTo(id) }
                 }
@@ -139,7 +145,7 @@ private struct LauncherRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.headline).lineLimit(1)
                 if let subtitle = item.subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(highlighted ? .white.opacity(0.8) : .secondary).lineLimit(1)
+                    Text(subtitle).font(.caption).foregroundStyle(highlighted ? .white.opacity(0.8) : hintColor).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -175,16 +181,23 @@ private struct LauncherTile: View {
     }
 }
 
+/// A full-width rule, as faint in dark mode as in light.
+private struct Hairline: View {
+    var body: some View {
+        Color(nsColor: .separatorColor).frame(height: 1)
+    }
+}
+
+/// Footer and hint text: always the system's secondary label colour, which reads on the glass in both modes.
+private let hintColor = Color(nsColor: .secondaryLabelColor)
+
 private struct LauncherFooter: View {
     let launcher: Launcher
+    let count: String
 
     var body: some View {
         HStack(spacing: 12) {
-            if let message = launcher.message {
-                Text(message).foregroundStyle(.secondary).lineLimit(1)
-            } else if let current = launcher.current {
-                Text(current.title).foregroundStyle(.secondary).lineLimit(1)
-            }
+            Text(launcher.message ?? count).foregroundStyle(hintColor).lineLimit(1)
             Spacer()
             if let primary = launcher.actions.first {
                 KeyHint(title: primary.title, keys: LauncherShortcut.primary.label)
@@ -202,7 +215,7 @@ private struct LauncherFooter: View {
 
 private struct HintDivider: View {
     var body: some View {
-        Divider().frame(height: 10).opacity(0.5)
+        Color(nsColor: .separatorColor).frame(width: 1, height: 12)
     }
 }
 
@@ -212,7 +225,7 @@ private struct KeyHint: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).fontWeight(.medium).foregroundStyle(.secondary)
+            Text(title).fontWeight(.medium).foregroundStyle(hintColor)
             Keycap(keys)
         }
     }
@@ -226,7 +239,7 @@ private struct LauncherActionPanel: View {
             if let current = launcher.current {
                 Text(current.title)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(hintColor)
                     .lineLimit(1)
                     .padding(.horizontal, 10)
                     .padding(.top, 6)

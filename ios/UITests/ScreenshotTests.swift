@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// Walks the real app and saves a screenshot of each main screen as an attachment named for the
 /// screen. `scripts/screens.sh` runs it in light and dark, with an empty library and with a seeded one,
@@ -50,6 +51,14 @@ final class ScreenshotTests: XCTestCase {
         settle(4)
         shot("ios-library")
 
+        // One tap on a picture copies it: the clipboard holds an image and the notice says so.
+        UIPasteboard.general.items = []
+        cell.tap()
+        let copied = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Copied")).firstMatch
+        XCTAssertTrue(copied.waitForExistence(timeout: 5), "tapping a picture showed no Copied notice")
+        XCTAssertTrue(UIPasteboard.general.hasImages, "tapping a picture put no image on the clipboard")
+        settle(3)
+
         // Press and hold: the preview and its menu, then the editor from the menu.
         // By position: the grid redraws while thumbnails load, and a query would lose the cell mid-press.
         let frame = cell.frame
@@ -72,5 +81,16 @@ final class ScreenshotTests: XCTestCase {
         tap("Add Device")
         settle(3)
         shot("ios-add-device")
+    }
+
+    /// Not a screenshot: pinches the grid out and back in, for a screen recording of the animation.
+    func testPinch() {
+        XCTAssertTrue(cell.waitForExistence(timeout: 30))
+        settle(2)
+        let grid = app.scrollViews.firstMatch
+        cell.pinch(withScale: 0.4, velocity: -0.5)
+        settle(2)
+        grid.pinch(withScale: 2, velocity: 1)
+        settle(2)
     }
 }

@@ -58,6 +58,13 @@ struct Snapshots {
             library.selection = sample.images[3].id
             try await render(sample.window(ContentView()), size: CGSize(width: 960, height: 620), appearance: appearance,
                              name: "mac-main-picture", title: "Kura")
+            library.selection = sample.images[1].id
+            try await render(sample.window(ContentView()), size: CGSize(width: 960, height: 620), appearance: appearance,
+                             name: "mac-main-text", title: "Kura")
+            try await render(sample.window(ContentView()), size: CGSize(width: 720, height: 560), appearance: appearance,
+                             name: "mac-main-narrow", title: "Kura")
+            try await render(sample.window(ContentView()), size: CGSize(width: 1280, height: 720), appearance: appearance,
+                             name: "mac-main-wide", title: "Kura")
             library.searchText = "brain"
             try await render(sample.window(ContentView()), size: CGSize(width: 960, height: 620), appearance: appearance,
                              name: "mac-main-search", title: "Kura")
