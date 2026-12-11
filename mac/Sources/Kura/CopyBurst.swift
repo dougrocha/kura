@@ -108,17 +108,24 @@ struct CopyButton: View {
         self.copy = copy
     }
 
+    private static var copiedText: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "checkmark")
+            Text("Copied")
+        }
+    }
+
     var body: some View {
         Button {
             copy()
             copies += 1
         } label: {
+            // A plain HStack, not a Label: in a List row a Label takes the row's icon column.
             ZStack {
                 Text(title).hidden()
-                Label("Copied", systemImage: "checkmark").hidden()
+                Self.copiedText.hidden()
                 if copied {
-                    Label("Copied", systemImage: "checkmark")
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                    Self.copiedText.transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else {
                     Text(title).transition(.opacity)
                 }
