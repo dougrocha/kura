@@ -89,44 +89,60 @@ struct TailscaleStatus: Decodable, Equatable, Sendable {
 struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     enum Trust: String, Decodable, Sendable { case code, tailnet }
 
+    /// Why syncing fails. Only the cases that are not `offline` need the owner to act.
+    enum Problem: String, Decodable, Sendable {
+        case offline, refused, diverged, other
+
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Problem(rawValue: raw) ?? .other
+        }
+    }
+
     let name: String
     let fingerprint: String
     let short: String
     let address: String?
     let lastSynced: Date?
     let lastError: String?
+    let problem: Problem?
     let trust: [Trust]
 
     var id: String { fingerprint }
     var viaTailscale: Bool { trust.contains(.tailnet) }
     var viaCode: Bool { trust.contains(.code) }
     var isSyncing: Bool { !trust.isEmpty }
-    var isFailing: Bool { isSyncing && lastError != nil }
 
-    @MainActor private static let relative: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter
-    }()
+    /// What went wrong, if anything. A server that sends no `problem` only sends `lastError`.
+    var issue: Problem? { problem ?? (lastError == nil ? nil : .other) }
+    var needsAction: Bool { isSyncing && (issue.map { $0 != .offline } ?? false) }
 
-    @MainActor static func synced(_ date: Date, now: Date = .now) -> String {
-        "Synced " + ago(date, now: now)
+    /// "just now", "12 min ago", "3 hr ago", "yesterday", "4 days ago", then a date.
+    nonisolated static func ago(
+        _ date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current
+    ) -> String {
+        let seconds = Int(now.timeIntervalSince(date))
+        let days = seconds / 86400
+        switch seconds {
+        case ..<60: return "just now"
+        case ..<3600: return "\(seconds / 60) min ago"
+        case ..<86400: return "\(seconds / 3600) hr ago"
+        default: break
+        }
+        if days == 1 { return "yesterday" }
+        if days < 7 { return "\(days) days ago" }
+        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .month(.abbreviated).day()
+        if days >= 365 { style = style.year() }
+        return date.formatted(style)
     }
 
-    @MainActor static func ago(_ date: Date, now: Date = .now) -> String {
-        if abs(now.timeIntervalSince(date)) < 60 { return "just now" }
-        return relative.localizedString(for: date, relativeTo: now).replacing(".", with: "")
+    nonisolated static func synced(_ date: Date, now: Date = .now) -> String {
+        "Synced " + ago(date, now: now)
     }
 
     var trustLabel: String {
         [viaTailscale ? "Tailscale" : nil, viaCode ? "code" : nil].compactMap(\.self).joined(separator: ", ")
-    }
-
-    @MainActor func subtitle(now: Date = .now) -> String {
-        if !isSyncing { return "Not syncing" }
-        if let lastError { return lastError }
-        let when = lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
-        return "\(when) · \(trustLabel)"
     }
 }
 

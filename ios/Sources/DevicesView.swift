@@ -86,7 +86,10 @@ private struct DevicesList: View {
         }
         .navigationDestination(item: $shown) { id in
             if let device = model.devices.first(where: { $0.id == id }) {
-                DeviceDetail(model: model, initial: device)
+                DeviceDetail(model: model, initial: device) {
+                    shown = nil
+                    adding = true
+                }
             }
         }
         .removeConfirmation($removing, model: model)
@@ -101,28 +104,31 @@ private struct DevicesList: View {
 private struct DeviceDetail: View {
     let model: DevicesModel
     let initial: DeviceRow
+    let pairAgain: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var removing: DeviceRow?
 
     var body: some View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
-        TimelineView(.periodic(from: .now, by: 15)) { context in
-            List {
-                Section {
-                    ForEach(device.facts(now: context.date)) { fact in
-                        LabeledContent(fact.label) {
-                            Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
-                        }
+        List {
+            Section {
+                Text(device.lastSyncedLine).foregroundStyle(.secondary)
+                ForEach(device.facts) { fact in
+                    LabeledContent(fact.label) {
+                        Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
                     }
                 }
-                if let error = device.lastError {
-                    Section {
-                        ErrorLabel(message: error).font(.footnote)
-                    }
+            } footer: {
+                if device.isPhone { Text(DeviceWords.phoneNote) }
+            }
+            if device.needsAction {
+                Section("Problem") {
+                    DeviceProblem(
+                        device: device, thisDevice: model.thisDevice?.name ?? "this iPhone", pairAgain: pairAgain)
                 }
-                Section {
-                    Button(DeviceWords.removeButton, role: .destructive) { removing = device }
-                }
+            }
+            Section {
+                Button(DeviceWords.removeButton, role: .destructive) { removing = device }
             }
         }
         .navigationTitle(device.name)

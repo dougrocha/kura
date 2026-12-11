@@ -24,7 +24,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use jiff::Timestamp;
-use kura_core::{Error, InvalidInput};
+use kura_core::{Error, InvalidInput, Problem};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -117,6 +117,9 @@ pub struct Row {
     pub address: Option<String>,
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
+    /// What `last_error` means. Absent from older servers.
+    #[serde(default)]
+    pub problem: Option<Problem>,
     pub trust: Vec<Trust>,
 }
 
@@ -151,7 +154,14 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     };
     let row = |who, address, fingerprint: Fingerprint, trust: Vec<Trust>| {
         let status = status.of(fingerprint);
-        Row { who, address, last_synced: status.last_synced, last_error: status.last_error, trust }
+        Row {
+            who,
+            address,
+            last_synced: status.last_synced,
+            last_error: status.last_error,
+            problem: status.problem,
+            trust,
+        }
     };
 
     let mut rows = Vec::new();
@@ -193,7 +203,7 @@ async fn unpair(State(ctx): State<Arc<Context>>, Path(fingerprint): Path<String>
     if !removed {
         return Err(ApiError::request(StatusCode::NOT_FOUND, "not_found", "no paired device has that fingerprint"));
     }
-    ctx.status.forget(fingerprint);
+    ctx.status.forget(fingerprint).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -385,13 +395,15 @@ mod tests {
                 "fingerprint": "01".repeat(32),
                 "short": "0101 0101 0101",
                 "address": "100.64.0.1:7879",
-                "last_synced": null,
-                "last_error": null,
+                "last_synced": "2025-11-25T15:14:00Z",
+                "last_error": "sync failed: connection refused",
+                "problem": "offline",
                 "trust": ["code", "tailnet"],
             }]
         });
         let rows: Rows = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(rows.devices[0].trust, [Trust::Code, Trust::Tailnet]);
+        assert_eq!(rows.devices[0].problem, Some(Problem::Offline));
         assert_eq!(serde_json::to_value(&rows).unwrap(), json);
     }
 }
