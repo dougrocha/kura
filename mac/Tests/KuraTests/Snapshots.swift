@@ -46,7 +46,6 @@ struct Snapshots {
     }
 
 
-    /// The real window, over a library of sample pictures served from memory on localhost.
     @Test func mainWindow() async throws {
         let sample = try await SampleLibrary(in: folder)
         defer { sample.close() }
@@ -69,7 +68,6 @@ struct Snapshots {
                              name: "mac-main-wide", title: "Kura")
             try await render(sample.window(ImageDetail(image: sample.images[3], renaming: true)), size: CGSize(width: 640, height: 560),
                              appearance: appearance, name: "mac-detail-rename")
-            // The copy burst held mid-play, on the list thumbnail and the picture, to check its shape.
             try await render(sample.window(ContentView().environment(\.copyBurstFrozenAt, 0.4)),
                              size: CGSize(width: 960, height: 620), appearance: appearance, name: "mac-copy-burst-picture", title: "Kura")
             library.searchText = "brain"
@@ -79,7 +77,6 @@ struct Snapshots {
         }
     }
 
-    /// Quick Pick over the same library, through the real page.
     @Test func quickPick() async throws {
         let sample = try await SampleLibrary(in: folder)
         defer { sample.close() }
@@ -99,8 +96,6 @@ struct Snapshots {
         }
         let size = CGSize(width: 560, height: 600)
         for appearance in Self.appearances {
-            // The real Settings window with its sidebar, at its usual size, then at its smallest. Devices is
-            // rendered through its own view, with sample devices.
             for pane in SettingsView.Pane.allCases where pane != .devices {
                 try await render(sample.window(SettingsView(pane: pane, config: Samples.config)),
                                  size: CGSize(width: SettingsView.sidebarWidth + SettingsView.paneWidth, height: 560),
@@ -124,7 +119,6 @@ struct Snapshots {
                              appearance: appearance, name: "mac-settings-devices-empty", title: "Devices")
             for (device, name) in [(Samples.devices[0], "synced"), (Samples.devices[1], "offline"), (Samples.devices[2], "refused"),
                                    (Samples.devices[4], "unpaired")] {
-                // At the size the popover takes: its content's.
                 try await render(DeviceInfo(device: device, pairAgain: {}, remove: {}).background(.regularMaterial),
                                  size: CGSize(width: 280, height: 300), appearance: appearance,
                                  name: "mac-device-popover-\(name)", fit: true)
@@ -138,7 +132,6 @@ struct Snapshots {
         let model = DevicesModel(control: SyncControl(address: sample.server.control), thisDevice: Samples.thisDevice(tailscale: true),
                                  devices: Samples.devices)
         for appearance in Self.appearances {
-            // At the size the sheet takes once its code has loaded.
             try await render(PairingCodeSheet(model: model).background(.regularMaterial), size: CGSize(width: 320, height: 470),
                              appearance: appearance, name: "mac-add-device", fit: true)
         }
@@ -146,7 +139,6 @@ struct Snapshots {
 
     private static let appearances = [NSAppearance.Name.darkAqua, .aqua]
 
-    /// `fit` sizes the window to the view once it has loaded, as a sheet or popover is; `size` is then only the start.
     private func render(_ view: some View, size: CGSize, appearance: NSAppearance.Name, name: String, title: String? = nil,
                         fit: Bool = false) async throws {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -188,7 +180,6 @@ private final class SamplePage: LauncherPage {
     private let all: [LauncherItem]
 
     init(folder: URL) {
-        // Named as the sample library names them, and shown as stored.
         let names = ["Cat typing", "This is fine", "Distracted boyfriend", "Cat stare", "Galaxy brain",
                      "Drake no", "Drake yes", "Surprised Pikachu", "Cat vibing", "Stonks", "Doge", "Big brain"]
         all = names.enumerated().map { offset, name in
@@ -226,7 +217,6 @@ private final class SamplePage: LauncherPage {
     }
 }
 
-/// A library of sample pictures behind a local fake server, and the window environment that points at it.
 @MainActor
 final class SampleLibrary {
     let server: FakeKura

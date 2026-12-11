@@ -36,8 +36,6 @@ struct AppIconImage: View {
     }
 
     #if !os(macOS)
-    /// The PNG Xcode writes into the bundle. `UIImage(named:)` on the icon's
-    /// asset name throws when the icon comes from an Icon Composer file.
     @MainActor private static let icon: UIImage? = ["AppIcon60x60@2x", "AppIcon76x76@2x~ipad"].lazy
         .compactMap { Bundle.main.path(forResource: $0, ofType: "png").flatMap(UIImage.init(contentsOfFile:)) }
         .first

@@ -56,7 +56,6 @@ struct PairingCodeSheet: View {
         }
     }
 
-    /// Three sizes only: the title, body text, and the code.
     @ViewBuilder private var content: some View {
         if let joined {
             VStack(spacing: 8) {
@@ -88,7 +87,6 @@ struct PairingCodeSheet: View {
                         .monospacedDigit()
                         .textSelection(.enabled)
                 }
-                // One small footer for typing it by hand: the address, and how long the code lasts.
                 Text(footer(code, expired: expired))
                     .font(.footnote)
                     .monospacedDigit()
@@ -149,7 +147,6 @@ struct PairingCodeSheet: View {
 private struct QRCode: View {
     private let image: CGImage
 
-    /// Drawn at a whole number of points per module, so the squares stay sharp.
     init?(_ text: String, fitting limit: CGFloat) {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
@@ -157,7 +154,6 @@ private struct QRCode: View {
         guard let output = filter.outputImage?.insettingQuietZone(),
             let modules = CIContext().createCGImage(output, from: output.extent)
         else { return nil }
-        // Two pixels per point; each module is a whole number of both.
         let scale = 2 * max(1, Int(limit) / modules.width)
         let side = modules.width * scale
         guard
@@ -177,7 +173,6 @@ private struct QRCode: View {
 }
 
 private extension String {
-    /// "428913" as "428 913", easier to read off one screen and type on another.
     var chunked: String {
         count == 6 ? "\(prefix(3)) \(suffix(3))" : self
     }

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A page in Settings: the camera when it can scan, else the address and code, with Pair in the top corner.
 struct AddDeviceView: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
@@ -32,7 +31,6 @@ struct AddDeviceView: View {
         Group {
             if scanning { scanner } else { fields }
         }
-        // A large title and one line under it say what the page is for before the fields do.
         .navigationTitle("Add Device")
         .navigationBarTitleDisplayMode(.large)
         .navigationSubtitle(scanning ? "Scan the code shown on your Mac." : "Enter the code shown on your Mac.")

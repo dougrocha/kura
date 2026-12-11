@@ -170,7 +170,6 @@ impl Layout {
         .internal("backing up the pictures")?
     }
 
-    /// Make the renames of `promote_as` durable: once after a batch of them.
     pub(crate) async fn sync_pictures_dir(&self) {
         #[cfg(unix)]
         if self.flush

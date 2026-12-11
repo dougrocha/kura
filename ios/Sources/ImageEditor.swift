@@ -15,7 +15,6 @@ struct ImageEditor: View {
     @State private var replacing = false
     @State private var finished = false
     @State private var duration: Double?
-    /// The sheet's height: the form's, so the sheet ends where the card does.
     @State private var fitted: CGFloat = 640
     @FocusState private var focused: Field?
 
@@ -29,7 +28,6 @@ struct ImageEditor: View {
                 ContentUnavailableView("Image Deleted", systemImage: "trash")
             }
         }
-        // The close button floats on the picture's top corner, so nothing sits above the picture but the grabber.
         .overlay(alignment: .topTrailing) {
             Button(action: done) {
                 Image(systemName: "xmark")
@@ -59,7 +57,6 @@ struct ImageEditor: View {
 
     private func form(_ image: KuraImage) -> some View {
         Form {
-            // The picture starts at the top of the sheet, then a row of small actions.
             Section {
                 VStack(spacing: 12) {
                     preview(image)
@@ -69,7 +66,6 @@ struct ImageEditor: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
-            // One card, as on the Mac: a title on the left of each row, its content after it.
             Section {
                 row("Name") {
                     TextField("Name", text: $name)
@@ -102,7 +98,6 @@ struct ImageEditor: View {
                             Text("Scanning…").foregroundStyle(.secondary)
                         }
                     } else {
-                        // The placeholder shows only while typing: until then the Scan for Text capsule is the row's one prompt.
                         TextField("Text", text: $text, prompt: textPrompt(image), axis: .vertical)
                             .focused($focused, equals: .text)
                             .lineLimit(1...6)
@@ -184,7 +179,6 @@ struct ImageEditor: View {
 
     private func hasText(_ image: KuraImage) -> Bool { image.caption?.text.isEmpty == false }
 
-    /// What a scan found to say ("No text found"), else "Add text" while typing, else nothing.
     private func textPrompt(_ image: KuraImage) -> Text {
         if let words = library.captions.outcomes[image.hash]?.words { return Text(words) }
         return Text(focused == .text ? "Add text" : "")
@@ -195,7 +189,6 @@ struct ImageEditor: View {
         return image.caption?.isManual == true ? "Replace with Scan" : "Scan Again"
     }
 
-    /// Copy is what you came for, so it leads, filled; Share beside it; Delete at the far end, in red.
     private func actions(_ image: KuraImage) -> some View {
         HStack(spacing: 12) {
             Button { Task { _ = await library.copy(image) } } label: {
@@ -224,11 +217,9 @@ struct ImageEditor: View {
         }
         .buttonBorderShape(.circle)
         .controlSize(.regular)
-        // Flush with the picture and the card; the row is clipped to a rounded card, so the circles stay clear of its bottom corners.
         .padding(.bottom, 6)
     }
 
-    /// A 17 pt symbol in a 36 pt circle.
     private func actionIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.body.weight(.medium))
@@ -236,12 +227,10 @@ struct ImageEditor: View {
     }
 
     private static let margin: CGFloat = 20
-    /// Room for the grabber above the picture.
     private static let top: CGFloat = 16
     private static let closeSize: CGFloat = 36
     private static let line: CGFloat = 28
 
-    /// A card row: the title in a fixed column, then the content, then an optional control.
     private func row<Content: View, Trailing: View>(
         _ title: String, @ViewBuilder content: () -> Content, @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
@@ -253,7 +242,6 @@ struct ImageEditor: View {
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
-    /// "PNG, 1200 × 800" or "GIF, 4 s, 480 × 270".
     private func info(_ image: KuraImage) -> String {
         let gif = image.showsGIFBadge
         var parts = [gif ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
@@ -270,7 +258,6 @@ struct ImageEditor: View {
                           loaded: { duration = $0.duration }) {
                 StillImage(source: library.thumbnail(image, size: .preview))
             }
-            // Shaped like the picture, so the GIF badge sits on its corner.
             .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 16))
         }
@@ -309,7 +296,6 @@ struct ImageEditor: View {
         }
     }
 
-    /// Saves what was typed and not yet entered: on blur, Done and swipe-down.
     private func commitAll() {
         guard let image = library.image(hash: hash) else { return }
         commitName(image)

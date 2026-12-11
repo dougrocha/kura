@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A short message in a glass capsule: done, an error, or work in progress.
 struct Notice: Equatable {
     enum Kind: Equatable { case done, error, progress }
 
@@ -10,7 +9,6 @@ struct Notice: Equatable {
     var actionTitle: String?
     var action: (@MainActor () -> Void)?
 
-    /// How long it stays. Progress stays until the work is done.
     var seconds: Double? {
         switch kind {
         case .progress: nil
@@ -24,14 +22,11 @@ struct Notice: Equatable {
     }
 }
 
-/// One quiet line over the results when the server can't search: the list falls back to
-/// names and tags, and the line says so.
 struct SearchFallbackLine: View {
     let message: String
     let retry: () -> Void
 
     var body: some View {
-        // A quiet caption, not a warning: search still works on names and tags.
         HStack(spacing: 8) {
             Text("Searching names and tags only").lineLimit(1)
             Spacer(minLength: 8)
@@ -75,7 +70,6 @@ private struct NoticeBar: View {
 }
 
 extension View {
-    /// Shows the notice at the top or bottom edge.
     func notice(_ notice: Notice?, at edge: VerticalEdge, dismiss: @escaping () -> Void) -> some View {
         overlay(alignment: edge == .top ? .top : .bottom) {
             if let notice {

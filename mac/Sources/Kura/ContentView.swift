@@ -56,7 +56,6 @@ struct ContentView: View {
                 library.focusSearch()
                 return .handled
             }
-            // An even 8 pt under the search field instead of the sidebar's default gap.
             .background(TightListTop())
             .searchable(text: $library.searchText, placement: .sidebar, prompt: "Search")
             .searchFocused($searchFocused)
@@ -192,7 +191,6 @@ struct ImageRow: View {
             .clipShape(.rect(cornerRadius: 8))
             .burstOnCopy(image, cornerRadius: 8)
 
-            // A row with no tags centres its name beside the thumbnail; the row keeps its height.
             VStack(alignment: .leading, spacing: 1) {
                 Text(image.name).lineLimit(1)
                 if let subtitle {
@@ -277,7 +275,6 @@ struct ImageDetail: View {
         _renaming = State(initialValue: renaming ? image.hash : nil)
     }
 
-    /// "PNG, 1200 × 800" or "GIF, 4 s, 480 × 270".
     private var info: String {
         let kind = image.showsGIFBadge ? "GIF" : image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"
         var parts = [kind]
@@ -287,7 +284,6 @@ struct ImageDetail: View {
     }
 
     var body: some View {
-        // One centred column: the picture, its name, one quiet line saying what it is, then the pills.
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             AnimatedImage(
@@ -296,11 +292,8 @@ struct ImageDetail: View {
             ) {
                 PreviewImage(source: library.thumbnail(image, size: .preview))
             }
-            // Shaped like the picture once its size is known, so the badge sits on its corner
-            // and the name right under it.
             .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
             .clipShape(.rect(cornerRadius: pixels == nil ? 0 : 10))
-            // On the picture itself, before it is centred in the full width.
             .burstOnCopy(image, cornerRadius: pixels == nil ? 0 : 10)
             .frame(maxWidth: .infinity, maxHeight: pixels == nil ? .infinity : nil)
             .layoutPriority(1)
@@ -319,7 +312,6 @@ struct ImageDetail: View {
                 .frame(maxWidth: 560)
             Spacer(minLength: 0)
         }
-        // Room under the pills as well as over the picture, so the name and pills never press on the edge.
         .padding(.horizontal, 32)
         .padding(.top, 28)
         .padding(.bottom, 36)
@@ -346,7 +338,6 @@ private struct BurstOnCopy: ViewModifier {
 }
 
 extension View {
-    /// The burst on a picture, in the picture's own rounded shape.
     func burstOnCopy(_ image: KuraImage, cornerRadius: CGFloat) -> some View {
         modifier(BurstOnCopy(image: image, cornerRadius: cornerRadius))
     }

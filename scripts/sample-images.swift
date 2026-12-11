@@ -41,7 +41,6 @@ func write(_ images: [CGImage], as type: UTType, to name: String) {
     precondition(CGImageDestinationFinalize(destination))
 }
 
-// Mixed shapes make the grid uneven, like a real library.
 let sizes = [(600, 600), (800, 500), (500, 700), (600, 600), (900, 500), (500, 500), (600, 800), (700, 700), (800, 600), (500, 600)]
 let names = ["this-is-fine", "galaxy-brain", "distracted-boyfriend", "surprised-pikachu", "stonks", "drake-yes", "doge", "big-brain", "success-kid", "monkey-puppet"]
 write((0..<12).map { picture(0, width: 400, height: 400, frame: $0) }, as: .gif, to: "cat-typing.gif")

@@ -25,12 +25,9 @@ const MAX_REPLY: usize = 64 * 1024 * 1024;
 const MAX_SHOWN_ERROR: usize = 1000;
 const POKE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Which local address a connection leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bind {
     Any,
-    /// This device's Tailscale address, so the connection fails if Tailscale stops
-    /// rather than going out another way.
     Tailnet(IpAddr),
 }
 
@@ -40,9 +37,6 @@ pub struct HttpPeer {
     last_accepted: Arc<Mutex<Option<Fingerprint>>>,
 }
 
-/// The peers this device talks to, kept so every poke and round reuses the connection (and its
-/// TLS session) instead of building a client each time. A peer that failed is forgotten, and
-/// one at a new address is a new peer.
 #[derive(Default)]
 pub(crate) struct Peers(Mutex<HashMap<PeerKey, Arc<HttpPeer>>>);
 

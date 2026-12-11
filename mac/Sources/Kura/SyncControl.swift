@@ -89,7 +89,6 @@ struct TailscaleStatus: Decodable, Equatable, Sendable {
 struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     enum Trust: String, Decodable, Sendable { case code, tailnet }
 
-    /// Why syncing fails. Only the cases that are not `offline` need the owner to act.
     enum Problem: String, Decodable, Sendable {
         case offline, refused, diverged, other
 
@@ -113,11 +112,9 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     var viaCode: Bool { trust.contains(.code) }
     var isSyncing: Bool { !trust.isEmpty }
 
-    /// What went wrong, if anything. A server that sends no `problem` only sends `lastError`.
     var issue: Problem? { problem ?? (lastError == nil ? nil : .other) }
     var needsAction: Bool { isSyncing && (issue.map { $0 != .offline } ?? false) }
 
-    /// "just now", "12 min ago", "3 hr ago", "yesterday", "4 days ago", then a date.
     nonisolated static func ago(
         _ date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current
     ) -> String {

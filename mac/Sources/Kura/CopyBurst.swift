@@ -1,15 +1,12 @@
 import SwiftUI
 
 extension View {
-    /// Plays the copy burst over this view, clipped to `shape`: the shape the view is drawn in, so the
-    /// burst never spills past it. Buttons are capsules; pass the corner radius of a picture or tile.
     func copyBurst(_ trigger: Int, in shape: some Shape = Capsule(), color: Color = .primary) -> some View {
         modifier(CopyBurst(trigger: trigger, shape: AnyShape(shape), color: color))
     }
 }
 
 extension EnvironmentValues {
-    /// Holds every burst still at this progress (0 to 1), for screenshots.
     @Entry var copyBurstFrozenAt: Double?
 }
 
@@ -94,8 +91,6 @@ private struct CopyBurst: ViewModifier {
     }
 }
 
-/// A button that copies: its label turns into "Copied" with a check for a moment, at the same width.
-/// The burst is for pictures; on a text button it would cover the label.
 struct CopyButton: View {
     let title: String
     let copy: () -> Void

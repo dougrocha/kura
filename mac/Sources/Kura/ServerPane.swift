@@ -4,7 +4,6 @@ import AppKit
 #endif
 
 #if os(iOS)
-/// The library's error and the one button that fixes it. Nothing when all is well. The Mac shows it in its Server card.
 struct LibraryErrorSection: View {
     @Environment(LibraryModel.self) private var library
 
@@ -22,7 +21,6 @@ struct LibraryErrorSection: View {
     }
 }
 
-/// Kura's version: the last section of the iPhone's Settings. The Mac shows it in its update card.
 struct AboutSection: View {
     var body: some View {
         Section("About") {
@@ -32,7 +30,6 @@ struct AboutSection: View {
 }
 #endif
 
-/// System, Light or Dark. One setting with one key and the same words on the Mac and the iPhone.
 enum Appearance: String, CaseIterable, Identifiable {
     case system, light, dark
 
@@ -65,7 +62,6 @@ enum Appearance: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Sets the whole app, Quick Pick and Settings included.
     @MainActor func apply() {
         NSApp.appearance = appearanceName.flatMap(NSAppearance.init(named:))
     }
@@ -85,7 +81,6 @@ enum AppVersion {
 }
 
 extension LibraryModel {
-    /// "13 images", "1 image", "No images", or "Starting…".
     var countLabel: String {
         if isStarting { return "Starting…" }
         return switch images.count {
@@ -96,7 +91,6 @@ extension LibraryModel {
     }
 }
 
-/// An 8-pt dot that says how a thing is doing. Always pair it with words.
 struct StatusDot: View {
     enum Tone { case green, grey, red }
     let tone: Tone
@@ -110,7 +104,6 @@ struct StatusDot: View {
 }
 
 extension StatusDot.Tone {
-    /// Status words are secondary, and red only next to a red dot.
     var text: AnyShapeStyle { self == .red ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary) }
 }
 

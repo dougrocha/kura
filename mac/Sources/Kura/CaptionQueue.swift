@@ -16,7 +16,6 @@ final class CaptionQueue {
         var total: Int
     }
 
-    /// How the last scan of an image ended, when it found nothing or failed.
     enum Outcome: Equatable {
         case noText
         case failed

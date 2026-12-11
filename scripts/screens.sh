@@ -77,11 +77,9 @@ for mode in light dark; do
     xcrun simctl uninstall "$device" "$bundle" >/dev/null 2>&1 || true
     run_tests testEmptyLibrary "$work/empty-$mode.xcresult"
     export_shots "$work/empty-$mode.xcresult" "$mode"
-    # The app made its library folder; fill it with pictures while the app isn't running.
     xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
     library="$(xcrun simctl get_app_container "$device" "$bundle" data)/Library/Application Support/Kura"
     mkdir -p "$library"
-    # Stills first, then the GIFs, with set dates, so the newest, at the top of the grid, is a GIF.
     n=0
     for file in "$work"/samples/*.png "$work"/samples/*.gif; do
         n=$((n + 1))
