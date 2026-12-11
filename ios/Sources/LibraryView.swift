@@ -75,7 +75,7 @@ struct LibraryView: View {
             } actions: {
                 Button("Try Again") { Task { await library.retry() } }
             }
-        } else if library.isStarting {
+        } else if library.isOpening {
             ProgressView()
         } else if let message = library.searchError {
             ContentUnavailableView("Can't Search", systemImage: "exclamationmark.triangle", description: Text(message))
@@ -198,10 +198,11 @@ struct MasonryLayout {
 }
 
 private struct Tile: View {
-    let url: URL?
+    let source: ThumbnailSource?
     let ratio: CGFloat
     let measured: (CGFloat) -> Void
     @State private var image: UIImage?
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
         Color.secondary.opacity(0.12)
@@ -213,28 +214,16 @@ private struct Tile: View {
             }
             .clipShape(.rect(cornerRadius: 12))
             .contentShape(.rect(cornerRadius: 12))
-            .task(id: url) { await load() }
+            .task(id: source) {
+                guard let source else { return }
+                let pixels = Int(scale * 200)
+                var loaded = ThumbnailLoader.cached(source, maxPixel: pixels)
+                if loaded == nil { loaded = await ThumbnailLoader.load(source, maxPixel: pixels) }
+                guard let loaded else { return }
+                image = UIImage(cgImage: loaded)
+                if loaded.height > 0 { measured(CGFloat(loaded.width) / CGFloat(loaded.height)) }
+            }
     }
-
-    private func load() async {
-        guard let url else { return }
-        if let cached = Thumbnails.shared.object(forKey: url as NSURL) {
-            show(cached)
-            return
-        }
-        guard let (data, _) = try? await URLSession.shared.data(from: url), let loaded = UIImage(data: data) else { return }
-        Thumbnails.shared.setObject(loaded, forKey: url as NSURL)
-        show(loaded)
-    }
-
-    private func show(_ loaded: UIImage) {
-        image = loaded
-        if loaded.size.height > 0 { measured(loaded.size.width / loaded.size.height) }
-    }
-}
-
-private enum Thumbnails {
-    nonisolated(unsafe) static let shared = NSCache<NSURL, UIImage>()
 }
 
 private struct EditedImage: Identifiable {
@@ -251,7 +240,7 @@ private struct GridCell: View {
     @State private var deleting = false
 
     var body: some View {
-        Tile(url: library.client?.thumbnailURL(image, size: "grid"), ratio: ratio, measured: measured)
+        Tile(source: library.thumbnail(image, size: .grid), ratio: ratio, measured: measured)
             .copyBurst(copies)
             .onTapGesture { copy() }
             .onDrag { library.dragItem(image) }

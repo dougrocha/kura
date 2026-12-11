@@ -84,7 +84,7 @@ private final class SamplePage: LauncherPage {
         let names = ["cat typing", "this is fine", "distracted boyfriend", "cat stare", "galaxy brain",
                      "drake no", "drake yes", "surprised pikachu", "cat vibing", "stonks", "doge", "big brain"]
         all = names.enumerated().map { offset, name in
-            LauncherItem(id: name, title: name, subtitle: nil, image: Self.swatch(offset, in: folder))
+            LauncherItem(id: name, title: name, subtitle: nil, image: ThumbnailSource(hash: name, size: .grid, folder: nil, remote: Self.swatch(offset, in: folder)))
         }
     }
 

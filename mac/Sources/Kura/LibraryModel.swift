@@ -32,6 +32,8 @@ final class LibraryModel {
     private(set) var serverStartedAt: Date?
     private(set) var sync = SyncStatus.unknown
     private(set) var isRefreshing = false
+    private(set) var thumbnailFolder: URL?
+    private(set) var hasLibrary = false
 
     #if os(macOS)
     @ObservationIgnored private let server = ServerProcess()
@@ -43,6 +45,9 @@ final class LibraryModel {
     @ObservationIgnored private var hitOrder: [String]?
     @ObservationIgnored private var index: [String: Int] = [:]
     @ObservationIgnored let usage = Usage()
+    @ObservationIgnored private let snapshots: SnapshotStore?
+    @ObservationIgnored private let snapshotWriter = SnapshotWriter()
+    @ObservationIgnored private var started = false
     @ObservationIgnored private lazy var searches = SearchRunner { [weak self] result in
         self?.finishSearch(result)
     }
@@ -50,7 +55,15 @@ final class LibraryModel {
         await self?.load()
     }
 
-    init() {
+    init(snapshots: SnapshotStore? = .standard) {
+        self.snapshots = snapshots
+        if let saved = snapshots?.read() {
+            replaceImages(saved.images)
+            visibleImages = saved.images
+            selection = saved.images.first?.id
+            thumbnailFolder = saved.thumbnails
+            hasLibrary = true
+        }
         captions.onWrite = { [weak self] image in self?.patch(image, search: false) }
         #if os(macOS)
         server.onUnexpectedExit = { [weak self] message in
@@ -104,6 +117,11 @@ final class LibraryModel {
     private func rebuildVisible() {
         if let hitOrder {
             visibleImages = hitOrder.compactMap(image(hash:))
+        } else if client == nil, !searchText.isEmpty {
+            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            visibleImages = images.filter { image in
+                image.name.localizedStandardContains(query) || image.tags.contains { $0.localizedStandardContains(query) }
+            }
         } else {
             visibleImages = images
         }
@@ -138,7 +156,11 @@ final class LibraryModel {
     #endif
 
     private func copy(_ image: KuraImage?, failed: () -> Void) async -> Bool {
-        guard let client, let image = image ?? selected else { return false }
+        guard let image = image ?? selected else { return false }
+        guard let client else {
+            show("Kura is still starting")
+            return false
+        }
         copyGeneration += 1
         let generation = copyGeneration
         do {
@@ -314,7 +336,19 @@ final class LibraryModel {
 
     var isStarting: Bool { client == nil && error == nil }
 
+    /// Only a library with nothing to show yet waits behind a spinner.
+    var isOpening: Bool { isStarting && !hasLibrary }
+
+    func thumbnail(_ image: KuraImage, size: ThumbnailSize) -> ThumbnailSource? {
+        ThumbnailSource(
+            hash: image.hash, size: size, folder: thumbnailFolder,
+            remote: client?.thumbnailURL(image, size: size.rawValue))
+    }
+
+    /// Starts the server and follows its changes. The list on screen doesn't wait for either.
     func run() async {
+        guard !started else { return }
+        started = true
         await connect()
         await follow()
     }
@@ -343,12 +377,36 @@ final class LibraryModel {
                 serverStartedAt = .now
                 sync = started.sync
             }
-            await load()
-            await refreshConfig()
+            if let folder = Self.thumbnailFolder(library: environment["KURA_LIBRARY"]) { thumbnailFolder = folder }
+            refreshVisible()
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                await refreshConfig()
+            }
         } catch {
             self.error = error.localizedDescription
         }
     }
+
+    /// Where the server keeps its thumbnails, when the app can tell without asking it.
+    private static func thumbnailFolder(library: String?) -> URL? {
+        #if os(macOS)
+        guard let library, !library.isEmpty else { return nil }
+        return URL(filePath: library).appending(path: "cache", directoryHint: .isDirectory)
+        #else
+        return EmbeddedServer.defaultLibrary.appending(path: "cache", directoryHint: .isDirectory)
+        #endif
+    }
+
+    #if os(macOS)
+    /// The server's cache folder lives beside the pictures folder in a library the
+    /// config moved, and in the system's caches otherwise.
+    nonisolated static func thumbnailFolder(of config: KuraConfig) -> URL {
+        config.library == nil
+            ? URL.cachesDirectory.appending(path: "com.kura", directoryHint: .isDirectory)
+            : URL(filePath: config.libraryFolder).deletingLastPathComponent().appending(path: "cache", directoryHint: .isDirectory)
+    }
+    #endif
 
     func refresh() async {
         guard case .control(let address) = sync, !isRefreshing else { return }
@@ -360,6 +418,15 @@ final class LibraryModel {
     func refreshConfig() async {
         guard let client, serverStartedAt != nil else { return }
         config = try? await client.config()
+        #if os(macOS)
+        if let config, ProcessInfo.processInfo.environment["KURA_LIBRARY"].map(\.isEmpty) ?? true {
+            let folder = Self.thumbnailFolder(of: config)
+            if folder != thumbnailFolder {
+                thumbnailFolder = folder
+                saveSnapshot()
+            }
+        }
+        #endif
     }
 
     func setConfig(_ key: String, to value: String?) async {
@@ -383,7 +450,6 @@ final class LibraryModel {
         sync = .unknown
         isLive = false
         error = nil
-        replaceImages([])
         captions.cancel()
         refreshVisible()
         await connect()
@@ -399,11 +465,20 @@ final class LibraryModel {
         do {
             replaceImages(try await client.images())
             error = nil
+            hasLibrary = true
             refreshVisible()
+            saveSnapshot()
             captions.reconcile(images, backend: client)
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func saveSnapshot() {
+        guard let snapshots else { return }
+        let snapshot = LibrarySnapshot(images: images, thumbnails: thumbnailFolder)
+        let writer = snapshotWriter
+        Task.detached(priority: .utility) { await writer.write(snapshot, to: snapshots) }
     }
 
     private func follow() async {
@@ -423,7 +498,7 @@ final class LibraryModel {
                 }
                 isLive = false
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: client == nil && error == nil ? .milliseconds(200) : .seconds(2))
         }
     }
 }

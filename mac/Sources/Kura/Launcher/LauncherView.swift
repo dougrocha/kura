@@ -134,7 +134,7 @@ private struct LauncherRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Thumbnail(url: item.image, cornerRadius: 10).frame(width: 44, height: 44)
+            Thumbnail(source: item.image, cornerRadius: 10).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).font(.headline).lineLimit(1)
                 if let subtitle = item.subtitle {
@@ -156,7 +156,7 @@ private struct LauncherTile: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Thumbnail(url: item.image, cornerRadius: 10)
+            Thumbnail(source: item.image, cornerRadius: 10)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
