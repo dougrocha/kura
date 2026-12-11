@@ -6,8 +6,6 @@ import SwiftUI
 
 @testable import Kura
 
-/// Pictures, devices and a tiny local server for the screenshots. Nothing here
-/// touches a real library, server or device.
 enum Samples {
     static func hash(_ name: String) -> String {
         SHA256.hash(data: Data(name.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -46,7 +44,6 @@ enum Samples {
         let thumbnails: URL
     }
 
-    /// Pictures and two GIFs, with thumbnails in the folder the app reads them from.
     static func library(in folder: URL) throws -> Library {
         let thumbnails = folder.appending(path: "cache", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: thumbnails, withIntermediateDirectories: true)
@@ -78,7 +75,6 @@ enum Samples {
         return Library(images: images, files: files, thumbnails: thumbnails)
     }
 
-    /// A fingerprint's short form, as the server prints it: the first 12 hex digits in groups of four.
     static func short(_ fingerprint: String) -> String {
         stride(from: 0, to: 12, by: 4).map { String(fingerprint.dropFirst($0).prefix(4)) }.joined(separator: " ")
     }
@@ -115,7 +111,6 @@ enum Samples {
         #"{"path": "~/.config/kura/config.toml", "library": null, "library_folder": "/Users/alex/Pictures/kura", "close_after_copy": true, "relaunch_when_hidden": true}"#.utf8))
 }
 
-/// Answers the few requests the views make, on localhost, from memory.
 final class FakeKura: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()

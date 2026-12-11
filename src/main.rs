@@ -345,8 +345,6 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
     Ok(())
 }
 
-/// The port the other device records this one at, which is where this device's sync server
-/// listens: pairing without one running would leave the other side with a wrong address.
 async fn sync_port_here(dir: &Path) -> kura_core::Result<u16> {
     match kura_server::control::running_device(dir).await? {
         Some(running) => Ok(running.port),

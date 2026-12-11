@@ -284,7 +284,6 @@ for key,items in [('clproject',['pdebug','prelease']),('cltarget',['tdebug','tre
 w("/* End XCConfigurationList section */\n\t};\n\trootObject = " + oid('project') + " /* Project object */;\n}\n")
 open(out,'w').write("".join(L))
 
-# The scheme that runs the screenshot tests (`scripts/screens.sh`); the app's own scheme stays the implicit one.
 scheme_dir = os.path.join(here, "Kura.xcodeproj", "xcshareddata", "xcschemes")
 os.makedirs(scheme_dir, exist_ok=True)
 def ref(key, name, product):

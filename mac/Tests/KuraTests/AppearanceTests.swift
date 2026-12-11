@@ -15,7 +15,6 @@ struct AppearanceTests {
     }
 
     @Test func theSavedValueIsTheSameOnBothApps() {
-        // The share extension reads these raw strings without the enum.
         #expect(Appearance.key == "appearance")
         #expect(Appearance.allCases.map(\.rawValue) == ["system", "light", "dark"])
         #expect(Appearance.allCases.map(\.title) == ["System", "Light", "Dark"])

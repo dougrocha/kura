@@ -2,16 +2,13 @@ import ImageIO
 import SwiftUI
 
 extension KuraImage {
-    /// A GIF or WebP, which may have more than one frame.
     var isAnimatable: Bool { mimeType == "image/gif" || mimeType == "image/webp" }
 
-    /// Whether to mark it GIF: a GIF always, a WebP once a load found more than one frame.
     var showsGIFBadge: Bool {
         mimeType == "image/gif" || (isAnimatable && AnimationLoader.shared.any(hash)?.frames.isEmpty == false)
     }
 }
 
-/// A picture's size in pixels, read from its file's header and remembered.
 @MainActor
 enum PixelSize {
     private static var known: [String: CGSize] = [:]
@@ -34,7 +31,6 @@ enum PixelSize {
     }
 }
 
-/// The frames of one animation, already shrunk to the size they are shown at.
 struct Animation: @unchecked Sendable {
     var hash = ""
     let frames: [CGImage]
@@ -55,7 +51,6 @@ struct Animation: @unchecked Sendable {
     }
 }
 
-/// Keeps the most recently used animations whose frames fit in `limit` bytes.
 final class AnimationCache: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [(key: String, animation: Animation, cost: Int)] = []
@@ -73,7 +68,6 @@ final class AnimationCache: @unchecked Sendable {
         }
     }
 
-    /// Any cached size of this picture's animation.
     func any(_ hash: String) -> Animation? {
         lock.withLock { entries.first { $0.key.hasPrefix(hash + "@") }?.animation }
     }
@@ -90,7 +84,6 @@ final class AnimationCache: @unchecked Sendable {
 }
 
 enum AnimationLoader {
-    /// The most memory one animation's frames may take; bigger ones are shown smaller.
     static let frameBudget = 48 << 20
     static let shared = AnimationCache(limit: 96 << 20)
 
@@ -98,13 +91,11 @@ enum AnimationLoader {
         shared.get("\(hash)@\(maxPixel)")
     }
 
-    /// Fetches the original and decodes it off the main thread. `nil` when it has one frame.
     static func load(_ image: KuraImage, client: KuraClient?, maxPixel: Int) async -> Animation? {
         let key = "\(image.hash)@\(maxPixel)"
         if let hit = shared.get(key) { return hit.frames.isEmpty ? nil : hit }
         guard let client, let data = try? await client.file(image) else { return nil }
         let decoded = await Task.detached(priority: .userInitiated) { decode(data, maxPixel: maxPixel) }.value
-        // A single-frame file is remembered as empty so it isn't fetched again.
         var result = decoded ?? Animation(frames: [], delays: [])
         result.hash = image.hash
         shared.set(result, for: key)
@@ -148,8 +139,6 @@ enum AnimationLoader {
     }
 }
 
-/// The still picture, with the animation drawn over it while it plays. With `togglable`,
-/// a click pauses or plays it and a play or pause glyph shows for a moment.
 struct AnimatedImage<Still: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: KuraImage
@@ -207,7 +196,6 @@ struct AnimatedImage<Still: View>: View {
             }
             .animation(reduceMotion ? nil : .easeIn(duration: 0.12), value: shows)
             .overlay(alignment: .bottomLeading) {
-                // A tile's badge gives way to the animation; a togglable picture keeps it.
                 if let badgeInset, image.showsGIFBadge {
                     GIFBadge(compact: compactBadge)
                         .padding(badgeInset)
@@ -232,8 +220,6 @@ struct AnimatedImage<Still: View>: View {
             }
             .animation(.easeOut(duration: 0.18), value: glyph)
             .contentShape(.rect)
-            // Only a togglable picture takes taps: an always-on tap here would swallow the tap
-            // of the view around it, such as the iPhone grid's tap to copy.
             .gesture(TapGesture().onEnded(toggle), isEnabled: togglable)
             .task(id: flashes) {
                 guard glyph != nil else { return }
@@ -263,7 +249,6 @@ struct AnimatedImage<Still: View>: View {
     }
 }
 
-/// When a GIF is copied its picture plays for one loop, at most three seconds.
 struct CopyPlaying<Content: View>: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -291,7 +276,6 @@ struct CopyPlaying<Content: View>: View {
     }
 }
 
-/// The "GIF" mark on a tile: one frosted capsule everywhere, smaller on a list row's thumbnail.
 struct GIFBadge: View {
     var compact = false
 
@@ -311,7 +295,6 @@ struct GIFBadge: View {
 }
 
 extension View {
-    /// A small "GIF" tag in the bottom-leading corner of an animated picture's tile.
     func animatedBadge(_ animated: Bool, inset: CGFloat = 4) -> some View {
         overlay(alignment: .bottomLeading) {
             if animated { GIFBadge().padding(inset) }

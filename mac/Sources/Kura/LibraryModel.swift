@@ -5,7 +5,6 @@ import Foundation
 import UniformTypeIdentifiers
 import Observation
 
-/// The last image copied, and when.
 struct CopyStamp: Equatable, Hashable {
     let hash: String
     let at: Date
@@ -34,7 +33,6 @@ final class LibraryModel {
     private var posted: Notice?
     private(set) var config: KuraConfig?
     private(set) var configError: String?
-    /// Settable so screenshots can show an uptime.
     var serverStartedAt: Date?
     private(set) var sync = SyncStatus.unknown
     private(set) var isRefreshing = false
@@ -50,7 +48,6 @@ final class LibraryModel {
     @ObservationIgnored private var copyGeneration = 0
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     @ObservationIgnored private var noticeCount = 0
-    /// How long copy, add and delete wait for the server that is still starting.
     @ObservationIgnored var startupWait = Duration.seconds(5)
     @ObservationIgnored private var hitOrder: [String]?
     @ObservationIgnored private var index: [String: Int] = [:]
@@ -132,7 +129,6 @@ final class LibraryModel {
         if let hitOrder {
             visibleImages = hitOrder.compactMap(image(hash:))
         } else if client == nil || searchError != nil, !searchText.isEmpty {
-            // No server to ask: match names and tags here.
             let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             visibleImages = images.filter { image in
                 image.name.localizedStandardContains(query) || image.tags.contains { $0.localizedStandardContains(query) }
@@ -341,7 +337,6 @@ final class LibraryModel {
         #endif
     }
 
-    /// What the notice shows: work in progress, else the last thing posted, else a lost server.
     var notice: Notice? {
         if pendingAdds > 0 { return Notice(text: "Adding \(pendingAdds)…", kind: .progress) }
         if let posted { return posted }
@@ -370,7 +365,6 @@ final class LibraryModel {
         posted = nil
     }
 
-    /// The client once the server is up. Gives it `startupWait` to start, then says so.
     func ready() async -> KuraClient? {
         let deadline = ContinuousClock.now + startupWait
         while client == nil, error == nil, !Task.isCancelled, ContinuousClock.now < deadline {
@@ -385,7 +379,6 @@ final class LibraryModel {
         return nil
     }
 
-    /// Hands the model a server that is already running.
     func attach(_ client: KuraClient) {
         self.client = client
     }
@@ -394,7 +387,6 @@ final class LibraryModel {
 
     var isStarting: Bool { client == nil && error == nil }
 
-    /// Only a library with nothing to show yet waits behind a spinner.
     var isOpening: Bool { isStarting && !hasLibrary }
 
     func thumbnail(_ image: KuraImage, size: ThumbnailSize) -> ThumbnailSource? {
@@ -403,7 +395,6 @@ final class LibraryModel {
             remote: client?.thumbnailURL(image, size: size.rawValue))
     }
 
-    /// Starts the server and follows its changes. The list on screen doesn't wait for either.
     func run() async {
         guard !started else { return }
         started = true
@@ -446,7 +437,6 @@ final class LibraryModel {
         }
     }
 
-    /// Where the server keeps its thumbnails, when the app can tell without asking it.
     private static func thumbnailFolder(library: String?) -> URL? {
         #if os(macOS)
         guard let library, !library.isEmpty else { return nil }
@@ -457,8 +447,6 @@ final class LibraryModel {
     }
 
     #if os(macOS)
-    /// The server's cache folder lives beside the pictures folder in a library the
-    /// config moved, and in the system's caches otherwise.
     nonisolated static func thumbnailFolder(of config: KuraConfig) -> URL {
         config.library == nil
             ? URL.cachesDirectory.appending(path: "com.kura", directoryHint: .isDirectory)

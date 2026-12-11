@@ -105,8 +105,6 @@ impl From<bool> for TailscaleSync {
     }
 }
 
-/// A caller Tailscale says is one of this account's nodes. `Device::trust` still has to
-/// check it against the block list before it trusts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TailnetClaim(Node);
 
@@ -212,8 +210,6 @@ impl Link {
         self.claim_at(arrival, crate::clock::now()).await
     }
 
-    /// Asking Tailscale who a caller is takes a process run, and a device that syncs calls
-    /// again and again from the same address: the answer is kept for a while.
     async fn claim_at(&self, arrival: Arrival, now: Instant) -> Result<TailnetClaim, Refusal> {
         let kept = self.claims.lock().expect("no panics while held").get(&arrival).cloned();
         if let Some((at, claim)) = kept

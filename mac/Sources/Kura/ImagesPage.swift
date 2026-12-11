@@ -6,9 +6,7 @@ import Observation
 final class ImagesPage: LauncherPage {
     static let limit = 60
     static let copyShortcut = LauncherShortcut.command("c")
-    /// Not ⌘O, which is Add Images in the app.
     static let showShortcut = LauncherShortcut.command("o", shift: true)
-    /// Every key Quick Pick answers to over its images.
     static let shortcuts: [LauncherShortcut] = [.primary, .secondary, .actions, copyShortcut, showShortcut]
 
     let title = "Images"

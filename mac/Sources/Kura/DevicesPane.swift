@@ -109,7 +109,6 @@ final class DevicesModel {
         await paired(address, at: target)
     }
 
-    /// Pairs a device we already know over Tailscale. True when it needs a code instead.
     func pairKnown(_ name: String) async -> Bool {
         do {
             try await pairOverTailscale(name)
@@ -166,9 +165,6 @@ extension DeviceRow {
 
     var isPhone: Bool { symbol == "iphone" }
 
-    /// One rule for every surface (Mac row, Mac popover, iPhone row and page): four states, each with one
-    /// wording, one dot colour and at most one button that fixes it. Synced, Offline, Not paired (Pair) and
-    /// Sync failed (Try Again). A device that removed this one is simply not paired; its reason says why.
     var state: String {
         if !isSyncing { return "Not paired" }
         switch issue {
@@ -179,14 +175,12 @@ extension DeviceRow {
         }
     }
 
-    /// The row's line: "Synced 3 min ago", "Offline, synced 3 days ago", or the state.
     func status(now: Date = .now) -> String {
         guard isSyncing, issue == .offline || (issue == nil && lastSynced != nil), let lastSynced else { return state }
         let synced = Self.synced(lastSynced, now: now)
         return issue == .offline ? "Offline, \(synced.lowercased())" : synced
     }
 
-    /// Why the device needs the owner, in one line, when the state alone doesn't say.
     var explanation: String? {
         guard isSyncing else { return nil }
         switch issue {
@@ -223,7 +217,6 @@ extension DeviceRow {
         lastSynced?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "Never"
     }
 
-    /// What only matters when something is wrong: where the device is and which key it holds.
     var details: [DeviceFact] {
         [DeviceFact(label: "Address", value: address ?? "Unknown"), DeviceFact(label: "Fingerprint", value: short, monospaced: true)]
     }
@@ -269,7 +262,6 @@ enum DeviceWords {
     }
 }
 
-/// A fingerprint as `kura` prints it ("a7dd d29a 61bd"), the same everywhere it appears.
 struct FingerprintText: View {
     let short: String
 
@@ -290,7 +282,6 @@ struct ErrorLabel: View {
     }
 }
 
-/// Why syncing needs the owner, and the one button that fixes it. Offline is not a problem.
 struct DeviceProblem: View {
     let device: DeviceRow
     let pair: () -> Void
@@ -302,7 +293,6 @@ struct DeviceProblem: View {
         self.tryAgain = tryAgain
     }
 
-    /// The reason names this device by kind ("this iPhone"), so its name isn't needed.
     init(device: DeviceRow, thisDevice _: String, pair: @escaping () -> Void, tryAgain: @escaping () -> Void) {
         self.init(device: device, pair: pair, tryAgain: tryAgain)
     }
@@ -319,7 +309,6 @@ struct DeviceProblem: View {
     }
 }
 
-/// The row's own words ("Synced 3 min ago", "Offline, synced 3 days ago", "Not paired"), wherever the state shows.
 struct DeviceStatus: View {
     let device: DeviceRow
 
@@ -337,7 +326,6 @@ struct DeviceStatus: View {
     }
 }
 
-/// One style for every device and state: the words and the dot say how it is doing.
 struct DeviceGlyph: View {
     let symbol: String
 
@@ -368,7 +356,6 @@ struct DeviceLine<Accessory: View>: View {
         DeviceGlyph(symbol: device.symbol)
             .frame(width: RowIcon.side)
             .overlay(alignment: .bottomTrailing) {
-                // Only green and red say something; a grey dot would only repeat the words.
                 if device.tone != .grey { StatusDot(tone: device.tone).offset(x: 2, y: 2) }
             }
     }
@@ -384,7 +371,6 @@ struct DeviceLine<Accessory: View>: View {
     }
 }
 
-/// "Now syncing with Linux box" or "Paired with MacBook Pro": a glass capsule that clears itself.
 private struct JoinedNotice: ViewModifier {
     let model: DevicesModel
 
@@ -454,7 +440,6 @@ extension View {
     }
 }
 
-/// Asks for Add Device, optionally in Enter Code mode with a device's name filled in.
 struct AddRequest: Identifiable, Hashable {
     let id = UUID()
     var name: String?
@@ -468,7 +453,6 @@ struct DeviceInfo: View {
     var tryAgain: () -> Void = {}
     @State private var showingDetails = false
 
-    /// The row's glyph, name and status line, then why it needs you, the one fix, and Details.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             DeviceLine(device: device) { EmptyView() }
@@ -498,7 +482,6 @@ struct DeviceInfo: View {
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
-        // As tall as what it holds, so the popover has no empty half.
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -534,7 +517,6 @@ struct DevicesPane: View {
                     ErrorLabel(message: message).font(.footnote)
                 }
             } header: {
-                // The window already says Devices; the header row only holds the page's action.
                 HStack {
                     Spacer()
                     Button("Add Device…") { adding = AddRequest() }
@@ -578,7 +560,6 @@ private struct DeviceRowView: View {
                 Button(action.title) { run(action) }.disabled(working)
             }
         }
-        // The whole row opens its details; the Pair or Try Again button keeps its own click.
         .contentShape(.rect)
         .onTapGesture { showingInfo = true }
         .popover(isPresented: $showingInfo, arrowEdge: .trailing) {

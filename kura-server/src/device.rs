@@ -248,15 +248,12 @@ impl<T: Serialize + DeserializeOwned> Store<T> {
     }
 }
 
-/// When a paired device last synced, kept so the time survives a restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SyncedAt {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) at: Timestamp,
 }
 
-/// Only a convenience: a missing or unreadable file means no stamps, and the
-/// next write replaces it.
 #[derive(Debug, Clone)]
 pub(crate) struct SyncedStamps(Store<SyncedAt>);
 

@@ -333,7 +333,6 @@ impl SyncStatus {
         self.unstamp(&[fingerprint]).await;
     }
 
-    /// `stamps` is where last-sync times are kept, if they are.
     pub(crate) fn listening_on(port: u16, stamps: Option<SyncedStamps>) -> Self {
         Self(Arc::new(StatusInner::listening_on(port, stamps)))
     }
@@ -406,9 +405,6 @@ impl SyncStatus {
         self.devices().get(&fingerprint).is_none_or(|t| t.backoff.due(now))
     }
 
-    /// The time is written to disk at most once a minute, unless the device was failing:
-    /// a phone that restarts at every resume must not lose it, nor rewrite the file at
-    /// every round.
     async fn synced(&self, fingerprint: Fingerprint, at: Timestamp) -> Recovery {
         let (recovery, write) = {
             let mut devices = self.devices();
@@ -675,7 +671,6 @@ pub async fn pull_peer(library: &Library, peer: &HttpPeer, repair: bool) -> kura
     if repair { library.repair_from(peer).await } else { library.pull_from(peer).await }
 }
 
-/// A pull from a paired device, and the address it answered at.
 pub struct Pulled {
     pub report: PullReport,
     pub address: String,
@@ -738,8 +733,6 @@ async fn pull_device_with(
     }
 }
 
-/// The loop counts as running from here, before the task first runs, so a `sync_now`
-/// right after `start` waits for a round instead of finding nothing running.
 fn spawn_sync_loop(library: Library, ctx: Arc<Context>, every: Duration) -> AbortHandle {
     let looping = ctx.status.looping();
     tokio::spawn(async move {
@@ -771,7 +764,6 @@ async fn poke_when_edited(library: Library, ctx: Arc<Context>) {
     let mut look = tokio::time::interval(EDITS_CHECKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        // Edits made here wake it at once; another process's (the CLI) are found by looking.
         tokio::select! {
             _ = edits.changed() => {}
             _ = look.tick() => {}
@@ -828,8 +820,6 @@ async fn poke_node(ctx: &Context, route: Route) {
     let _ = poke_with_retry(poke, crate::clock::sleep).await;
 }
 
-/// A poke that failed is tried once more shortly after: the other device may have been busy
-/// starting, and nothing else would tell it before the next round.
 async fn poke_with_retry<P, W, E>(poke: impl Fn() -> P, wait: impl FnOnce(Duration) -> W) -> Result<(), E>
 where
     P: Future<Output = Result<(), E>>,
