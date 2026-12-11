@@ -165,53 +165,16 @@ extension DeviceRow {
 
     var isPhone: Bool { symbol == "iphone" }
 
-    var state: String {
-        if !isSyncing { return "Not paired" }
+    var state: DeviceState {
+        guard isSyncing else { return .unpaired }
         switch issue {
-        case .refused: return "Not paired"
-        case .diverged, .other: return "Sync failed"
-        case .offline: return "Offline"
-        case nil: return lastSynced == nil ? "Not synced yet" : "Synced"
+        case .refused: return .refused(by: name)
+        case .diverged: return .diverged
+        case .other: return .failed(lastError)
+        case .offline: return .offline(since: lastSynced)
+        case nil: return lastSynced.map(DeviceState.synced) ?? .neverSynced
         }
     }
-
-    func status(now: Date = .now) -> String {
-        guard isSyncing, issue == .offline || (issue == nil && lastSynced != nil), let lastSynced else { return state }
-        let synced = Self.synced(lastSynced, now: now)
-        return issue == .offline ? "Offline, \(synced.lowercased())" : synced
-    }
-
-    var explanation: String? {
-        guard isSyncing else { return nil }
-        switch issue {
-        case .refused: return "\(name) removed \(DeviceWords.thisDevice)."
-        case .diverged: return "Both sides hold different edits. Run kura sync repair, then try again."
-        case .other: return lastError
-        case .offline, nil: return nil
-        }
-    }
-
-    var tone: StatusDot.Tone {
-        guard isSyncing else { return .grey }
-        switch issue {
-        case .diverged, .other: return .red
-        case .refused, .offline: return .grey
-        case nil: return lastSynced == nil ? .grey : .green
-        }
-    }
-
-    enum Action { case pair, tryAgain }
-
-    var action: Action? {
-        guard isSyncing else { return .pair }
-        switch issue {
-        case .refused: return .pair
-        case .diverged, .other: return .tryAgain
-        case .offline, nil: return nil
-        }
-    }
-
-    var hasProblem: Bool { action != nil }
 
     var lastSyncedText: String {
         lastSynced?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "Never"
@@ -222,8 +185,55 @@ extension DeviceRow {
     }
 }
 
-extension DeviceRow.Action {
-    var title: String { self == .pair ? "Pair" : "Try Again" }
+enum DeviceState: Equatable {
+    case synced(Date)
+    case neverSynced
+    case offline(since: Date?)
+    case unpaired
+    case refused(by: String)
+    case diverged
+    case failed(String?)
+
+    enum Action {
+        case pair, tryAgain
+
+        var title: String { self == .pair ? "Pair" : "Try Again" }
+    }
+
+    func words(now: Date = .now) -> String {
+        switch self {
+        case .synced(let date): DeviceRow.synced(date, now: now)
+        case .neverSynced: "Not synced yet"
+        case .offline(let date): date.map { "Offline, \(DeviceRow.synced($0, now: now).lowercased())" } ?? "Offline"
+        case .unpaired, .refused: "Not paired"
+        case .diverged, .failed: "Sync failed"
+        }
+    }
+
+    var tone: StatusDot.Tone {
+        switch self {
+        case .synced: .green
+        case .diverged, .failed: .red
+        case .neverSynced, .offline, .unpaired, .refused: .grey
+        }
+    }
+
+    var action: Action? {
+        switch self {
+        case .unpaired, .refused: .pair
+        case .diverged, .failed: .tryAgain
+        case .synced, .neverSynced, .offline: nil
+        }
+    }
+
+    var explanation: String? {
+        switch self {
+        case .refused(let name): "\(name) removed \(DeviceWords.thisDevice)."
+        case .diverged: "Both sides hold different edits. Run kura sync repair, then try again."
+        case .failed(let message): message
+        case .synced, .neverSynced, .offline, .unpaired: nil
+        }
+    }
 }
 
 struct DeviceFact: Identifiable {
@@ -299,10 +309,10 @@ struct DeviceProblem: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let why = device.explanation {
+            if let why = device.state.explanation {
                 Text(why).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            if let action = device.action {
+            if let action = device.state.action {
                 Button(action.title, action: action == .pair ? pair : tryAgain)
             }
         }
@@ -315,11 +325,11 @@ struct DeviceStatus: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             HStack(spacing: 6) {
-                if device.tone != .grey { StatusDot(tone: device.tone) }
-                if device.tone == .red {
-                    Text(device.status(now: context.date)).foregroundStyle(.red)
+                if device.state.tone != .grey { StatusDot(tone: device.state.tone) }
+                if device.state.tone == .red {
+                    Text(device.state.words(now: context.date)).foregroundStyle(.red)
                 } else {
-                    Text(device.status(now: context.date))
+                    Text(device.state.words(now: context.date))
                 }
             }
         }
@@ -345,7 +355,7 @@ struct DeviceLine<Accessory: View>: View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             HStack(spacing: 12) {
                 glyph
-                titles(device.status(now: context.date))
+                titles(device.state.words(now: context.date))
                 Spacer(minLength: 4)
                 accessory
             }
@@ -356,7 +366,7 @@ struct DeviceLine<Accessory: View>: View {
         DeviceGlyph(symbol: device.symbol)
             .frame(width: RowIcon.side)
             .overlay(alignment: .bottomTrailing) {
-                if device.tone != .grey { StatusDot(tone: device.tone).offset(x: 2, y: 2) }
+                if device.state.tone != .grey { StatusDot(tone: device.state.tone).offset(x: 2, y: 2) }
             }
     }
 
@@ -365,7 +375,7 @@ struct DeviceLine<Accessory: View>: View {
             Text(device.name).font(.headline).lineLimit(1)
             Text(status)
                 .font(.subheadline)
-                .foregroundStyle(device.tone.text)
+                .foregroundStyle(device.state.tone.text)
                 .lineLimit(1)
         }
     }
@@ -456,7 +466,7 @@ struct DeviceInfo: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             DeviceLine(device: device) { EmptyView() }
-            if let why = device.explanation ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
+            if let why = device.state.explanation ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
                 Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("Details", isExpanded: $showingDetails) {
@@ -471,7 +481,7 @@ struct DeviceInfo: View {
                 .padding(.top, 6)
             }
             HStack {
-                if let action = device.action {
+                if let action = device.state.action {
                     Button(action.title, action: action == .pair ? pairAgain : tryAgain)
                 }
                 Spacer()
@@ -556,7 +566,7 @@ private struct DeviceRowView: View {
     var body: some View {
         DeviceLine(device: device) {
             if working { ProgressView().controlSize(.small) }
-            if let action = device.action {
+            if let action = device.state.action {
                 Button(action.title) { run(action) }.disabled(working)
             }
         }
@@ -583,7 +593,7 @@ private struct DeviceRowView: View {
         .accessibilityAction(named: "Details") { showingInfo = true }
     }
 
-    private func run(_ action: DeviceRow.Action) {
+    private func run(_ action: DeviceState.Action) {
         guard !working else { return }
         working = true
         Task {

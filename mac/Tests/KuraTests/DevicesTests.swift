@@ -107,18 +107,18 @@ struct DeviceProblemTests {
 
     @Test func theRowSaysWhatToDo() throws {
         let now = Date(timeIntervalSince1970: 1_796_000_000)
-        let status = { try row($0).status(now: now) }
+        let status = { try row($0).state.words(now: now) }
         #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Offline, synced "))
         #expect(try status(#""problem":"refused","last_error":"x","#) == "Not paired")
         #expect(try status(#""problem":"diverged","last_error":"x","#) == "Sync failed")
         #expect(try status(#""problem":"other","last_error":"x","#) == "Sync failed")
-        #expect(try row("", trust: "[]").status(now: now) == "Not paired")
+        #expect(try row("", trust: "[]").state.words(now: now) == "Not paired")
     }
 
     @Test func aDeviceThatRemovedThisOneIsNotPairedAndSaysSoInOneLine() throws {
         let refused = try row(#""problem":"refused","last_error":"x","#)
-        #expect(refused.state == "Not paired" && refused.action == .pair)
-        #expect(refused.explanation == "pi removed this Mac.")
+        #expect(refused.state == .refused(by: "pi") && refused.state.words() == "Not paired" && refused.state.action == .pair)
+        #expect(refused.state.explanation == "pi removed this Mac.")
     }
 
     @Test func anOfflineDeviceThatNeverSyncedIsJustOffline() throws {
@@ -127,7 +127,7 @@ struct DeviceProblemTests {
              "last_error":"x","problem":"offline","trust":["code"]}
             """
         let never = try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
-        #expect(never.status() == "Offline")
+        #expect(never.state.words() == "Offline")
     }
 }
 
@@ -140,13 +140,28 @@ struct DeviceActionTests {
         return try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
     }
 
+    @Test func eachStateCarriesItsWordsToneAndAction() throws {
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let when = now.addingTimeInterval(-300)
+        let synced = DeviceState.synced(when)
+        #expect(synced.words(now: now) == "Synced 5 min ago" && synced.tone == .green && synced.action == nil)
+        let never = DeviceState.neverSynced
+        #expect(never.words() == "Not synced yet" && never.tone == .grey && never.action == nil)
+        let offline = DeviceState.offline(since: when)
+        #expect(offline.words(now: now) == "Offline, synced 5 min ago" && offline.tone == .grey && offline.action == nil)
+        #expect(DeviceState.unpaired.words() == "Not paired" && DeviceState.unpaired.action == .pair)
+        #expect(DeviceState.failed("x").words() == "Sync failed" && DeviceState.failed("x").tone == .red)
+        #expect(try row("").state == .neverSynced)
+        #expect(try row("", trust: "[]").state == .unpaired)
+    }
+
     @Test func eachProblemOffersOneWayForward() throws {
-        #expect(try row("", trust: "[]").action == .pair)
-        #expect(try row(#""last_error":"x","problem":"refused","#).action == .pair)
-        #expect(try row(#""last_error":"x","problem":"other","#).action == .tryAgain)
-        #expect(try row(#""last_error":"x","problem":"diverged","#).action == .tryAgain)
-        #expect(try row(#""last_error":"x","problem":"diverged","#).tone == .red)
-        #expect(try row("").action == nil)
+        #expect(try row("", trust: "[]").state.action == .pair)
+        #expect(try row(#""last_error":"x","problem":"refused","#).state.action == .pair)
+        #expect(try row(#""last_error":"x","problem":"other","#).state.action == .tryAgain)
+        #expect(try row(#""last_error":"x","problem":"diverged","#).state.action == .tryAgain)
+        #expect(try row(#""last_error":"x","problem":"diverged","#).state.tone == .red)
+        #expect(try row("").state.action == nil)
     }
 
     @Test func saysHowADeviceIsTrusted() throws {
