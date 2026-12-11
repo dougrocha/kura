@@ -11,7 +11,7 @@ struct SettingsView: View {
         /// Each tab's content height, so the window never shows an empty area below it.
         var height: CGFloat {
             switch self {
-            case .general: 500
+            case .general: 460
             case .devices: 600
             case .keyboard: 440
             }
@@ -47,7 +47,8 @@ struct GeneralPane: View {
             Section { SummaryCard() }
 
             if let config {
-                UpdatesSection(config: config)
+                // A build run from source has no updates to check.
+                if Bundle.main.infoDictionary?["CFBundleVersion"] != nil { UpdatesSection(config: config) }
 
                 Section {
                     LabeledContent {
@@ -68,22 +69,36 @@ struct GeneralPane: View {
                             .textSelection(.enabled)
                     }
                 } header: {
-                    Text("Library")
+                    SectionTitle("Library")
                 } footer: {
                     Text("Existing images stay where they are.")
                 }
 
-                Section("Copying") {
+                Section {
                     Toggle(isOn: library.setting("pick.close_after_copy", config.closeAfterCopy)) {
                         Text("Hide after copying")
                         Text("Return or double-click copies, then hides Kura")
                     }
+                } header: {
+                    SectionTitle("Copying")
+                }
+
+                Section {
+                    LabeledContent("Version", value: Self.version)
+                } header: {
+                    SectionTitle("About")
                 }
             }
 
             ConfigErrorSection()
         }
         .formStyle(.grouped)
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
     }
 
     private func choose() {
@@ -104,11 +119,11 @@ private struct UpdatesSection: View {
     let config: KuraConfig
 
     var body: some View {
-        Section("Updates") {
+        Section {
             LabeledContent {
                 Button("Check Now") { updater.checkForUpdates() }
             } label: {
-                Text("Kura \(Self.info("CFBundleShortVersionString") ?? "dev")")
+                Text("Updates")
                 Text(status)
             }
 
@@ -116,6 +131,8 @@ private struct UpdatesSection: View {
                 Text("Install automatically")
                 Text("Installs when Kura is hidden")
             }
+        } header: {
+            SectionTitle("Updates")
         }
     }
 
@@ -127,12 +144,8 @@ private struct UpdatesSection: View {
         case .waitingForIdle: "Relaunches when hidden"
         case .relaunching: "Relaunching…"
         case .upToDate: "Up to date"
-        case .current: Self.info("CFBundleVersion").map { "Build \($0)" } ?? "Running from source"
+        case .current: "Up to date"
         }
-    }
-
-    private static func info(_ key: String) -> String? {
-        Bundle.main.infoDictionary?[key] as? String
     }
 }
 
@@ -153,5 +166,18 @@ private func tildePath(_ path: String) -> String {
 extension LibraryModel {
     fileprivate func setting(_ key: String, _ value: Bool) -> Binding<Bool> {
         Binding(get: { value }, set: { new in Task { await self.setConfig(key, to: new ? "true" : "false") } })
+    }
+}
+
+/// A section heading: small and grey, as on the iPhone.
+struct SectionTitle: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
     }
 }

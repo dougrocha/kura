@@ -166,13 +166,31 @@ extension DeviceRow {
 
     var isPhone: Bool { symbol == "iphone" }
 
-    func status(now: Date = .now) -> String {
+    /// The state in one word, the same in the row and in the popover.
+    var state: String {
         if !isSyncing { return "Not paired" }
         switch issue {
-        case .refused: return "Not paired"
-        case .diverged: return "Needs repair"
+        case .refused, .diverged: return "Needs repair"
         case .other: return "Sync failed"
-        case .offline, nil: return lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
+        case .offline: return "Offline"
+        case nil: return lastSynced == nil ? "Not synced yet" : "Connected"
+        }
+    }
+
+    /// The row's line: the state, and when it last synced.
+    func status(now: Date = .now) -> String {
+        guard isSyncing, issue == .offline || (issue == nil && lastSynced != nil), let lastSynced else { return state }
+        return "\(state) · \(Self.ago(lastSynced, now: now))"
+    }
+
+    /// Why the device needs the owner, when the state alone doesn't say.
+    func explanation(thisDevice: String) -> String? {
+        guard isSyncing else { return nil }
+        switch issue {
+        case .refused: return "\(name) removed \(thisDevice)."
+        case .diverged: return "Both sides hold different edits. Run kura sync repair on your Linux device."
+        case .other: return lastError
+        case .offline, nil: return nil
         }
     }
 
@@ -231,9 +249,10 @@ enum DeviceWords {
         guard device.viaTailscale else { return stops }
         return stops + " It can still sync over Tailscale until you remove it there too."
     }
+    static let codePrompt = "6-digit code, optional"
     static let phoneNote = "Syncs while Kura is open on it."
     static var pairHint: Text {
-        Text("On a Mac: Add Device. On Linux: `kura sync pair`.\nLeave the code empty for a Tailscale device.")
+        Text("Code: Add Device on a Mac, or `kura sync pair`.")
     }
 
     static func removeTitle(_ device: DeviceRow?) -> String {
@@ -257,32 +276,13 @@ struct DeviceProblem: View {
     let tryAgain: () -> Void
 
     var body: some View {
-        if !device.isSyncing {
-            sentence("Not paired with \(thisDevice).")
-        } else {
-            switch device.issue {
-            case .refused:
-                sentence("\(device.name) removed \(thisDevice).")
-            case .diverged:
-                Text("Both sides hold different edits. Run `kura sync repair` on your Linux device.")
-            case .other:
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Sync failed")
-                    if let error = device.lastError {
-                        Text(error).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                    Button("Try Again", action: tryAgain)
-                }
-            case .offline, nil:
-                EmptyView()
-            }
-        }
-    }
-
-    private func sentence(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(text)
-            Button("Pair", action: pair)
+            if let why = device.explanation(thisDevice: thisDevice) {
+                Text(why).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if let action = device.action {
+                Button(action == .pair ? "Pair" : "Try Again", action: action == .pair ? pair : tryAgain)
+            }
         }
     }
 }
@@ -293,7 +293,7 @@ struct DeviceStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             StatusDot(tone: device.tone)
-            Text(device.status()).foregroundStyle(device.tone == .red ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            Text(device.state).foregroundStyle(device.tone == .red ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
         }
     }
 }
@@ -457,17 +457,25 @@ struct DeviceInfo: View {
                     }
                 }
             }
-            if device.hasProblem {
-                DeviceProblem(device: device, thisDevice: thisDevice, pair: pairAgain, tryAgain: tryAgain)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let why = device.explanation(thisDevice: thisDevice) {
+                Text(why).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if device.isPhone {
                 Text(DeviceWords.phoneNote).font(.footnote).foregroundStyle(.secondary)
             }
-            Button(DeviceWords.removeButton, role: .destructive, action: remove)
+            HStack {
+                if let action = device.action {
+                    Button(action: action == .pair ? pairAgain : tryAgain) {
+                        Text(action == .pair ? "Pair" : "Try Again").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Button(role: .destructive, action: remove) { Text("Remove…").frame(maxWidth: .infinity) }
+                    .foregroundStyle(.red)
+            }
         }
         .padding(16)
-        .frame(width: 280, alignment: .leading)
+        .frame(width: 260, alignment: .leading)
     }
 }
 
@@ -502,7 +510,7 @@ struct DevicesPane: View {
                     ErrorLabel(message: message).font(.footnote)
                 }
             } header: {
-                Text("Devices")
+                SectionTitle("Devices")
             } footer: {
                 HStack {
                     Spacer()
@@ -513,11 +521,13 @@ struct DevicesPane: View {
 
             TailscaleSection(model: model)
 
-            Section("This Mac") {
+            Section {
                 LabeledContent("Name", value: model.thisDevice?.name ?? "This Mac")
                 LabeledContent("Fingerprint") {
                     Text(model.thisDevice?.short ?? "").monospaced().textSelection(.enabled)
                 }
+            } header: {
+                SectionTitle("This Mac")
             }
         }
         .formStyle(.grouped)

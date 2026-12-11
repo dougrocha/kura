@@ -40,7 +40,7 @@ struct AddDeviceView: View {
                 .listRowBackground(Color.clear)
             }
         }
-        .navigationTitle(typing || !access.canScan ? "Enter Code" : "Add Device")
+        .navigationTitle("Add Device")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -111,7 +111,7 @@ struct AddDeviceView: View {
                 .submitLabel(.next)
                 .onSubmit { focus = .code }
                 .task { focus = address.isEmpty ? .address : .code }
-            TextField("Code", text: $code, prompt: Text("6-digit code"))
+            TextField("Code", text: $code, prompt: Text(DeviceWords.codePrompt))
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
                 .monospacedDigit()

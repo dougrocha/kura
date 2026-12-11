@@ -108,20 +108,20 @@ struct DeviceProblemTests {
     @Test func theRowSaysWhatToDo() throws {
         let now = Date(timeIntervalSince1970: 1_796_000_000)
         let status = { try row($0).status(now: now) }
-        #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Synced "))
-        #expect(try status(#""problem":"refused","last_error":"x","#) == "Not paired")
+        #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Offline · "))
+        #expect(try status(#""problem":"refused","last_error":"x","#) == "Needs repair")
         #expect(try status(#""problem":"diverged","last_error":"x","#) == "Needs repair")
         #expect(try status(#""problem":"other","last_error":"x","#) == "Sync failed")
         #expect(try row("", trust: "[]").status(now: now) == "Not paired")
     }
 
-    @Test func anOfflineDeviceThatNeverSyncedIsNotSyncedYet() throws {
+    @Test func anOfflineDeviceThatNeverSyncedIsJustOffline() throws {
         let json = """
             {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":null,
              "last_error":"x","problem":"offline","trust":["code"]}
             """
         let never = try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
-        #expect(never.status() == "Not synced yet")
+        #expect(never.status() == "Offline")
     }
 }
 

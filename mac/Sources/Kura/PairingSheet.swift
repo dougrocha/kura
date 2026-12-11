@@ -46,10 +46,9 @@ struct PairingCodeSheet: View {
     private var buttons: some View {
         HStack {
             if joined == nil {
-                Button("Enter Code…") { typing = true }
+                Button { typing = true } label: { Text("Enter Code…").frame(maxWidth: .infinity) }
             }
-            Spacer()
-            Button("Done") { dismiss() }
+            Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity) }
                 .keyboardShortcut(.defaultAction)
         }
     }
@@ -68,36 +67,36 @@ struct PairingCodeSheet: View {
             if let qr {
                 ZStack {
                     qr
-                        .frame(width: Self.side, height: Self.side)
                         .padding(8)
                         .background(.white, in: .rect(cornerRadius: 12))
                         .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                        .blur(radius: expired ? 8 : 0)
-                        .opacity(expired ? 0.25 : 1)
+                        .opacity(expired ? 0.15 : 1)
                     if expired { renew }
                 }
                 Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
             }
             if !expired {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                VStack(spacing: 10) {
                     if let address = code.link?.address {
-                        GridRow {
-                            Text("Address").foregroundStyle(.secondary)
+                        VStack(spacing: 2) {
+                            Text("Address").font(.caption).foregroundStyle(.secondary)
                             Text(address).monospaced().textSelection(.enabled)
                         }
                     }
-                    GridRow {
-                        Text("Code").foregroundStyle(.secondary)
-                        Text(code.code).monospaced().fontWeight(.semibold).textSelection(.enabled)
+                    VStack(spacing: 2) {
+                        Text("Code").font(.caption).foregroundStyle(.secondary)
+                        Text(code.code)
+                            .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                            .textSelection(.enabled)
                     }
                 }
             } else if qr == nil {
                 renew
             }
             Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
-                .font(.caption)
+                .font(.callout)
                 .monospacedDigit()
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
         } else if let failure {
             ErrorLabel(message: failure)
             Button("Try Again") { issue += 1 }
@@ -117,7 +116,7 @@ struct PairingCodeSheet: View {
         do {
             let issued = try await model.control.pairing()
             code = issued
-            qr = issued.link.flatMap { QRCode($0.text) }
+            qr = issued.link.flatMap { QRCode($0.text, fitting: Self.side) }
             let deadline = Date.now.addingTimeInterval(TimeInterval(issued.seconds))
             var tick = 0
             while !Task.isCancelled {
@@ -143,18 +142,30 @@ struct PairingCodeSheet: View {
 private struct QRCode: View {
     private let image: CGImage
 
-    init?(_ text: String) {
+    /// Drawn at a whole number of points per module, so the squares stay sharp.
+    init?(_ text: String, fitting limit: CGFloat) {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage?.insettingQuietZone(),
-            let image = CIContext().createCGImage(output, from: output.extent)
+            let modules = CIContext().createCGImage(output, from: output.extent)
         else { return nil }
-        self.image = image
+        // Two pixels per point; each module is a whole number of both.
+        let scale = 2 * max(1, Int(limit) / modules.width)
+        let side = modules.width * scale
+        guard
+            let context = CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(modules, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let sharp = context.makeImage() else { return nil }
+        image = sharp
     }
 
     var body: some View {
-        Image(image, scale: 1, label: Text("Pairing QR code")).interpolation(.none).resizable().aspectRatio(1, contentMode: .fit)
+        Image(image, scale: 2, label: Text("Pairing QR code"))
     }
 }
 
@@ -196,7 +207,7 @@ private struct CodeEntry: View {
                         code = link.code
                     }
                 }
-            TextField("Code", text: $code, prompt: Text("6-digit code"))
+            TextField("Code", text: $code, prompt: Text(DeviceWords.codePrompt))
                 .font(.title3.monospaced())
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: .code)
