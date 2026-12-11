@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use futures::{StreamExt, TryStreamExt};
 use scuttle_sync::{Clock, Head, LogError, Merge, Op, OpLog, Pull, Received, ReplicaId, Stamp, VersionVector};
 
 use super::{
@@ -20,6 +21,7 @@ use crate::{
 const MAX_PAGE: usize = 2000;
 const MAX_PAGES: usize = 10_000;
 const MAX_BODY: usize = 64 * 1024;
+const FILES_AT_ONCE: usize = 8;
 
 struct Loaded {
     replica: ReplicaRow,
@@ -590,15 +592,19 @@ impl Library {
         peer: &impl Peer,
         wanted: BTreeMap<ImageHash, String>,
     ) -> Result<Vec<(Staged, String)>> {
-        let mut staged = Vec::new();
-        for (hash, extension) in wanted {
-            if self.needs_file(&hash, &extension).await?
-                && let Some(file) = self.fetch_file(peer, &hash).await?
-            {
-                staged.push((file, extension));
-            }
-        }
-        Ok(staged)
+        futures::stream::iter(wanted)
+            .map(|(hash, extension)| async move {
+                if self.needs_file(&hash, &extension).await?
+                    && let Some(file) = self.fetch_file(peer, &hash).await?
+                {
+                    return Ok(Some((file, extension)));
+                }
+                Ok(None)
+            })
+            .buffered(FILES_AT_ONCE)
+            .try_filter_map(|fetched| std::future::ready(Ok(fetched)))
+            .try_collect()
+            .await
     }
 
     async fn needs_file(&self, hash: &ImageHash, extension: &str) -> Result<bool> {
@@ -632,6 +638,7 @@ impl Library {
             report.files += 1;
             promoted.push((hash, extension));
         }
+        self.layout().sync_pictures_dir().await;
         Ok(promoted)
     }
 

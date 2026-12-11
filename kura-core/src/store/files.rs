@@ -88,7 +88,6 @@ impl Layout {
         let target = self.image_path(&staged.hash, extension);
         tokio::fs::rename(&staged.temp.0, &target).await.internal("storing image file")?;
         staged.temp.forget();
-        self.sync_pictures_dir().await;
         Ok(())
     }
 
@@ -171,8 +170,8 @@ impl Layout {
         .internal("backing up the pictures")?
     }
 
-    /// Make a rename durable.
-    async fn sync_pictures_dir(&self) {
+    /// Make the renames of `promote_as` durable: once after a batch of them.
+    pub(crate) async fn sync_pictures_dir(&self) {
         #[cfg(unix)]
         if self.flush
             && let Ok(dir) = tokio::fs::File::open(&self.pictures).await
