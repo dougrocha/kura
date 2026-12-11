@@ -78,10 +78,15 @@ enum Samples {
         return Library(images: images, files: files, thumbnails: thumbnails)
     }
 
-    static func device(_ name: String, _ short: String, address: String?, synced: TimeInterval?, trust: [String],
+    /// A fingerprint's short form, as the server prints it: the first 12 hex digits in groups of four.
+    static func short(_ fingerprint: String) -> String {
+        stride(from: 0, to: 12, by: 4).map { String(fingerprint.dropFirst($0).prefix(4)) }.joined(separator: " ")
+    }
+
+    static func device(_ name: String, address: String?, synced: TimeInterval?, trust: [String],
                        problem: String? = nil, error: String? = nil) -> DeviceRow {
         let fields: [String: Any?] = [
-            "name": name, "fingerprint": hash(name), "short": short, "address": address,
+            "name": name, "fingerprint": hash(name), "short": short(hash(name)), "address": address,
             "last_synced": synced.map { Date(timeIntervalSinceNow: -$0).formatted(.iso8601) },
             "last_error": error, "problem": problem, "trust": trust,
         ]
@@ -90,19 +95,19 @@ enum Samples {
     }
 
     static let devices = [
-        device("Alex's iPhone", "7f3a-91c2", address: "100.64.0.12:7890", synced: 40, trust: ["tailnet", "code"]),
-        device("Studio Mac", "c4d1-0be8", address: "192.168.1.40:7890", synced: 3 * 86400 + 600, trust: ["code"], problem: "offline",
+        device("Alex's iPhone", address: "100.64.0.12:7890", synced: 40, trust: ["tailnet", "code"]),
+        device("Studio Mac", address: "192.168.1.40:7890", synced: 3 * 86400 + 600, trust: ["code"], problem: "offline",
                error: "connection refused"),
-        device("Alex's iPad", "19ab-77e0", address: "100.64.0.31:7890", synced: 86400, trust: ["code"], problem: "refused"),
-        device("home-server", "e002-5d6c", address: "192.168.1.7:7890", synced: 7200, trust: ["code"], problem: "diverged"),
-        device("Old Laptop", "88f0-a3b1", address: "192.168.1.52:7890", synced: nil, trust: []),
+        device("Alex's iPad", address: "100.64.0.31:7890", synced: 86400, trust: ["code"], problem: "refused"),
+        device("home-server", address: "192.168.1.7:7890", synced: 7200, trust: ["code"], problem: "diverged"),
+        device("Old Laptop", address: "192.168.1.52:7890", synced: nil, trust: []),
     ]
 
     static func thisDevice(tailscale: Bool) -> ThisDevice {
         let state = tailscale
             ? #"{"enabled": true, "login": "alex@example.com", "address": "alexs-macbook-pro.tail1234.ts.net"}"#
             : #"{"enabled": false, "off": "Tailscale isn't running. Open it and sign in."}"#
-        let json = #"{"name": "Alex's MacBook Pro", "fingerprint": "\#(hash("me"))", "short": "02ee-b9d4", "port": 7890, "tailscale": \#(state)}"#
+        let json = #"{"name": "Alex's MacBook Pro", "fingerprint": "\#(hash("me"))", "short": "\#(short(hash("me")))", "port": 7890, "tailscale": \#(state)}"#
         return try! KuraClient.decoder.decode(ThisDevice.self, from: Data(json.utf8))
     }
 

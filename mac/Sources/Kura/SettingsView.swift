@@ -3,52 +3,171 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
-    @State private var tab = Tab.general
+    @State private var pane: Pane?
+    @State private var needingAction = 0
+    /// `config` stands in for the server's, for screenshots.
+    private let sample: KuraConfig?
 
-    private enum Tab: Hashable {
-        case general, devices, keyboard
+    init(pane: Pane = .kura, config: KuraConfig? = nil) {
+        _pane = State(initialValue: pane)
+        sample = config
+    }
 
-        /// Each tab's content height, so the window never shows an empty area below it.
-        var height: CGFloat {
+    enum Pane: CaseIterable, Identifiable {
+        case kura, devices, keyboard
+
+        var id: Self { self }
+
+        var title: String {
             switch self {
-            case .general: 460
-            case .devices: 600
-            case .keyboard: 440
+            case .kura: "Kura"
+            case .devices: "Devices"
+            case .keyboard: "Shortcuts"
             }
         }
     }
 
+    static let windowID = "settings"
+    static let sidebarWidth: CGFloat = 215
+    static let paneWidth: CGFloat = 560
+    /// The smallest window that still shows a whole row of every page.
+    static let minimum = CGSize(width: 680, height: 460)
+
     var body: some View {
-        TabView(selection: $tab) {
-            SwiftUI.Tab("General", systemImage: "gearshape", value: Tab.general) {
-                GeneralPane(config: library.config)
+        NavigationSplitView {
+            List(selection: $pane) {
+                SidebarStatus().tag(Pane.kura)
+                Label {
+                    Text("Devices")
+                } icon: {
+                    SettingsIcon(symbol: "laptopcomputer.and.iphone", color: .green)
+                }
+                .badge(needingAction)
+                .tag(Pane.devices)
+                Label {
+                    Text("Shortcuts")
+                } icon: {
+                    SettingsIcon(symbol: "command", color: .blue)
+                }
+                .tag(Pane.keyboard)
             }
-            SwiftUI.Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: Tab.devices) {
-                DevicesDetail()
-            }
-            SwiftUI.Tab("Keyboard", systemImage: "keyboard", value: Tab.keyboard) {
-                KeyboardPane()
-            }
+            .frame(minWidth: Self.sidebarWidth)
+            .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            detail(for: pane ?? .kura)
+                .navigationTitle((pane ?? .kura).title)
         }
-        .frame(width: 560, height: tab.height)
+        .frame(
+            minWidth: Self.minimum.width, idealWidth: Self.sidebarWidth + Self.paneWidth,
+            minHeight: Self.minimum.height, idealHeight: 560)
+        .background(ResizableWindow(name: "KuraSettings", minimum: Self.minimum))
         .task { await library.refreshConfig() }
+        .task(id: library.controlAddress) { await countDevices() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await library.refreshConfig() }
         }
     }
+
+    @ViewBuilder private func detail(for pane: Pane) -> some View {
+        switch pane {
+        case .kura: KuraDetail(config: sample)
+        case .devices: DevicesDetail()
+        case .keyboard: KeyboardPane()
+        }
+    }
+
+    /// The Devices badge: how many devices show a Pair or Try Again button.
+    private func countDevices() async {
+        guard let address = library.controlAddress else { return needingAction = 0 }
+        let control = SyncControl(address: address)
+        while !Task.isCancelled {
+            if let devices = try? await control.devices() {
+                needingAction = devices.count { $0.action != nil }
+            }
+            try? await Task.sleep(for: .seconds(10))
+        }
+    }
 }
 
-struct GeneralPane: View {
+/// The sidebar's first row and the Kura page's link: Kura's icon, name and whether it runs.
+private struct SidebarStatus: View {
     @Environment(LibraryModel.self) private var library
-    let config: KuraConfig?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AppIconImage(size: 28)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Kura")
+                Text(library.serverState).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+extension LibraryModel {
+    /// "Running", "Starting" or "Stopped".
+    var serverState: String {
+        if error != nil { return "Stopped" }
+        return isStarting ? "Starting" : "Running"
+    }
+}
+
+struct KuraDetail: View {
+    @Environment(LibraryModel.self) private var library
+    var config: KuraConfig?
+
+    var body: some View {
+        if let address = library.controlAddress {
+            KuraPane(model: DevicesModel(control: SyncControl(address: address)), config: config).id(address)
+        } else {
+            KuraPane(model: nil, config: config)
+        }
+    }
+}
+
+/// The Kura page: the server, updates, the library, copying, and Tailscale.
+struct KuraPane: View {
+    @Environment(LibraryModel.self) private var library
+    @State private var model: DevicesModel?
+    @State private var restarting = false
+    private let sample: KuraConfig?
+    private let polling: Bool
+
+    init(model: DevicesModel?, config: KuraConfig? = nil, polling: Bool = true) {
+        _model = State(initialValue: model)
+        sample = config
+        self.polling = polling
+    }
+
+    /// A build run from source has no updates to check.
+    nonisolated static let hasUpdates = Bundle.main.infoDictionary?["CFBundleVersion"] != nil
 
     var body: some View {
         Form {
-            Section { SummaryCard() }
+            Section {
+                HStack(spacing: 12) {
+                    AppIconImage(size: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Kura Server").font(.headline)
+                        TimelineView(.periodic(from: .now, by: 60)) { context in
+                            Text(running(now: context.date)).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Restart Server…") { restarting = true }
+                }
+                .padding(.vertical, 2)
+                if let error = library.error {
+                    Text(error).foregroundStyle(.red).textSelection(.enabled)
+                }
+            } header: {
+                SectionTitle("Server")
+            }
 
-            if let config {
-                // A build run from source has no updates to check.
-                if Bundle.main.infoDictionary?["CFBundleVersion"] != nil { UpdatesSection(config: config) }
+            if let config = sample ?? library.config {
+                if Self.hasUpdates { UpdateCard(config: config) }
 
                 Section {
                     LabeledContent {
@@ -62,7 +181,7 @@ struct GeneralPane: View {
                             }
                         }
                     } label: {
-                        Text("Folder")
+                        Text(library.countLabel)
                         Text(tildePath(config.libraryFolder))
                             .truncationMode(.middle)
                             .lineLimit(1)
@@ -75,30 +194,43 @@ struct GeneralPane: View {
                 }
 
                 Section {
-                    Toggle(isOn: library.setting("pick.close_after_copy", config.closeAfterCopy)) {
-                        Text("Hide after copying")
-                        Text("Return or double-click copies, then hides Kura")
-                    }
+                    Toggle("Hide after copying", isOn: library.setting("pick.close_after_copy", config.closeAfterCopy))
                 } header: {
                     SectionTitle("Copying")
-                }
-
-                Section {
-                    LabeledContent("Version", value: Self.version)
-                } header: {
-                    SectionTitle("About")
                 }
             }
 
             ConfigErrorSection()
+
+            if let model { TailscaleSection(model: model) }
         }
         .formStyle(.grouped)
+        .confirmationDialog("Restart Kura Server?", isPresented: $restarting) {
+            Button("Restart") { Task { await library.restartServer() } }
+        } message: {
+            Text("Syncing pauses for a moment.")
+        }
+        .task {
+            guard polling, let model else { return }
+            while !Task.isCancelled {
+                await model.refresh()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
     }
 
-    private static var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
-        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
+    private func running(now: Date) -> String {
+        if library.error != nil { return "Stopped" }
+        if library.isStarting { return "Starting" }
+        guard let started = library.serverStartedAt else { return "Running" }
+        let minutes = Int(now.timeIntervalSince(started) / 60)
+        return switch minutes {
+        case ..<1: "Running"
+        case ..<60: "Running for \(minutes) min"
+        case ..<1440: "Running for \(minutes / 60) hr"
+        case ..<2880: "Running for 1 day"
+        default: "Running for \(minutes / 1440) days"
+        }
     }
 
     private func choose() {
@@ -113,40 +245,67 @@ struct GeneralPane: View {
     }
 }
 
-private struct UpdatesSection: View {
+/// Whether Kura is up to date, and how it updates. Only in builds that update.
+private struct UpdateCard: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Updater.self) private var updater
     let config: KuraConfig
 
     var body: some View {
         Section {
-            LabeledContent {
-                Button("Check Now") { updater.checkForUpdates() }
-            } label: {
-                Text("Updates")
-                Text(status)
+            HStack(spacing: 12) {
+                AppIconImage(size: RowIcon.side)
+                    .overlay(alignment: .bottomTrailing) {
+                        if !updater.phase.needsYou {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white, .green)
+                                .background(Circle().fill(.background).padding(1))
+                                .offset(x: 3, y: 3)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.headline)
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(subtitle(now: context.date)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if updater.phase.needsYou {
+                    Button("Install") { updater.relaunch() }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Check Now") { updater.checkForUpdates() }
+                }
             }
-
+            .padding(.vertical, 2)
             Toggle(isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)) {
                 Text("Install automatically")
-                Text("Installs when Kura is hidden")
+                Text("Updates while Kura is hidden")
             }
         } header: {
             SectionTitle("Updates")
         }
     }
 
-    private var status: String {
+    private var title: String {
         switch updater.phase {
-        case .available: "Update available"
+        case .current, .upToDate: "Kura is up to date"
+        case .available: "An update is ready"
         case .downloading: "Downloading update…"
-        case .ready: "Update ready"
-        case .waitingForIdle: "Relaunches when hidden"
+        case .ready: "An update is ready"
+        case .waitingForIdle: "Updates when hidden"
         case .relaunching: "Relaunching…"
-        case .upToDate: "Up to date"
-        case .current: "Up to date"
         }
     }
+
+    private func subtitle(now: Date) -> String {
+        guard let checked = updater.checkedAt else { return "Version \(AppVersion.text)" }
+        return "Last checked \(DeviceRow.ago(checked, now: now))"
+    }
+}
+
+private extension Updater.Phase {
+    var needsYou: Bool { self == .available || self == .ready }
 }
 
 private struct ConfigErrorSection: View {
@@ -159,6 +318,25 @@ private struct ConfigErrorSection: View {
     }
 }
 
+/// Keeps the Settings window's size between launches and stops it shrinking below `minimum`.
+private struct ResizableWindow: NSViewRepresentable {
+    let name: String
+    let minimum: CGSize
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.contentMinSize = minimum
+            window.setFrameUsingName(name)
+            window.setFrameAutosaveName(name)
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 private func tildePath(_ path: String) -> String {
     (path as NSString).abbreviatingWithTildeInPath
 }
@@ -169,15 +347,21 @@ extension LibraryModel {
     }
 }
 
-/// A section heading: small and grey, as on the iPhone.
+/// A section heading: bold, as in System Settings, with an optional grey line under it.
 struct SectionTitle: View {
     let title: String
+    var detail: String?
 
-    init(_ title: String) {
+    init(_ title: String, detail: String? = nil) {
         self.title = title
+        self.detail = detail
     }
 
     var body: some View {
-        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.headline).foregroundStyle(.primary)
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+        }
     }
 }
+

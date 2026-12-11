@@ -46,57 +46,55 @@ struct PairingCodeSheet: View {
     private var buttons: some View {
         HStack {
             if joined == nil {
-                Button { typing = true } label: { Text("Enter Code…").frame(maxWidth: .infinity) }
+                Button("Enter Code…") { typing = true }
             }
-            Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity) }
+            Spacer()
+            Button("Done") { dismiss() }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
         }
     }
 
+    /// Three sizes only: the title, body text, and the code.
     @ViewBuilder private var content: some View {
         if let joined {
             VStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 56))
                     .foregroundStyle(.green)
-                Text("Paired with \(joined)").font(.title3)
+                Text("Paired with \(joined)")
             }
             .frame(height: Self.side)
         } else if let code {
             let expired = remaining == 0
-            if let qr {
-                ZStack {
-                    qr
-                        .padding(8)
-                        .background(.white, in: .rect(cornerRadius: 12))
-                        .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                        .opacity(expired ? 0.15 : 1)
-                    if expired { renew }
+            VStack(spacing: 12) {
+                if let qr {
+                    ZStack {
+                        qr
+                            .padding(8)
+                            .background(.white, in: .rect(cornerRadius: 12))
+                            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                            .opacity(expired ? 0.15 : 1)
+                        if expired { renew }
+                    }
+                    Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
+                } else if expired {
+                    renew
                 }
-                Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
-            }
-            if !expired {
-                VStack(spacing: 10) {
-                    if let address = code.link?.address {
-                        VStack(spacing: 2) {
-                            Text("Address").font(.caption).foregroundStyle(.secondary)
-                            Text(address).monospaced().textSelection(.enabled)
+                if !expired {
+                    VStack(spacing: 4) {
+                        Text(code.code.chunked)
+                            .font(.largeTitle.monospaced().weight(.semibold))
+                            .textSelection(.enabled)
+                        if let address = code.link?.address {
+                            Text(address).monospaced().foregroundStyle(.secondary).textSelection(.enabled)
                         }
                     }
-                    VStack(spacing: 2) {
-                        Text("Code").font(.caption).foregroundStyle(.secondary)
-                        Text(code.code)
-                            .font(.system(size: 24, weight: .semibold, design: .monospaced))
-                            .textSelection(.enabled)
-                    }
                 }
-            } else if qr == nil {
-                renew
+                Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
             }
-            Text(expired ? "Code expired" : "Expires in \(Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond)))")
-                .font(.callout)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
         } else if let failure {
             ErrorLabel(message: failure)
             Button("Try Again") { issue += 1 }
@@ -166,6 +164,13 @@ private struct QRCode: View {
 
     var body: some View {
         Image(image, scale: 2, label: Text("Pairing QR code"))
+    }
+}
+
+private extension String {
+    /// "428913" as "428 913", easier to read off one screen and type on another.
+    var chunked: String {
+        count == 6 ? "\(prefix(3)) \(suffix(3))" : self
     }
 }
 

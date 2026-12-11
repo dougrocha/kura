@@ -13,58 +13,41 @@ struct KeyboardPane: View {
         _recording = State(initialValue: recording)
     }
 
+
     var body: some View {
-        @Bindable var keys = keys
         Form {
             Section {
-                LabeledContent {
-                    HStack(spacing: 8) {
-                        recorder(.quickPick)
-                            .opacity(keys.quickPickEnabled ? 1 : 0.4)
-                            .disabled(!keys.quickPickEnabled)
-                        Toggle("Quick Pick", isOn: $keys.quickPickEnabled).toggleStyle(.switch).labelsHidden()
-                    }
-                } label: {
-                    Label {
-                        Text("Quick Pick")
-                        Text("Search your images from any app")
-                    } icon: {
-                        SettingsIcon(symbol: KeyCommand.quickPick.symbol, color: .blue)
-                    }
-                }
+                row(.quickPick)
             } header: {
-                SectionTitle("Everywhere")
+                SectionTitle("Global")
             } footer: {
-                let taken = keys.quickPickEnabled ? status.taken : nil
-                Text("\(taken?.label ?? "") is in use. Pick another.")
-                    .foregroundStyle(.orange)
-                    .opacity(taken == nil ? 0 : 1)
+                // A taken shortcut says so in place of the footer, so nothing moves.
+                if let taken = keys.quickPickEnabled ? status.taken : nil {
+                    Text("\(taken.label) is in use by another app. Pick another.").foregroundStyle(.orange)
+                } else {
+                    Text("Works from any app, even when Kura isn't in front.")
+                }
             }
 
             Section {
-                ForEach(KeyCommand.allCases.filter { !$0.isGlobal }) { command in
-                    LabeledContent {
-                        recorder(command)
-                    } label: {
-                        Label {
-                            Text(command.title)
-                        } icon: {
-                            SettingsIcon(symbol: command.symbol, color: .gray)
-                        }
-                    }
-                }
+                ForEach(KeyCommand.allCases.filter { !$0.isGlobal }) { row($0) }
             } header: {
-                SectionTitle("In Kura")
-            } footer: {
-                HStack {
-                    Text("Click a shortcut, then press keys. Right-click to reset.")
-                    Spacer()
-                    Button("Restore Defaults") { keys.resetAll() }
-                        .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault))
-                }
+                SectionTitle("App", detail: "Click a shortcut, then press keys. Right-click to reset.")
             }
         }
         .formStyle(.grouped)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu("More", systemImage: "ellipsis") {
+                    Button("Restore Defaults") {
+                        keys.resetAll()
+                        keys.quickPickEnabled = true
+                    }
+                    .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault) && keys.quickPickEnabled)
+                }
+                .menuIndicator(.hidden)
+            }
+        }
         .alert(
             "Shortcut in Use",
             isPresented: Binding(get: { conflict != nil }, set: { if !$0 { conflict = nil } }),
@@ -89,31 +72,49 @@ struct KeyboardPane: View {
         }
     }
 
+    private func row(_ command: KeyCommand) -> some View {
+        LabeledContent(command.title) { recorder(command) }
+    }
+
+    /// Quick Pick is on while it has a shortcut: clearing it turns Quick Pick off.
+    private func shown(_ command: KeyCommand) -> KeyCombo? {
+        command.isGlobal && !keys.quickPickEnabled ? nil : keys.combo(for: command)
+    }
+
     private func recorder(_ command: KeyCommand) -> some View {
         ShortcutRecorder(
             title: command.title,
-            combo: keys.combo(for: command),
+            combo: shown(command),
+            canReset: !keys.isDefault(command) || shown(command) == nil,
             isRecording: Binding(
                 get: { recording == command },
-                set: { recording = $0 ? command : nil })
-        ) { combo in
-            assign(combo, to: command)
-        }
+                set: { recording = $0 ? command : nil }),
+            onRecord: { assign($0, to: command) },
+            onReset: { useDefault(command) })
         .contextMenu {
-            Button("Use Default (\(command.defaultCombo.label))") { keys.reset(command) }
-                .disabled(keys.isDefault(command))
-            Button("Clear") { keys.set(command, to: nil) }
-                .disabled(keys.combo(for: command) == nil)
+            Button("Use Default (\(command.defaultCombo.label))") { useDefault(command) }
+                .disabled(keys.isDefault(command) && shown(command) != nil)
+            Button("Clear") { assign(nil, to: command) }
+                .disabled(shown(command) == nil)
         }
     }
 
+    private func useDefault(_ command: KeyCommand) {
+        keys.reset(command)
+        if command.isGlobal { keys.quickPickEnabled = true }
+    }
+
     private func assign(_ combo: KeyCombo?, to command: KeyCommand) {
-        guard let combo else { return keys.set(command, to: nil) }
+        guard let combo else {
+            if command.isGlobal { keys.quickPickEnabled = false } else { keys.set(command, to: nil) }
+            return
+        }
         if combo.isReserved { return reserved = combo }
         if let other = keys.conflict(for: combo, excluding: command) {
             conflict = (command, combo, other)
         } else {
             keys.set(command, to: combo)
+            if command.isGlobal { keys.quickPickEnabled = true }
         }
     }
 }
@@ -121,24 +122,40 @@ struct KeyboardPane: View {
 private struct ShortcutRecorder: View {
     let title: String
     let combo: KeyCombo?
+    let canReset: Bool
     @Binding var isRecording: Bool
     let onRecord: (KeyCombo?) -> Void
+    let onReset: () -> Void
     @State private var monitors: [Any] = []
     @State private var held: [String] = []
     @State private var hovering = false
+
+    /// Every shortcut sits in a field of the same width, so all rows end on one edge.
+    private static let width: CGFloat = 160
+    private static let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
 
     var body: some View {
         Button {
             isRecording.toggle()
         } label: {
             content
-                .padding(.horizontal, 8)
-                .frame(minWidth: 88, minHeight: 26, maxHeight: 26)
-                .background(background)
-                .overlay { outline }
+                .frame(width: Self.width, height: 26)
+                .background(Self.shape.fill(fill))
+                .overlay { if isRecording { Self.shape.strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5) } }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .help("Click to record a different shortcut.")
+        .overlay(alignment: .leading) {
+            // Reset shows only on hover, outside the field, so it holds no space.
+            if hovering, canReset, !isRecording {
+                Button("Use Default", systemImage: "arrow.counterclockwise", action: onReset)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .offset(x: -22)
+            }
+        }
         .accessibilityLabel("Shortcut for \(title)")
         .accessibilityValue(combo?.label ?? "None")
         .onHover { hovering = $0 }
@@ -149,33 +166,16 @@ private struct ShortcutRecorder: View {
 
     @ViewBuilder private var content: some View {
         if isRecording {
-            if held.isEmpty {
-                Text("Press keys…").font(.callout).foregroundStyle(Color.accentColor)
-            } else {
-                Keycap(held)
-            }
+            Text(held.isEmpty ? "Press keys…" : held.joined()).foregroundStyle(Color.accentColor)
         } else if let combo {
-            Keycap(combo.glyphs)
+            Text(combo.label)
         } else {
-            Text("Record").font(.callout).foregroundStyle(.secondary)
+            Text("Record Shortcut").foregroundStyle(.secondary)
         }
     }
 
-    @ViewBuilder private var background: some View {
-        if isRecording {
-            Capsule().fill(Color.accentColor.opacity(0.15))
-        } else {
-            RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.08) : .clear)
-        }
-    }
-
-    @ViewBuilder private var outline: some View {
-        if isRecording {
-            Capsule().strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 1)
-        } else if combo == nil {
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-        }
+    private var fill: Color {
+        isRecording ? Color.accentColor.opacity(0.12) : Color.primary.opacity(hovering ? 0.1 : 0.06)
     }
 
     private func start() {

@@ -1,64 +1,51 @@
 import SwiftUI
 
-struct SummaryCard: View {
+#if os(iOS)
+/// The library's error and the one button that fixes it. Nothing when all is well. The Mac shows it in its Server card.
+struct LibraryErrorSection: View {
     @Environment(LibraryModel.self) private var library
-    @State private var lastSynced: Date?
-
-    private struct Probe: Equatable {
-        let address: String?
-        let images: Int
-    }
 
     var body: some View {
-        HStack(spacing: 12) {
-            AppIconImage(size: 48)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(library.error == nil ? "Kura" : "Can't open library").font(.headline)
-                if library.error == nil {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        Text(subtitle(now: context.date))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-        .task(id: Probe(address: library.controlAddress, images: library.images.count)) {
-            guard let address = library.controlAddress else {
-                lastSynced = nil
-                return
-            }
-            let control = SyncControl(address: address)
-            while !Task.isCancelled {
-                if let rows = try? await control.devices() {
-                    lastSynced = rows.compactMap(\.lastSynced).max()
-                }
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
         if let error = library.error {
-            Text(error).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-            #if os(macOS)
-            Button("Restart Server") { Task { await library.restartServer() } }
-            #else
-            Button("Try Again") { Task { await library.retry() } }
-            #endif
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    ErrorLabel(message: "Can't open library")
+                    Text(error).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                    Button("Try Again") { Task { await library.retry() } }
+                }
+                .padding(.vertical, 2)
+            }
         }
     }
+}
 
-    private func subtitle(now: Date) -> String {
-        if library.isStarting { return "Starting…" }
-        let count = library.images.count
-        let images = switch count {
+/// Kura's icon, name and version: the last section of the iPhone's Settings. The Mac shows them in its update card.
+struct AboutSection: View {
+    var body: some View {
+        Section("About") {
+            RowLabel(title: "Kura", subtitle: "Version \(AppVersion.text)") { AppIconImage(size: RowIcon.side) }
+        }
+    }
+}
+#endif
+
+enum AppVersion {
+    static var text: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
+    }
+}
+
+extension LibraryModel {
+    /// "13 images", "1 image", "No images", or "Starting…".
+    var countLabel: String {
+        if isStarting { return "Starting…" }
+        return switch images.count {
         case 0: "No images"
         case 1: "1 image"
-        default: "\(count.formatted()) images"
+        case let count: "\(count.formatted()) images"
         }
-        guard let lastSynced else { return images }
-        return "\(images) · \(DeviceRow.synced(lastSynced, now: now))"
     }
 }
 
@@ -73,6 +60,11 @@ struct StatusDot: View {
             .frame(width: 8, height: 8)
             .accessibilityHidden(true)
     }
+}
+
+extension StatusDot.Tone {
+    /// Status words are secondary, and red only next to a red dot.
+    var text: AnyShapeStyle { self == .red ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary) }
 }
 
 extension LibraryModel {

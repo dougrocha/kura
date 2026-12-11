@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsList: View {
     let sync: SyncStatus
+    @Environment(LibraryModel.self) private var library
     @State private var model: DevicesModel?
     @State private var adding: AddRequest?
     @State private var removing: DeviceRow?
@@ -15,7 +16,7 @@ struct SettingsList: View {
 
     var body: some View {
         List {
-            Section { SummaryCard() }
+            LibraryErrorSection()
             if let model {
                 devices(model)
                 TailscaleSection(model: model)
@@ -31,9 +32,11 @@ struct SettingsList: View {
                 }
             }
             thisPhone
+            AboutSection()
         }
+        .listSectionSpacing(24)
         .modifier(Polling(model: model, removing: $removing))
-        .navigationDestination(item: $adding) { request in
+        .sheet(item: $adding) { request in
             if let model { AddDeviceView(model: model, enterCodeFor: request.name) }
         }
         .navigationDestination(for: String.self) { id in
@@ -72,18 +75,10 @@ struct SettingsList: View {
         Section("This iPhone") {
             LabeledContent("Name", value: model?.thisDevice?.name ?? UIDevice.current.name)
             if let short = model?.thisDevice?.short {
-                LabeledContent("Fingerprint") {
-                    Text(short).monospaced().textSelection(.enabled)
-                }
+                LabeledContent("Fingerprint") { FingerprintText(short) }
             }
-            LabeledContent("Version", value: Self.version)
+            LabeledContent("Images", value: library.images.count.formatted())
         }
-    }
-
-    private static var version: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
-        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
     }
 }
 
@@ -123,7 +118,7 @@ private struct DeviceDetail: View {
                 LabeledContent("Status") { DeviceStatus(device: device) }
                 ForEach(device.facts) { fact in
                     LabeledContent(fact.label) {
-                        Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
+                        if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
                     }
                 }
             } footer: {

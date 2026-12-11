@@ -143,7 +143,7 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
 
     var trustLabel: String {
         switch (viaTailscale, viaCode) {
-        case (true, true): "Tailscale and code"
+        case (true, true): "Tailscale + code"
         case (true, false): "Tailscale"
         case (false, true): "Code"
         case (false, false): ""

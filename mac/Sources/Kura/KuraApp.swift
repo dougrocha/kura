@@ -17,6 +17,7 @@ struct KuraApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { appDelegate.updater.checkForUpdates() }
             }
+            CommandGroup(replacing: .appSettings) { SettingsMenuItem() }
             CommandGroup(replacing: .newItem) {
                 Button("Quick Pick") { appDelegate.launcher.show() }
                     .keyboardShortcut(keys.quickPickEnabled ? keys.shortcut(for: .quickPick) : nil)
@@ -34,13 +35,17 @@ struct KuraApp: App {
             }
         }
 
-        Settings {
+        Window("Settings", id: SettingsView.windowID) {
             SettingsView()
                 .environment(appDelegate.library)
                 .environment(appDelegate.updater)
                 .environment(appDelegate.keybindings)
                 .environment(appDelegate.hotKeyStatus)
         }
+        .windowResizability(.contentMinSize)
+        .windowToolbarStyle(.unified)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 
     private var keys: Keybindings { appDelegate.keybindings }
@@ -120,4 +125,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @Observable
 final class HotKeyStatus {
     var taken: KeyCombo?
+}
+
+/// Settings is a plain window, not a `Settings` scene, because a `Settings` scene can't be resized.
+private struct SettingsMenuItem: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Settings…") { openWindow(id: SettingsView.windowID) }
+            .keyboardShortcut(",")
+    }
 }

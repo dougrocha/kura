@@ -166,29 +166,32 @@ extension DeviceRow {
 
     var isPhone: Bool { symbol == "iphone" }
 
-    /// The state in one word, the same in the row and in the popover.
+    /// One rule for every surface (Mac row, Mac popover, iPhone row and page): a state has one wording,
+    /// one dot colour and at most one button that fixes it.
     var state: String {
         if !isSyncing { return "Not paired" }
         switch issue {
-        case .refused, .diverged: return "Needs repair"
+        case .refused: return "Not paired"
+        case .diverged: return "Needs repair"
         case .other: return "Sync failed"
         case .offline: return "Offline"
         case nil: return lastSynced == nil ? "Not synced yet" : "Connected"
         }
     }
 
-    /// The row's line: the state, and when it last synced.
+    /// The row's line: "Synced 3 min ago", "Offline, synced 3 days ago", or the state.
     func status(now: Date = .now) -> String {
         guard isSyncing, issue == .offline || (issue == nil && lastSynced != nil), let lastSynced else { return state }
-        return "\(state) · \(Self.ago(lastSynced, now: now))"
+        let synced = Self.synced(lastSynced, now: now)
+        return issue == .offline ? "Offline, \(synced.lowercased())" : synced
     }
 
     /// Why the device needs the owner, when the state alone doesn't say.
     func explanation(thisDevice: String) -> String? {
         guard isSyncing else { return nil }
         switch issue {
-        case .refused: return "\(name) removed \(thisDevice)."
-        case .diverged: return "Both sides hold different edits. Run kura sync repair on your Linux device."
+        case .refused: return "\(name) removed \(thisDevice). Pair again to sync."
+        case .diverged: return "Both sides hold different edits. Run kura sync repair on your Linux device, then try again."
         case .other: return lastError
         case .offline, nil: return nil
         }
@@ -209,24 +212,29 @@ extension DeviceRow {
         guard isSyncing else { return .pair }
         switch issue {
         case .refused: return .pair
-        case .other: return .tryAgain
-        case .diverged, .offline, nil: return nil
+        case .diverged, .other: return .tryAgain
+        case .offline, nil: return nil
         }
     }
 
-    var hasProblem: Bool { !isSyncing || needsAction }
+    var hasProblem: Bool { action != nil }
 
     var facts: [DeviceFact] {
         var rows = [
             DeviceFact(
                 label: "Last synced",
                 value: lastSynced?.formatted(.dateTime.month(.abbreviated).day().hour().minute()) ?? "Never"),
-            DeviceFact(label: "Address", value: address ?? "Unknown"),
         ]
-        if isSyncing { rows.append(DeviceFact(label: "Paired via", value: trustLabel)) }
+        // Where it is only matters when it can't be reached.
+        if tone != .green { rows.append(DeviceFact(label: "Address", value: address ?? "Unknown")) }
+        if isSyncing { rows.append(DeviceFact(label: "Via", value: trustLabel)) }
         rows.append(DeviceFact(label: "Fingerprint", value: short, monospaced: true))
         return rows
     }
+}
+
+extension DeviceRow.Action {
+    var title: String { self == .pair ? "Pair" : "Try Again" }
 }
 
 struct DeviceFact: Identifiable {
@@ -260,6 +268,19 @@ enum DeviceWords {
     }
 }
 
+/// A fingerprint as `kura` prints it ("a7dd d29a 61bd"), the same everywhere it appears.
+struct FingerprintText: View {
+    let short: String
+
+    init(_ short: String) {
+        self.short = short
+    }
+
+    var body: some View {
+        Text(short).monospaced().textSelection(.enabled)
+    }
+}
+
 struct ErrorLabel: View {
     let message: String
 
@@ -278,10 +299,10 @@ struct DeviceProblem: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let why = device.explanation(thisDevice: thisDevice) {
-                Text(why).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(why).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if let action = device.action {
-                Button(action == .pair ? "Pair" : "Try Again", action: action == .pair ? pair : tryAgain)
+                Button(action.title, action: action == .pair ? pair : tryAgain)
             }
         }
     }
@@ -293,7 +314,7 @@ struct DeviceStatus: View {
     var body: some View {
         HStack(spacing: 6) {
             StatusDot(tone: device.tone)
-            Text(device.state).foregroundStyle(device.tone == .red ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            if device.tone == .red { Text(device.state).foregroundStyle(.red) } else { Text(device.state) }
         }
     }
 }
@@ -338,7 +359,7 @@ struct DeviceLine<Accessory: View>: View {
             Text(device.name).font(.headline).lineLimit(1)
             Text(status)
                 .font(.subheadline)
-                .foregroundStyle(device.tone == .red ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .foregroundStyle(device.tone.text)
                 .lineLimit(1)
         }
         .padding(.vertical, 2)
@@ -453,24 +474,21 @@ struct DeviceInfo: View {
                 ForEach(device.facts) { fact in
                     GridRow {
                         Text(fact.label).foregroundStyle(.secondary)
-                        Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
+                        if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
                     }
                 }
             }
-            if let why = device.explanation(thisDevice: thisDevice) {
-                Text(why).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if device.isPhone {
-                Text(DeviceWords.phoneNote).font(.footnote).foregroundStyle(.secondary)
+            if let why = device.explanation(thisDevice: thisDevice) ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
+                Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 if let action = device.action {
-                    Button(action: action == .pair ? pairAgain : tryAgain) {
-                        Text(action == .pair ? "Pair" : "Try Again").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
+                    Button(action.title, action: action == .pair ? pairAgain : tryAgain)
+                        .buttonStyle(.borderedProminent)
                 }
-                Button(role: .destructive, action: remove) { Text("Remove…").frame(maxWidth: .infinity) }
+                Spacer()
+                Button("Remove…", role: .destructive, action: remove)
+                    .buttonStyle(.borderless)
                     .foregroundStyle(.red)
             }
         }
@@ -510,22 +528,17 @@ struct DevicesPane: View {
                     ErrorLabel(message: message).font(.footnote)
                 }
             } header: {
-                SectionTitle("Devices")
+                SectionTitle("Your Devices")
             } footer: {
                 HStack {
                     Spacer()
                     Button("Add Device…") { adding = AddRequest() }
-                        .buttonStyle(.borderedProminent)
                 }
             }
 
-            TailscaleSection(model: model)
-
             Section {
                 LabeledContent("Name", value: model.thisDevice?.name ?? "This Mac")
-                LabeledContent("Fingerprint") {
-                    Text(model.thisDevice?.short ?? "").monospaced().textSelection(.enabled)
-                }
+                LabeledContent("Fingerprint") { FingerprintText(model.thisDevice?.short ?? "") }
             } header: {
                 SectionTitle("This Mac")
             }
@@ -556,7 +569,7 @@ private struct DeviceRowView: View {
         DeviceLine(device: device) {
             if working { ProgressView().controlSize(.small) }
             if let action = device.action {
-                Button(action == .pair ? "Pair" : "Try Again") { run(action) }.disabled(working)
+                Button(action.title) { run(action) }.disabled(working)
             }
             InfoButton(name: device.name) { showingInfo = true }
                 .popover(isPresented: $showingInfo, arrowEdge: .trailing) {

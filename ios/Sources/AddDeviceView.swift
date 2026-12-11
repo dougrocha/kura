@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// A sheet over Settings: the camera when it can scan, else the address and code, sized to what it shows.
 struct AddDeviceView: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
@@ -12,6 +13,7 @@ struct AddDeviceView: View {
     @State private var paired = false
     @State private var failure: String?
     @State private var scans = 0
+    @State private var height: CGFloat = 360
     @FocusState private var focus: Field?
 
     private enum Field { case address, code }
@@ -23,34 +25,31 @@ struct AddDeviceView: View {
     }
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var ready: Bool { !target.isEmpty && (code.isEmpty || code.count == 6) && !pairing }
+    // The iPhone can't ask Tailscale who a device is, so it always pairs by code.
+    private var ready: Bool { !target.isEmpty && code.count == 6 && !pairing }
     private var scanning: Bool { access.canScan && !typing }
 
     var body: some View {
-        Form {
-            if scanning { scanner } else { fields }
-            if !scanning, let failure {
-                Section { ErrorLabel(message: failure) }
+        NavigationStack {
+            VStack(spacing: 20) {
+                if scanning { scanner } else { fields }
             }
-            if access.canScan || typing {
-                Section {
-                    Button(typing ? "Scan Code" : "Enter Code", action: switchMode)
-                        .frame(maxWidth: .infinity)
-                }
-                .listRowBackground(Color.clear)
-            }
-        }
-        .navigationTitle("Add Device")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                if pairing {
-                    ProgressView()
-                } else if !scanning {
-                    Button("Pair", action: pair).disabled(!ready)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .navigationTitle("Add Device")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
             }
         }
+        .presentationDetents(scanning ? [.large] : [.height(height + Self.bar)])
+        .presentationBackground(Color(.systemGroupedBackground))
         .disabled(pairing)
         .animation(.default, value: failure)
         .animation(.default, value: scanning)
@@ -61,47 +60,54 @@ struct AddDeviceView: View {
         }
     }
 
-    private var scanner: some View {
-        Section {
-            ZStack {
-                if access == .ready, failure == nil {
-                    CodeScanner { link in
-                        guard !pairing else { return }
-                        address = link.address
-                        code = link.code
-                        pair()
-                    }
-                    .id(scans)
-                } else {
-                    Color.black
+    /// The inline navigation bar and the sheet's top margin above the content.
+    private static let bar: CGFloat = 72
+
+    @ViewBuilder private var scanner: some View {
+        ZStack {
+            if access == .ready, failure == nil {
+                CodeScanner { link in
+                    guard !pairing else { return }
+                    address = link.address
+                    code = link.code
+                    pair()
                 }
-                if let failure {
-                    VStack(spacing: 12) {
-                        ErrorLabel(message: failure)
-                        Button("Scan Again") {
-                            self.failure = nil
-                            scans += 1
-                        }
-                    }
-                    .padding(16)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                    .padding(16)
-                } else if access == .off {
-                    Button("Allow Camera", systemImage: "camera") {
-                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                    }
-                    .buttonStyle(.glass)
-                }
+                .id(scans)
+            } else {
+                Color.black
             }
-            .aspectRatio(1, contentMode: .fit)
-            .listRowInsets(EdgeInsets())
-        } footer: {
-            Text("Open Add Device on your Mac and scan its code.")
+            if let failure {
+                VStack(spacing: 12) {
+                    ErrorLabel(message: failure)
+                    Button("Scan Again") {
+                        self.failure = nil
+                        scans += 1
+                    }
+                }
+                .padding(16)
+                .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                .padding(16)
+            } else if access == .off {
+                Button("Allow Camera", systemImage: "camera") {
+                    if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                }
+                .buttonStyle(.glass)
+            }
         }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(.rect(cornerRadius: 20))
+        Text("Open Add Device on your Mac and scan its code.")
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+        Button("Enter Code", action: switchMode)
     }
 
-    private var fields: some View {
-        Section {
+    @ViewBuilder private var fields: some View {
+        Text("Type the address and code that Add Device shows on your Mac.")
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+        VStack(spacing: 0) {
             TextField("Address", text: $address, prompt: Text("Name or address"))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -111,7 +117,9 @@ struct AddDeviceView: View {
                 .submitLabel(.next)
                 .onSubmit { focus = .code }
                 .task { focus = address.isEmpty ? .address : .code }
-            TextField("Code", text: $code, prompt: Text(DeviceWords.codePrompt))
+                .padding(16)
+            Divider().padding(.leading, 16)
+            TextField("Code", text: $code, prompt: Text("6-digit code"))
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
                 .monospacedDigit()
@@ -120,8 +128,23 @@ struct AddDeviceView: View {
                     let digits = String(typed.filter(\.isNumber).prefix(6))
                     if digits != typed { code = digits }
                 }
-        } footer: {
-            DeviceWords.pairHint
+                .padding(16)
+        }
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+        if let failure {
+            ErrorLabel(message: failure).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Button(action: pair) {
+            Group {
+                if pairing { ProgressView() } else { Text("Pair") }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .disabled(!ready)
+        if access.canScan {
+            Button("Scan Code", action: switchMode)
         }
     }
 
@@ -138,15 +161,9 @@ struct AddDeviceView: View {
         pairing = true
         Task {
             do {
-                if code.isEmpty {
-                    try await model.pairOverTailscale(target)
-                } else {
-                    try await model.pair(target, code: code)
-                }
+                try await model.pair(target, code: code)
                 paired = true
                 dismiss()
-            } catch let error as KuraError where error.needsCode && code.isEmpty {
-                failure = "\(target) needs a code."
             } catch {
                 failure = error.localizedDescription
             }
