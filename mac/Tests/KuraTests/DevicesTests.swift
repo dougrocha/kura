@@ -42,3 +42,85 @@ struct DevicesTests {
         #expect(rows.map(\.isSyncing) == [true, true, false])
     }
 }
+
+struct SyncedWhenTests {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private let now = Date(timeIntervalSince1970: 1_796_000_000)
+
+    private func ago(_ seconds: Double) -> String {
+        DeviceRow.ago(
+            now.addingTimeInterval(-seconds), now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+
+    @Test func saysHowLongAgoInTheSmallestUsefulUnit() {
+        #expect(ago(0) == "just now")
+        #expect(ago(59) == "just now")
+        #expect(ago(-30) == "just now")
+        #expect(ago(60) == "1 min ago")
+        #expect(ago(12 * 60) == "12 min ago")
+        #expect(ago(3599) == "59 min ago")
+        #expect(ago(3600) == "1 hr ago")
+        #expect(ago(3 * 3600) == "3 hr ago")
+        #expect(ago(86399) == "23 hr ago")
+    }
+
+    @Test func countsDaysThenGivesADate() {
+        #expect(ago(86400) == "yesterday")
+        #expect(ago(2 * 86400) == "2 days ago")
+        #expect(ago(6 * 86400 + 86399) == "6 days ago")
+        #expect(ago(7 * 86400) == "Nov 23")
+        #expect(ago(364 * 86400) == "Dec 1")
+    }
+
+    @Test func addsTheYearPastAYear() {
+        #expect(ago(365 * 86400) == "Nov 30, 2025")
+    }
+}
+
+struct DeviceProblemTests {
+    private func row(_ extra: String, trust: String = #"["code"]"#) throws -> DeviceRow {
+        let json = """
+            {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":"2026-12-02T21:50:00Z",
+             \(extra)"trust":\(trust)}
+            """
+        return try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
+    }
+
+    @Test func onlyRefusedDivergedAndOtherNeedTheOwner() throws {
+        let needs = try ["offline", "refused", "diverged", "other", "from-the-future"].map {
+            try row(#""last_error":"x","problem":"\#($0)","#).needsAction
+        }
+        #expect(needs == [false, true, true, true, true])
+    }
+
+    @Test func anOldServerWithAnErrorIsOtherAndWithoutOneIsFine() throws {
+        let failing = try row(#""last_error":"timed out","#)
+        #expect(failing.issue == .other && failing.needsAction)
+        let fine = try row(#""last_error":null,"#)
+        #expect(fine.issue == nil && !fine.needsAction)
+    }
+
+    @Test func theRowSaysWhatToDo() throws {
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let status = { try row($0).status(now: now) }
+        #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Synced "))
+        #expect(try status(#""problem":"refused","last_error":"x","#) == "Pair again")
+        #expect(try status(#""problem":"diverged","last_error":"x","#) == "Needs repair")
+        #expect(try status(#""problem":"other","last_error":"x","#) == "Sync failed")
+        #expect(try row("", trust: "[]").status(now: now) == "Not paired")
+    }
+
+    @Test func anOfflineDeviceThatNeverSyncedIsNotSyncedYet() throws {
+        let json = """
+            {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":null,
+             "last_error":"x","problem":"offline","trust":["code"]}
+            """
+        let never = try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
+        #expect(never.status() == "Not synced yet")
+    }
+}

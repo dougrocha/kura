@@ -17,7 +17,7 @@ use kura_server::{
 use clap::{CommandFactory, Parser};
 use kura_core::{
     Added, CaptionEdit, CaptionSource, CaptionText, Config, ConfigFile, FetchPolicy, HttpUrl, ImageFilter, ImageHash,
-    ImageName, ImageRef, InvalidInput, Library, LibraryPaths, Outcome, Source, Tag,
+    ImageName, ImageRef, InvalidInput, Library, LibraryPaths, Outcome, Problem, Source, Tag,
 };
 use miette::{IntoDiagnostic, Result, miette};
 
@@ -391,10 +391,17 @@ fn describe(row: &Row) -> String {
         (false, true) => "code",
         (false, false) => "not trusted",
     };
-    let state = match (&row.last_error, &row.last_synced) {
-        (Some(why), _) => format!("can't sync: {why}"),
-        (None, Some(at)) => format!("synced {}", ago(at)),
-        (None, None) => "not synced yet".to_owned(),
+    let synced = row.last_synced.as_ref().map(|at| format!("synced {}", ago(at)));
+    let state = match (row.problem, &row.last_error) {
+        (Some(Problem::Refused), _) => "pair again: it says this device isn't paired (`kura sync pair`)".to_owned(),
+        (Some(Problem::Diverged), _) => "needs repair (`kura sync repair <device>`)".to_owned(),
+        (Some(Problem::Offline), _) => match synced {
+            Some(synced) => format!("offline, {synced}"),
+            None => "offline, not synced yet".to_owned(),
+        },
+        (Some(Problem::Other), why) => format!("sync failed: {}", why.as_deref().unwrap_or("unknown")),
+        (None, Some(why)) => format!("can't sync: {why}"),
+        (None, None) => synced.unwrap_or_else(|| "not synced yet".to_owned()),
     };
     format!("{trust}  {state}")
 }

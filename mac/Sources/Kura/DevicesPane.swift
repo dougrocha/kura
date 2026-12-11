@@ -147,17 +147,29 @@ extension DeviceRow {
         return "desktopcomputer"
     }
 
-    @MainActor func status(now: Date = .now) -> String {
+    var isPhone: Bool { symbol == "iphone" }
+
+    func status(now: Date = .now) -> String {
         if !isSyncing { return "Not paired" }
-        if isFailing { return "Can't reach" }
-        return lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
+        switch issue {
+        case .refused: return "Pair again"
+        case .diverged: return "Needs repair"
+        case .other: return "Sync failed"
+        case .offline, nil: return lastSynced.map { Self.synced($0, now: now) } ?? "Not synced yet"
+        }
     }
 
-    @MainActor func facts(now: Date = .now) -> [DeviceFact] {
-        let lastSync = lastSynced.map { Self.ago($0, now: now) }.map { $0.prefix(1).uppercased() + $0.dropFirst() }
-        return [
+    var lastSyncedLine: String {
+        guard let lastSynced else { return "Not synced yet" }
+        let day = lastSynced.formatted(.dateTime.month(.abbreviated).day())
+        return "Last synced \(day) at \(lastSynced.formatted(date: .omitted, time: .shortened))"
+    }
+
+    var facts: [DeviceFact] {
+        [
             DeviceFact(label: "Address", value: address ?? "Unknown"),
-            DeviceFact(label: "Last Sync", value: lastSync ?? "Never"),
+            DeviceFact(
+                label: "Last Sync", value: lastSynced?.formatted(date: .abbreviated, time: .standard) ?? "Never"),
             DeviceFact(label: "Fingerprint", value: short, monospaced: true),
         ]
     }
@@ -176,6 +188,8 @@ enum DeviceWords {
     static let removeMessage = "Stops syncing until you pair again."
     static let emptyTitle = "No Devices"
     static let emptyMessage = "Pair a phone or computer."
+    static let phoneNote = "iPhone syncs while Kura is open on it."
+    static let repairHint = "Run `kura sync repair` on a Mac or Linux device to fix it."
     static var pairHint: Text { Text("Mac: Settings › Devices › Add Device. Linux: `kura sync pair`.") }
 
     static func removeTitle(_ device: DeviceRow?) -> String {
@@ -188,6 +202,34 @@ struct ErrorLabel: View {
 
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+    }
+}
+
+/// Why syncing needs the owner, and what to do. Offline is not a problem.
+struct DeviceProblem: View {
+    let device: DeviceRow
+    let thisDevice: String
+    let pairAgain: () -> Void
+
+    var body: some View {
+        switch device.issue {
+        case .refused:
+            VStack(alignment: .leading, spacing: 8) {
+                Text("This device doesn't trust \(thisDevice) anymore. Pair again.")
+                Button("Pair Again", action: pairAgain)
+            }
+        case .diverged:
+            Text("\(device.name) and \(thisDevice) hold different edits from the same device. \(DeviceWords.repairHint)")
+        case .other:
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Sync failed")
+                if let error = device.lastError {
+                    Text(error).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+        case .offline, nil:
+            EmptyView()
+        }
     }
 }
 
@@ -213,10 +255,10 @@ struct DeviceLine<Accessory: View>: View {
                 DeviceGlyph(symbol: device.symbol, dimmed: !device.isSyncing)
             }
             Spacer(minLength: 4)
-            TimelineView(.periodic(from: .now, by: 15)) { context in
+            TimelineView(.periodic(from: .now, by: 60)) { context in
                 Text(device.status(now: context.date))
                     .font(.subheadline)
-                    .foregroundStyle(device.isFailing ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(device.needsAction ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -240,26 +282,31 @@ struct InfoButton: View {
 #if os(macOS)
 struct DeviceInfo: View {
     let device: DeviceRow
+    let thisDevice: String
+    let pairAgain: () -> Void
     let remove: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(device.name, systemImage: device.symbol).font(.headline)
-            TimelineView(.periodic(from: .now, by: 15)) { context in
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                    ForEach(device.facts(now: context.date)) { fact in
-                        GridRow {
-                            Text(fact.label).foregroundStyle(.secondary)
-                            Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
-                        }
+            Text(device.lastSyncedLine).foregroundStyle(.secondary)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                ForEach(device.facts) { fact in
+                    GridRow {
+                        Text(fact.label).foregroundStyle(.secondary)
+                        Text(fact.value).monospaced(fact.monospaced).textSelection(.enabled)
                     }
                 }
             }
-            if let error = device.lastError {
-                Text(error)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            if device.needsAction {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Problem").font(.subheadline).foregroundStyle(.secondary)
+                    DeviceProblem(device: device, thisDevice: thisDevice, pairAgain: pairAgain)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if device.isPhone {
+                Text(DeviceWords.phoneNote).font(.footnote).foregroundStyle(.secondary)
             }
             Button(DeviceWords.removeButton, role: .destructive, action: remove)
         }
@@ -386,10 +433,16 @@ private struct DeviceRowView: View {
                 }
                 InfoButton { showingInfo = true }
                     .popover(isPresented: $showingInfo, arrowEdge: .trailing) {
-                        DeviceInfo(device: device) {
-                            showingInfo = false
-                            remove()
-                        }
+                        DeviceInfo(
+                            device: device, thisDevice: model.thisDevice?.name ?? "this Mac",
+                            pairAgain: {
+                                showingInfo = false
+                                pairAgain()
+                            },
+                            remove: {
+                                showingInfo = false
+                                remove()
+                            })
                     }
             }
             .help(device.lastError ?? "")

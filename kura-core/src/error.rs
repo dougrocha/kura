@@ -56,6 +56,19 @@ pub enum Error {
     Internal(#[source] Internal),
 }
 
+/// Why syncing with a device failed, in terms of what the owner can do about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Problem {
+    /// It can't be reached right now. Nothing to do but wait.
+    Offline,
+    /// It says the two aren't paired.
+    Refused,
+    /// The two hold different edits from the same device.
+    Diverged,
+    Other,
+}
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +103,16 @@ impl Error {
         match self {
             Self::Sync(why) | Self::HistoryDiverged(why) | Self::Unreachable(why) => Some(why),
             _ => None,
+        }
+    }
+
+    /// What a sync failure means for the person: whether to wait, or to act.
+    pub fn problem(&self) -> Problem {
+        match self {
+            Self::Unreachable(_) => Problem::Offline,
+            Self::Refused { .. } => Problem::Refused,
+            Self::HistoryDiverged(_) => Problem::Diverged,
+            _ => Problem::Other,
         }
     }
 

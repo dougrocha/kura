@@ -22,7 +22,7 @@ use axum::{
 };
 use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
-use kura_core::{Hello, ImageHash, Library, PullReply, PullReport, PullRequest};
+use kura_core::{Hello, ImageHash, Library, Problem, PullReply, PullReport, PullRequest};
 use tokio::{
     net::{TcpListener, UnixListener},
     sync::{Notify, broadcast, broadcast::error::RecvError, watch},
@@ -31,7 +31,7 @@ use tokio::{
 
 use crate::{
     HttpPeer, SYNC_PORT, control,
-    device::{self, Blocked, Device, Fingerprint, PairedDevice},
+    device::{self, Blocked, Device, Fingerprint, PairedDevice, SyncedAt, SyncedStamps},
     discover::{self, Discovery},
     error::{ApiError, ApiResult, blocking},
     extract::{Json as JsonBody, Path},
@@ -52,6 +52,7 @@ const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
 const EDIT_BURST: Duration = Duration::from_millis(500);
 const EDITS_CHECKED_EVERY: Duration = Duration::from_secs(1);
 const POKES_COALESCED_FOR: Duration = Duration::from_secs(1);
+const STAMP_WRITTEN_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
 
 pub struct Context {
     pub(crate) device: Arc<Device>,
@@ -197,12 +198,14 @@ pub async fn start(
 pub(crate) struct DeviceStatus {
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
+    pub problem: Option<Problem>,
 }
 
 #[derive(Clone, Default)]
 pub struct SyncStatus(Arc<StatusInner>);
 
 struct StatusInner {
+    stamps: Option<SyncedStamps>,
     devices: Mutex<HashMap<Fingerprint, Tracked>>,
     nodes: Mutex<HashMap<NodeId, Backoff>>,
     port: u16,
@@ -223,6 +226,7 @@ struct Rounds {
 #[derive(Default)]
 struct Tracked {
     status: DeviceStatus,
+    stamped: Option<Timestamp>,
     backoff: Backoff,
     tailnet: Option<Seen>,
 }
@@ -236,14 +240,19 @@ pub(crate) struct Seen {
 
 impl Default for StatusInner {
     fn default() -> Self {
-        Self::listening_on(SYNC_PORT)
+        Self::listening_on(SYNC_PORT, None)
     }
 }
 
 impl StatusInner {
-    fn listening_on(port: u16) -> Self {
+    fn listening_on(port: u16, stamps: Option<SyncedStamps>) -> Self {
+        let restored = stamps.iter().flat_map(SyncedStamps::load).map(|SyncedAt { fingerprint, at }| {
+            let status = DeviceStatus { last_synced: Some(at), ..DeviceStatus::default() };
+            (fingerprint, Tracked { status, stamped: Some(at), ..Tracked::default() })
+        });
         Self {
-            devices: Mutex::default(),
+            devices: Mutex::new(restored.collect()),
+            stamps,
             nodes: Mutex::default(),
             port,
             tailnet_up: Mutex::new(None),
@@ -318,12 +327,22 @@ impl SyncStatus {
         self.0.events.subscribe()
     }
 
-    pub(crate) fn forget(&self, fingerprint: Fingerprint) {
+    pub(crate) async fn forget(&self, fingerprint: Fingerprint) {
         self.devices().remove(&fingerprint);
+        self.unstamp(&[fingerprint]).await;
     }
 
-    fn listening_on(port: u16) -> Self {
-        Self(Arc::new(StatusInner::listening_on(port)))
+    /// `stamps` is where last-sync times are kept, if they are.
+    pub(crate) fn listening_on(port: u16, stamps: Option<SyncedStamps>) -> Self {
+        Self(Arc::new(StatusInner::listening_on(port, stamps)))
+    }
+
+    async fn unstamp(&self, gone: &[Fingerprint]) {
+        let Some(stamps) = self.0.stamps.clone().filter(|_| !gone.is_empty()) else { return };
+        let gone = gone.to_vec();
+        if let Err(e) = blocking(move || stamps.change(|all| all.retain(|s| !gone.contains(&s.fingerprint)))).await {
+            kura_core::warn(format!("can't forget the last-sync time: {e}"));
+        }
     }
 
     pub(crate) fn port(&self) -> u16 {
@@ -365,32 +384,63 @@ impl SyncStatus {
         let _ = self.0.events.send(event);
     }
 
-    fn keep_only(&self, paired: &[PairedDevice], blocked: &[Blocked]) {
+    async fn keep_only(&self, paired: &[PairedDevice], blocked: &[Blocked]) {
+        let mut dropped = Vec::new();
         self.devices().retain(|fingerprint, tracked| {
             let removed = |b: &Blocked| {
                 b.fingerprint == *fingerprint
                     || tracked.tailnet.as_ref().is_some_and(|seen| b.node.as_ref() == Some(&seen.node))
             };
             let paired = paired.iter().any(|d| d.fingerprint == *fingerprint);
-            paired || tracked.tailnet.is_some() && !blocked.iter().any(removed)
+            let kept = paired || tracked.tailnet.is_some() && !blocked.iter().any(removed);
+            if !kept && tracked.stamped.is_some() {
+                dropped.push(*fingerprint);
+            }
+            kept
         });
+        self.unstamp(&dropped).await;
     }
 
     fn due(&self, fingerprint: Fingerprint, now: Instant) -> bool {
         self.devices().get(&fingerprint).is_none_or(|t| t.backoff.due(now))
     }
 
-    fn synced(&self, fingerprint: Fingerprint) -> Recovery {
-        let mut devices = self.devices();
-        let tracked = devices.entry(fingerprint).or_default();
-        tracked.status = DeviceStatus { last_synced: Some(Timestamp::now()), last_error: None };
-        tracked.backoff.record_success()
+    /// The time is written to disk at most once a minute, unless the device was failing:
+    /// a phone that restarts at every resume must not lose it, nor rewrite the file at
+    /// every round.
+    async fn synced(&self, fingerprint: Fingerprint, at: Timestamp) -> Recovery {
+        let (recovery, write) = {
+            let mut devices = self.devices();
+            let tracked = devices.entry(fingerprint).or_default();
+            tracked.status = DeviceStatus { last_synced: Some(at), last_error: None, problem: None };
+            let recovery = tracked.backoff.record_success();
+            let stale = tracked.stamped.is_none_or(|stamped| at.duration_since(stamped) >= STAMP_WRITTEN_EVERY);
+            let write = stale || recovery == Recovery::Recovered;
+            if write {
+                tracked.stamped = Some(at);
+            }
+            (recovery, write)
+        };
+        if let Some(stamps) = self.0.stamps.clone().filter(|_| write) {
+            let result = blocking(move || {
+                stamps.change(|all| {
+                    all.retain(|s| s.fingerprint != fingerprint);
+                    all.push(SyncedAt { fingerprint, at });
+                })
+            })
+            .await;
+            if let Err(e) = result {
+                kura_core::warn(format!("can't keep the last-sync time: {e}"));
+            }
+        }
+        recovery
     }
 
-    fn failed(&self, fingerprint: Fingerprint, why: &str, now: Instant) -> Failure {
+    fn failed(&self, fingerprint: Fingerprint, why: &str, problem: Problem, now: Instant) -> Failure {
         let mut devices = self.devices();
         let tracked = devices.entry(fingerprint).or_default();
         tracked.status.last_error = Some(why.to_owned());
+        tracked.status.problem = Some(problem);
         tracked.backoff.record_failure(now)
     }
 
@@ -468,7 +518,8 @@ pub async fn listen(
         }
     };
 
-    let ctx = Context::new(device, link, SyncStatus::listening_on(local.port()), discovery);
+    let status = SyncStatus::listening_on(local.port(), Some(device.synced.clone()));
+    let ctx = Context::new(device, link, status, discovery);
     let app = router(ctx.clone()).merge(pair::router(ctx.pairing.clone())).with_state(library);
     let serving = tokio::spawn(tls::serve(listener, config, app, ctx.link.clone()));
     let routes = control::router(ctx.clone());
@@ -762,21 +813,21 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
                 return;
             }
         };
-    status.keep_only(&paired, &blocked);
+    status.keep_only(&paired, &blocked).await;
     let reached = pull_over_tailnet(library, ctx, &paired, &blocked, asked).await;
     for them in &paired {
         if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, crate::clock::now()) {
             continue;
         }
         match pull_device(library, device, discovery.as_ref(), them, false).await {
-            Ok(pulled) => report_pulled(status, &them.name, them.fingerprint, &pulled.report),
+            Ok(pulled) => report_pulled(status, &them.name, them.fingerprint, &pulled.report).await,
             Err(e) => report_failed(status, &them.name, them.fingerprint, &e),
         }
     }
 }
 
-fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, report: &PullReport) {
-    if status.synced(fingerprint) == Recovery::Recovered {
+async fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, report: &PullReport) {
+    if status.synced(fingerprint, Timestamp::now()).await == Recovery::Recovered {
         status.tell(SyncEvent::Recovered { device: name.to_owned() });
     }
     if report.applied > 0 || report.files > 0 {
@@ -787,7 +838,7 @@ fn report_pulled(status: &SyncStatus, name: &str, fingerprint: Fingerprint, repo
 
 fn report_failed(status: &SyncStatus, name: &str, fingerprint: Fingerprint, error: &kura_core::Error) {
     let why = error.sync_reason().map_or_else(|| error.to_string(), str::to_owned);
-    if status.failed(fingerprint, &why, crate::clock::now()) == Failure::First {
+    if status.failed(fingerprint, &why, error.problem(), crate::clock::now()) == Failure::First {
         let (device, unreachable) = (name.to_owned(), error.is_unreachable());
         status.tell(SyncEvent::Failing { device, why, unreachable });
     }
@@ -887,7 +938,7 @@ async fn pull_over_tailnet_with<Fut: Future<Output = Result<Reached, Failed>>>(
                     status.tell(SyncEvent::Joined { device: node.name.clone() });
                 }
                 reached.insert(fingerprint);
-                report_pulled(status, &name(fingerprint, node), fingerprint, &report);
+                report_pulled(status, &name(fingerprint, node), fingerprint, &report).await;
             }
             Err(Failed { error, fingerprint }) => {
                 status.node_failed(&node.id, crate::clock::now());
@@ -1198,15 +1249,15 @@ mod tests {
         assert_eq!(wanted(&|_| true), ["device8 100.64.0.8:7879", "device9 100.64.0.9:7879"]);
     }
 
-    #[test]
-    fn a_failing_device_that_reaches_this_one_is_tried_again_at_once() {
+    #[tokio::test]
+    async fn a_failing_device_that_reaches_this_one_is_tried_again_at_once() {
         let tmp = tempfile::tempdir().unwrap();
         let failing = Device::open(&tmp.path().join("failing")).unwrap().key.fingerprint();
         let fine = Device::open(&tmp.path().join("fine")).unwrap().key.fingerprint();
         let status = SyncStatus::default();
         let now = crate::clock::now();
-        status.failed(failing, "isn't paired", now);
-        status.synced(fine);
+        status.failed(failing, "isn't paired", Problem::Refused, now);
+        status.synced(fine, Timestamp::now()).await;
         assert!(!status.due(failing, now));
 
         status.retry_if_failing(failing);
@@ -1234,5 +1285,106 @@ mod tests {
         assert!(backoff.due(now));
         assert_eq!(backoff.record_failure(now), Failure::First, "after working again, the next failure is reported");
         assert_eq!(backoff.retry_at, Some(now + Duration::from_secs(60)));
+    }
+
+    fn status_in(dir: &std::path::Path) -> (SyncStatus, Device) {
+        let device = Device::open(dir).unwrap();
+        (SyncStatus::listening_on(SYNC_PORT, Some(device.synced.clone())), device)
+    }
+
+    fn at(seconds: i64) -> Timestamp {
+        Timestamp::from_second(1_700_000_000 + seconds).unwrap()
+    }
+
+    fn other(n: u8) -> Fingerprint {
+        format!("{n:02x}").repeat(32).parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_device_that_synced_still_reports_it_after_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (before, _) = status_in(tmp.path());
+        before.synced(other(1), at(0)).await;
+
+        let (after, _) = status_in(tmp.path());
+        assert_eq!(after.of(other(1)).last_synced, Some(at(0)));
+        assert_eq!(after.of(other(2)).last_synced, None);
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_device_is_offline_and_keeps_when_it_last_synced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (before, _) = status_in(tmp.path());
+        before.synced(other(1), at(0)).await;
+
+        let (after, _) = status_in(tmp.path());
+        let error = kura_core::Error::Unreachable("connection refused".into());
+        after.failed(other(1), "connection refused", error.problem(), crate::clock::now());
+        let status = after.of(other(1));
+        assert_eq!(status.problem, Some(Problem::Offline));
+        assert_eq!(status.last_synced, Some(at(0)));
+
+        after.synced(other(1), at(10)).await;
+        assert_eq!(after.of(other(1)).problem, None, "syncing clears the problem");
+    }
+
+    #[test]
+    fn a_failure_is_a_problem_the_owner_can_act_on_or_not() {
+        use kura_core::Error;
+        assert_eq!(Error::Unreachable("x".into()).problem(), Problem::Offline);
+        assert_eq!(Error::Refused { message: "x".into() }.problem(), Problem::Refused);
+        assert_eq!(Error::HistoryDiverged("x".into()).problem(), Problem::Diverged);
+        assert_eq!(Error::Sync("x".into()).problem(), Problem::Other);
+    }
+
+    #[tokio::test]
+    async fn a_removed_device_loses_its_time_and_pairing_it_again_starts_fresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (status, _) = status_in(tmp.path());
+        status.synced(other(1), at(0)).await;
+        status.synced(other(2), at(0)).await;
+        status.synced(other(3), at(0)).await;
+
+        status.forget(other(1)).await;
+        let paired = [PairedDevice { fingerprint: other(2), name: "two".into(), paired_at: at(0), address: None }];
+        status.keep_only(&paired, &[]).await;
+
+        let (after, _) = status_in(tmp.path());
+        assert_eq!(after.of(other(1)).last_synced, None);
+        assert_eq!(after.of(other(2)).last_synced, Some(at(0)));
+        assert_eq!(after.of(other(3)).last_synced, None, "a device that isn't paired anymore is dropped");
+    }
+
+    #[tokio::test]
+    async fn a_time_is_written_at_most_once_a_minute_unless_the_device_was_failing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (status, _) = status_in(tmp.path());
+        let on_disk = || status_in(tmp.path()).0.of(other(1)).last_synced;
+
+        status.synced(other(1), at(0)).await;
+        status.synced(other(1), at(30)).await;
+        assert_eq!(on_disk(), Some(at(0)), "30 s later isn't worth a write");
+        assert_eq!(status.of(other(1)).last_synced, Some(at(30)), "but the status is current");
+
+        status.synced(other(1), at(61)).await;
+        assert_eq!(on_disk(), Some(at(61)));
+
+        status.failed(other(1), "isn't paired", Problem::Refused, crate::clock::now());
+        status.synced(other(1), at(70)).await;
+        assert_eq!(on_disk(), Some(at(70)), "recovering is written at once");
+    }
+
+    #[tokio::test]
+    async fn a_missing_or_corrupt_file_means_no_times() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (fresh, _) = status_in(tmp.path());
+        assert_eq!(fresh.of(other(1)).last_synced, None);
+
+        std::fs::write(tmp.path().join("synced.json"), b"{ not json").unwrap();
+        let (corrupt, _) = status_in(tmp.path());
+        assert_eq!(corrupt.of(other(1)).last_synced, None);
+
+        corrupt.synced(other(1), at(0)).await;
+        assert_eq!(status_in(tmp.path()).0.of(other(1)).last_synced, Some(at(0)), "the next write replaces it");
     }
 }

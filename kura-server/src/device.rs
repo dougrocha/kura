@@ -22,6 +22,7 @@ use crate::{
 const KEY_FILE: &str = "device.pem";
 const PAIRED_FILE: &str = "paired.json";
 const BLOCKED_FILE: &str = "blocked.json";
+const SYNCED_FILE: &str = "synced.json";
 const LOCK_FILE: &str = "lock";
 const SOCKET_FILE: &str = "sync.sock";
 const MAX_NAME: usize = 64;
@@ -34,6 +35,7 @@ pub struct Device {
     pub key: DeviceKey,
     pub paired: PairedDevices,
     pub blocked: BlockedDevices,
+    pub(crate) synced: SyncedStamps,
     pub dir: PathBuf,
 }
 
@@ -54,6 +56,7 @@ impl Device {
             key: DeviceKey::load_or_create(dir)?,
             paired: PairedDevices(Store::in_dir(dir, PAIRED_FILE)),
             blocked: BlockedDevices(Store::in_dir(dir, BLOCKED_FILE)),
+            synced: SyncedStamps(Store::in_dir(dir, SYNCED_FILE)),
             dir: dir.to_owned(),
         })
     }
@@ -242,6 +245,36 @@ impl<T: Serialize + DeserializeOwned> Store<T> {
             write_private(&self.dir, &file, &json)?;
         }
         Ok(changed)
+    }
+}
+
+/// When a paired device last synced, kept so the time survives a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SyncedAt {
+    pub(crate) fingerprint: Fingerprint,
+    pub(crate) at: Timestamp,
+}
+
+/// Only a convenience: a missing or unreadable file means no stamps, and the
+/// next write replaces it.
+#[derive(Debug, Clone)]
+pub(crate) struct SyncedStamps(Store<SyncedAt>);
+
+impl SyncedStamps {
+    pub(crate) fn load(&self) -> Vec<SyncedAt> {
+        self.0.list().unwrap_or_else(|e| {
+            kura_core::warn(format!("ignoring the last-sync times: {e}"));
+            Vec::new()
+        })
+    }
+
+    pub(crate) fn change(&self, edit: impl FnOnce(&mut Vec<SyncedAt>)) -> Result<()> {
+        let _held = DeviceLock::acquire(&self.0.dir)?;
+        let mut stamps = self.0.list().unwrap_or_default();
+        edit(&mut stamps);
+        let file = self.0.dir.join(self.0.file);
+        let json = serde_json::to_vec_pretty(&stamps).map_err(|e| setup(&file, e))?;
+        write_private(&self.0.dir, &file, &json)
     }
 }
 
