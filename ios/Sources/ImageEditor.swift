@@ -9,11 +9,12 @@ struct ImageEditor: View {
     @State private var loadFailed = false
     @State private var name = ""
     @State private var newTag = ""
+    @State private var text = ""
     @State private var failure: EditFailure?
     @State private var deleting = false
     @FocusState private var focused: Field?
 
-    private enum Field { case name, tag }
+    private enum Field { case name, tag, text }
 
     var body: some View {
         NavigationStack {
@@ -28,7 +29,10 @@ struct ImageEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") {
+                        if let image = library.image(hash: hash) { commitText(image) }
+                        dismiss()
+                    }
                 }
             }
         }
@@ -68,9 +72,28 @@ struct ImageEditor: View {
                     .submitLabel(.done)
                     .onSubmit { addTag(image) }
             }
-            if let caption = image.caption, !caption.text.isEmpty {
-                Section(caption.isManual ? "Description" : "Text in Image") {
-                    Text(caption.text).textSelection(.enabled)
+            Section("Text in Image") {
+                if library.captions.isScanning(image.hash) {
+                    HStack {
+                        ProgressView()
+                        Text("Scanning for text…").foregroundStyle(.secondary)
+                    }
+                } else {
+                    TextField("None", text: $text, axis: .vertical)
+                        .focused($focused, equals: .text)
+                        .lineLimit(1...8)
+                        .onAppear { text = image.caption?.text ?? "" }
+                        .onChange(of: image.caption?.text) { if focused != .text { text = image.caption?.text ?? "" } }
+                        .onChange(of: focused) { old, _ in if old == .text { commitText(image) } }
+                }
+                Button(image.caption?.text.isEmpty == false ? "Scan Again" : "Scan for Text", systemImage: "text.viewfinder") {
+                    Task { failure = await library.scanForText(image) }
+                }
+                .disabled(library.captions.isScanning(image.hash))
+                if image.caption?.text.isEmpty == false {
+                    Button("Remove Text", systemImage: "xmark", role: .destructive) {
+                        Task { failure = await library.removeText(image) }
+                    }
                 }
             }
             Section {
@@ -123,6 +146,12 @@ struct ImageEditor: View {
         } catch {
             loadFailed = true
         }
+    }
+
+    private func commitText(_ image: KuraImage) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != (image.caption?.text ?? "") else { return }
+        Task { failure = await library.setCaption(image, to: trimmed) }
     }
 
     private func commitName(_ image: KuraImage) {

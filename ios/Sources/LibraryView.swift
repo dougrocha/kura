@@ -254,6 +254,7 @@ private struct GridCell: View {
         Tile(url: library.client?.thumbnailURL(image, size: "grid"), ratio: ratio, measured: measured)
             .copyBurst(copies)
             .onTapGesture { copy() }
+            .onDrag { library.dragItem(image) }
             .contextMenu {
                 Button("Copy", systemImage: "doc.on.doc") { copy() }
                 Button("Edit", systemImage: "pencil") { edit() }

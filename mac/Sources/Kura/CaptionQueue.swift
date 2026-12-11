@@ -27,6 +27,7 @@ final class CaptionQueue {
     @ObservationIgnored private var latest: [KuraImage] = []
     @ObservationIgnored private var backend: (any CaptionBackend)?
     @ObservationIgnored private var attempts: [String: Int] = [:]
+    private var requested: Set<String> = []
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var run = 0
 
@@ -38,11 +39,6 @@ final class CaptionQueue {
         self.read = read
     }
 
-    nonisolated static func needsReading(_ image: KuraImage, engine: String = Captioner.engine) -> Bool {
-        guard let caption = image.caption else { return true }
-        return caption.source == CaptionSource.ocr.rawValue && caption.engine != engine
-    }
-
     func reconcile(_ images: [KuraImage], backend: (any CaptionBackend)?) {
         latest = images
         self.backend = backend
@@ -50,16 +46,24 @@ final class CaptionQueue {
             cancel()
             return
         }
-        if worker == nil {
-            guard !candidates(skipping: []).isEmpty else { return }
-            run += 1
-            let id = run
-            worker = Task(priority: .utility) { await drain(id) }
-        }
+        startIfNeeded()
     }
 
-    func forget(_ hash: String) {
+    func scan(_ hash: String) {
+        requested.insert(hash)
         attempts[hash] = nil
+        startIfNeeded()
+    }
+
+    func isScanning(_ hash: String) -> Bool {
+        requested.contains(hash) && progress != nil
+    }
+
+    private func startIfNeeded() {
+        guard worker == nil, backend != nil, !candidates(skipping: []).isEmpty else { return }
+        run += 1
+        let id = run
+        worker = Task(priority: .utility) { await drain(id) }
     }
 
     func cancel() {
@@ -75,7 +79,7 @@ final class CaptionQueue {
 
     private func candidates(skipping skip: Set<String>) -> [KuraImage] {
         latest.filter {
-            Self.needsReading($0, engine: engine) && attempts[$0.hash, default: 0] < Self.maxAttempts
+            requested.contains($0.hash) && attempts[$0.hash, default: 0] < Self.maxAttempts
                 && !skip.contains($0.hash)
         }
     }
@@ -98,13 +102,14 @@ final class CaptionQueue {
             do {
                 let text = try await read(try await backend.file(image))
                 let updated = try await backend.setCaption(image.hash, source: .ocr, text: text, engine: engine)
-                if Self.needsReading(updated, engine: engine) { attempts[image.hash, default: 0] += 1 }
+                requested.remove(image.hash)
                 if let index = latest.firstIndex(where: { $0.hash == updated.hash }) { latest[index] = updated }
                 onWrite?(updated)
             } catch {
                 if Task.isCancelled { return }
                 switch EditFailure(error) {
                 case .gone:
+                    requested.remove(image.hash)
                     continue
                 case .unavailable where error is URLError:
                     return
