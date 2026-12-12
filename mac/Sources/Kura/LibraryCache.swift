@@ -5,6 +5,7 @@ import ImageIO
 struct LibrarySnapshot: Codable, Equatable, Sendable {
     var images: [KuraImage]
     var thumbnails: URL?
+    var facts: [String: ImageFacts]?
 }
 
 struct SnapshotStore: Sendable {

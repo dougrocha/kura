@@ -37,6 +37,8 @@ final class LibraryModel {
     private(set) var sync = SyncStatus.unknown
     private(set) var isRefreshing = false
     private(set) var thumbnailFolder: URL?
+    private(set) var facts: [String: ImageFacts] = [:]
+    @ObservationIgnored private var learning: Task<Void, Never>?
     private(set) var hasLibrary = false
     private(set) var lastCopy: CopyStamp?
 
@@ -69,6 +71,7 @@ final class LibraryModel {
             visibleImages = saved.images
             selection = saved.images.first?.id
             thumbnailFolder = saved.thumbnails
+            facts = saved.facts ?? [:]
             hasLibrary = true
         }
         captions.onWrite = { [weak self] image in self?.patch(image, search: false) }
@@ -494,14 +497,39 @@ final class LibraryModel {
             refreshVisible()
             saveSnapshot()
             captions.reconcile(images, backend: client)
+            learnFacts()
         } catch {
             self.error = error.localizedDescription
         }
     }
 
+    func facts(for image: KuraImage) async -> ImageFacts? {
+        if let known = facts[image.hash] { return known }
+        guard let client, let data = try? await client.file(image) else { return nil }
+        guard let found = await Task.detached(priority: .userInitiated, operation: { ImageFacts.read(data) }).value else { return nil }
+        facts[image.hash] = found
+        return found
+    }
+
+    private func learnFacts() {
+        learning?.cancel()
+        let missing = images.filter { facts[$0.hash] == nil }
+        guard !missing.isEmpty, let client else { return }
+        learning = Task { [weak self] in
+            for image in missing {
+                guard !Task.isCancelled else { return }
+                guard let data = try? await client.file(image) else { continue }
+                let found = await Task.detached(priority: .utility) { ImageFacts.read(data) }.value
+                self?.facts[image.hash] = found
+            }
+            self?.saveSnapshot()
+        }
+    }
+
     private func saveSnapshot() {
         guard let snapshots else { return }
-        let snapshot = LibrarySnapshot(images: images, thumbnails: thumbnailFolder)
+        let hashes = Set(images.map(\.hash))
+        let snapshot = LibrarySnapshot(images: images, thumbnails: thumbnailFolder, facts: facts.filter { hashes.contains($0.key) })
         let writer = snapshotWriter
         Task.detached(priority: .utility) { await writer.write(snapshot, to: snapshots) }
     }

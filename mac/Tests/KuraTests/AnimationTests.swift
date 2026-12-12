@@ -27,6 +27,14 @@ struct AnimationTests {
         #expect(animation.frame(at: 0.45) === animation.frames[0])
     }
 
+    @Test func factsComeFromTheHeaderWithoutPlaying() throws {
+        let gif = try #require(ImageFacts.read(VideoGIF.gif(frames(4, width: 120, height: 80), delay: 0.25)))
+        #expect(gif.size == CGSize(width: 120, height: 80))
+        #expect(abs((gif.duration ?? 0) - 1) < 0.001)
+        let still = try #require(ImageFacts.read(VideoGIF.gif(frames(1), delay: 0.1)))
+        #expect(still.duration == nil)
+    }
+
     @Test func aSingleFrameImageIsNotAnimated() throws {
         let data = try VideoGIF.gif(frames(1), delay: 0.1)
         #expect(AnimationLoader.decode(data, maxPixel: 50) == nil)

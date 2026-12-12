@@ -266,8 +266,6 @@ struct ImageDetail: View {
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
-    @State private var duration: Double?
-    @State private var pixels: CGSize?
     @State private var renaming: String?
 
     init(image: KuraImage, renaming: Bool = false) {
@@ -275,9 +273,12 @@ struct ImageDetail: View {
         _renaming = State(initialValue: renaming ? image.hash : nil)
     }
 
+    private var facts: ImageFacts? { library.facts[image.hash] }
+    private var pixels: CGSize? { facts?.size }
+
     private var info: String {
         var parts = image.showsGIFBadge ? [] : [image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
-        if image.showsGIFBadge, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
+        if image.showsGIFBadge, let duration = facts?.duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
         if let pixels { parts.append("\(Int(pixels.width)) × \(Int(pixels.height))") }
         return parts.joined(separator: ", ")
     }
@@ -287,7 +288,7 @@ struct ImageDetail: View {
             Spacer(minLength: 0)
             AnimatedImage(
                 image, client: library.client, maxPixel: 1000, playing: true, badgeInset: 10, togglable: true,
-                autoplay: playback != .never, loaded: { duration = $0.duration }
+                autoplay: playback != .never
             ) {
                 PreviewImage(source: library.thumbnail(image, size: .preview))
             }
@@ -315,9 +316,8 @@ struct ImageDetail: View {
         .padding(.top, 28)
         .padding(.bottom, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: image.hash) { duration = nil }
         .onChange(of: library.renameRequests) { renaming = library.selected?.hash }
-        .task(id: image.hash) { pixels = await PixelSize.load(image, client: library.client) }
+        .task(id: image.hash) { _ = await library.facts(for: image) }
     }
 }
 

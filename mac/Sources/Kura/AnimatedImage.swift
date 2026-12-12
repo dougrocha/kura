@@ -9,25 +9,22 @@ extension KuraImage {
     }
 }
 
-@MainActor
-enum PixelSize {
-    private static var known: [String: CGSize] = [:]
+struct ImageFacts: Codable, Hashable, Sendable {
+    let width: Int
+    let height: Int
+    let duration: Double?
 
-    nonisolated static func of(_ data: Data) -> CGSize? {
+    var size: CGSize { CGSize(width: width, height: height) }
+
+    static func read(_ data: Data) -> ImageFacts? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return nil }
-        return CGSize(width: width, height: height)
-    }
-
-    static func load(_ image: KuraImage, client: KuraClient?) async -> CGSize? {
-        if let hit = known[image.hash] { return hit }
-        guard let client, let data = try? await client.file(image) else { return nil }
-        let size = await Task.detached(priority: .utility) { PixelSize.of(data) }.value
-        known[image.hash] = size
-        return size
+        let count = CGImageSourceGetCount(source)
+        let duration = count > 1 ? (0..<count).reduce(0) { $0 + AnimationLoader.delay(source, $1) } : nil
+        return ImageFacts(width: width, height: height, duration: duration)
     }
 }
 
@@ -119,7 +116,7 @@ enum AnimationLoader {
         return frames.count > 1 ? Animation(frames: frames, delays: delays) : nil
     }
 
-    private static func delay(_ source: CGImageSource, _ index: Int) -> Double {
+    nonisolated static func delay(_ source: CGImageSource, _ index: Int) -> Double {
         let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
         let candidates: [(CFString, CFString, CFString)] = [
             (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
@@ -152,7 +149,6 @@ struct AnimatedImage<Still: View>: View {
     let togglable: Bool
     let autoplay: Bool
     let budget: Int
-    let loaded: ((Animation) -> Void)?
     let still: Still
     @State private var animation: Animation?
     @State private var started = Date()
@@ -163,7 +159,7 @@ struct AnimatedImage<Still: View>: View {
     init(
         _ image: KuraImage, client: KuraClient?, maxPixel: Int, playing: Bool, fill: Bool = false,
         badgeInset: CGFloat? = nil, compactBadge: Bool = false, togglable: Bool = false, autoplay: Bool = true,
-        budget: Int = AnimationLoader.frameBudget, loaded: ((Animation) -> Void)? = nil,
+        budget: Int = AnimationLoader.frameBudget,
         @ViewBuilder still: () -> Still
     ) {
         self.image = image
@@ -176,7 +172,6 @@ struct AnimatedImage<Still: View>: View {
         self.togglable = togglable
         self.autoplay = autoplay
         self.budget = budget
-        self.loaded = loaded
         self.still = still()
     }
 
@@ -237,7 +232,6 @@ struct AnimatedImage<Still: View>: View {
                 if animation?.hash != image.hash {
                     animation = await AnimationLoader.load(image, client: client, maxPixel: maxPixel, budget: budget)
                 }
-                if let animation, animation.hash == image.hash { loaded?(animation) }
             }
             .onChange(of: shows) { started = Date() }
             .onChange(of: image.hash) {
