@@ -40,7 +40,9 @@ struct LibraryView: View {
             }
             .scrollPosition($position)
             .onChange(of: layout) { old, new in relayout(from: old, to: new) }
-            .refreshable { await library.refresh() }
+            .refreshable {
+                if searchFocused { searchFocused = false } else { await library.refresh() }
+            }
             .onScrollGeometryChange(for: CGSize.self, of: \.containerSize) { viewport = $1 }
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
                 scroll.offset = offset
