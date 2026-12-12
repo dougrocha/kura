@@ -10,6 +10,14 @@ struct CopyStamp: Equatable, Hashable {
     let at: Date
 }
 
+struct ImageAction: Equatable {
+    enum Kind { case addTag, scan }
+
+    let hash: String
+    let kind: Kind
+    let id = UUID()
+}
+
 @MainActor
 @Observable
 final class LibraryModel {
@@ -28,6 +36,7 @@ final class LibraryModel {
     private(set) var addRequests = 0
     private(set) var renameRequests = 0
     private(set) var deleteRequests = 0
+    private(set) var pendingAction: ImageAction?
     let captions = CaptionQueue()
     private(set) var pendingAdds = 0
     private var posted: Notice?
@@ -202,6 +211,18 @@ final class LibraryModel {
 
     func requestDelete() {
         deleteRequests += 1
+    }
+
+    /// A menu command for the selected image, carried out by its detail view.
+    func request(_ kind: ImageAction.Kind) {
+        pendingAction = selected.map { ImageAction(hash: $0.hash, kind: kind) }
+    }
+
+    /// Whether `kind` was requested for `image`; answering yes consumes the request.
+    func take(_ kind: ImageAction.Kind, for image: KuraImage) -> Bool {
+        guard let pendingAction, pendingAction.hash == image.hash, pendingAction.kind == kind else { return false }
+        self.pendingAction = nil
+        return true
     }
 
     func rename(_ image: KuraImage, to name: String) async -> EditFailure? {

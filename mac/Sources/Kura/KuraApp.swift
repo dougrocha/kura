@@ -28,6 +28,7 @@ struct KuraApp: App {
                 Button("Find") { appDelegate.library.focusSearch() }
                     .keyboardShortcut(keys.shortcut(for: .find))
             }
+            SidebarCommands()
             ImageCommands(library: appDelegate.library, keys: keys)
             CommandGroup(after: .toolbar) {
                 Button("Reload") { Task { await appDelegate.library.load() } }
@@ -59,12 +60,16 @@ struct ImageCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Image") {
-            Button("Rename…") { library.requestRename() }
-                .keyboardShortcut(keys.shortcut(for: .rename))
-                .disabled(!enabled)
-            Button("Delete…") { library.requestDelete() }
-                .keyboardShortcut(keys.shortcut(for: .delete))
-                .disabled(!enabled)
+            Group {
+                Button("Rename") { library.requestRename() }
+                    .keyboardShortcut(keys.shortcut(for: .rename))
+                Button("Add Tag") { library.request(.addTag) }
+                Button(library.selected?.scanTitle ?? "Scan for Text") { library.request(.scan) }
+                Divider()
+                Button("Delete…") { library.requestDelete() }
+                    .keyboardShortcut(keys.shortcut(for: .delete))
+            }
+            .disabled(!enabled)
         }
     }
 }

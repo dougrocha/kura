@@ -146,19 +146,26 @@ struct KuraPane: View {
 
     var body: some View {
         Form {
-            Section {
-                if let config = sample ?? library.config {
-                    SettingRow("Library", libraryLine(config)) {
-                        Button("Show in Finder") {
+            if let config = sample ?? library.config {
+                Section {
+                    SettingRow("Location", libraryLine(config)) {
+                        Menu("Show in Finder") {
+                            Button("Change…", action: choose)
+                            if config.library != nil {
+                                Button("Use Default Folder") { Task { await library.setConfig("library", to: nil) } }
+                            }
+                        } primaryAction: {
                             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
                         }
-                        Button("Change…", action: choose)
-                        if config.library != nil {
-                            Button("Use Default") { Task { await library.setConfig("library", to: nil) } }
-                        }
+                        .menuStyle(.button)
                     }
                     Toggle("Hide after copying", isOn: library.setting("pick.close_after_copy", config.closeAfterCopy))
+                } header: {
+                    SectionTitle("Library")
                 }
+            }
+
+            Section {
                 Picker("Appearance", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                 }
@@ -167,6 +174,17 @@ struct KuraPane: View {
                 Picker("Play GIFs", selection: $playback) {
                     ForEach(GIFPlayback.allCases) { Text($0.title).tag($0) }
                 }
+            } header: {
+                SectionTitle("Appearance")
+            }
+
+            if let config = sample ?? library.config, Self.hasUpdates { UpdateCard(config: config) }
+
+            ConfigErrorSection()
+
+            if let model { TailscaleSection(model: model) }
+
+            Section {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     SettingRow("Sync Server", running(now: context.date)) {
                         Button("Restart…") { restarting = true }.buttonStyle(.borderless)
@@ -175,13 +193,9 @@ struct KuraPane: View {
                 if let error = library.error {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
+            } header: {
+                SectionTitle("Server")
             }
-
-            if let config = sample ?? library.config, Self.hasUpdates { UpdateCard(config: config) }
-
-            ConfigErrorSection()
-
-            if let model { TailscaleSection(model: model) }
         }
         .formStyle(.grouped)
         .buttonStyle(.bordered)
