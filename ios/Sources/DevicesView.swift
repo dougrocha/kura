@@ -133,7 +133,8 @@ private struct DeviceDetail: View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
         List {
             Section {
-                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: name.isEmpty ? device.name : name),
+                // Automatic follows the device's own name, as the list does, whatever it's called here.
+                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: device.name),
                                placeholder: device.name)
             } footer: {
                 Text("Only this iPhone uses this name and icon.")
@@ -166,11 +167,19 @@ private struct DeviceDetail: View {
         .navigationTitle(device.title)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
-        .onChange(of: name) { save() }
-        .onChange(of: icon) { save() }
+        // Each edit saves only its own field over what's saved now, so a change made elsewhere isn't written back.
+        .onChange(of: name) { _, name in
+            let saved = device.label
+            if DeviceLabel(name: name).name != saved.name { model.setLabel(DeviceLabel(name: name, icon: saved.icon), for: initial.fingerprint) }
+        }
+        .onChange(of: icon) { _, icon in
+            let saved = device.label
+            if icon?.symbol != saved.icon { model.setLabel(DeviceLabel(name: saved.name, icon: icon?.symbol), for: initial.fingerprint) }
+        }
+        .onChange(of: device.label) { _, saved in
+            if DeviceLabel(name: name).name != saved.name { name = saved.name ?? "" }
+            if icon?.symbol != saved.icon { icon = saved.icon.flatMap(DeviceIcon.init(rawValue:)) }
+        }
     }
 
-    private func save() {
-        model.setLabel(DeviceLabel(name: name, icon: icon?.symbol), for: initial.fingerprint)
-    }
 }
