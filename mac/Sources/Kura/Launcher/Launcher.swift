@@ -7,6 +7,14 @@ struct LauncherItem: Identifiable, Equatable {
     var subtitle: AttributedString?
     var image: ThumbnailSource?
     var animated = false
+    var gif: LauncherGIF?
+}
+
+struct LauncherGIF: Equatable {
+    let image: KuraImage
+    let client: KuraClient?
+
+    static func == (a: Self, b: Self) -> Bool { a.image == b.image }
 }
 
 enum LauncherLayout: Equatable {

@@ -87,15 +87,11 @@ enum AnimationLoader {
     static let frameBudget = 48 << 20
     static let shared = AnimationCache(limit: 96 << 20)
 
-    static func cached(_ hash: String, maxPixel: Int) -> Animation? {
-        shared.get("\(hash)@\(maxPixel)")
-    }
-
-    static func load(_ image: KuraImage, client: KuraClient?, maxPixel: Int) async -> Animation? {
-        let key = "\(image.hash)@\(maxPixel)"
+    static func load(_ image: KuraImage, client: KuraClient?, maxPixel: Int, budget: Int = frameBudget) async -> Animation? {
+        let key = "\(image.hash)@\(maxPixel)/\(budget)"
         if let hit = shared.get(key) { return hit.frames.isEmpty ? nil : hit }
         guard let client, let data = try? await client.file(image) else { return nil }
-        let decoded = await Task.detached(priority: .userInitiated) { decode(data, maxPixel: maxPixel) }.value
+        let decoded = await Task.detached(priority: .userInitiated) { decode(data, maxPixel: maxPixel, budget: budget) }.value
         var result = decoded ?? Animation(frames: [], delays: [])
         result.hash = image.hash
         shared.set(result, for: key)
@@ -154,6 +150,8 @@ struct AnimatedImage<Still: View>: View {
     let badgeInset: CGFloat?
     let compactBadge: Bool
     let togglable: Bool
+    let autoplay: Bool
+    let budget: Int
     let loaded: ((Animation) -> Void)?
     let still: Still
     @State private var animation: Animation?
@@ -164,7 +162,8 @@ struct AnimatedImage<Still: View>: View {
 
     init(
         _ image: KuraImage, client: KuraClient?, maxPixel: Int, playing: Bool, fill: Bool = false,
-        badgeInset: CGFloat? = nil, compactBadge: Bool = false, togglable: Bool = false, loaded: ((Animation) -> Void)? = nil,
+        badgeInset: CGFloat? = nil, compactBadge: Bool = false, togglable: Bool = false, autoplay: Bool = true,
+        budget: Int = AnimationLoader.frameBudget, loaded: ((Animation) -> Void)? = nil,
         @ViewBuilder still: () -> Still
     ) {
         self.image = image
@@ -175,12 +174,14 @@ struct AnimatedImage<Still: View>: View {
         self.badgeInset = badgeInset
         self.compactBadge = compactBadge
         self.togglable = togglable
+        self.autoplay = autoplay
+        self.budget = budget
         self.loaded = loaded
         self.still = still()
     }
 
     private var shows: Bool {
-        playing && appearsActive && (choice ?? true) && animation?.hash == image.hash
+        playing && appearsActive && (choice ?? autoplay) && animation?.hash == image.hash
     }
 
     var body: some View {
@@ -234,7 +235,7 @@ struct AnimatedImage<Still: View>: View {
             .task(id: "\(image.hash) \(playing)") {
                 guard playing, image.isAnimatable else { return }
                 if animation?.hash != image.hash {
-                    animation = await AnimationLoader.load(image, client: client, maxPixel: maxPixel)
+                    animation = await AnimationLoader.load(image, client: client, maxPixel: maxPixel, budget: budget)
                 }
                 if let animation, animation.hash == image.hash { loaded?(animation) }
             }

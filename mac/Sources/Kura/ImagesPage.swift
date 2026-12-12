@@ -37,7 +37,8 @@ final class ImagesPage: LauncherPage {
         return images.map { image in
             LauncherItem(
                 id: image.hash, title: image.name, subtitle: image.subtitle(snippets[image.id]),
-                image: library.thumbnail(image, size: .grid), animated: image.showsGIFBadge)
+                image: library.thumbnail(image, size: .grid), animated: image.showsGIFBadge,
+                gif: image.isAnimatable ? LauncherGIF(image: image, client: library.client) : nil)
         }
     }
 

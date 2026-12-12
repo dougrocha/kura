@@ -54,3 +54,19 @@ enum Appearance: String, CaseIterable, Identifiable {
     }
     #endif
 }
+
+enum GIFPlayback: String, CaseIterable, Identifiable {
+    case always, selected, never
+
+    static let key = "playGIFs"
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .always: "Always"
+        case .selected: "When Selected"
+        case .never: "Never"
+        }
+    }
+}
