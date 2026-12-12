@@ -54,6 +54,7 @@ struct NameField: View {
                         .contentShape(.rect(cornerRadius: 7))
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
                     .onHover { hovering = $0 }
                     .help("Click to rename")
                 }
