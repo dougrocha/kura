@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use image::{ImageFormat, ImageReader};
+use image::{AnimationDecoder, DynamicImage, ImageFormat, ImageReader, codecs::gif::GifDecoder};
 
 use crate::{
     error::{InvalidInput, Result, ResultExt},
@@ -64,7 +64,13 @@ pub(crate) struct Thumbs {
 impl Thumbs {
     pub(crate) async fn open(dir: PathBuf) -> Result<Self> {
         tokio::fs::create_dir_all(&dir).await.internal("creating thumbnail cache")?;
-        Ok(Self { dir })
+        let thumbs = Self { dir };
+        let marker = thumbs.dir.join(CACHE_VERSION);
+        if !tokio::fs::try_exists(&marker).await.unwrap_or(false) {
+            thumbs.clear().await?;
+            tokio::fs::write(&marker, b"").await.internal("marking thumbnail cache")?;
+        }
+        Ok(thumbs)
     }
 
     pub(crate) async fn get_or_create(&self, hash: &ImageHash, original: &Path, size: ThumbSize) -> Result<Thumbnail> {
@@ -80,12 +86,14 @@ impl Thumbs {
         let png_path = self.path(hash, px, MediaType::Png);
         let jpg_path = self.path(hash, px, MediaType::Jpeg);
         tokio::task::spawn_blocking(move || -> Result<Thumbnail> {
-            let image = ImageReader::open(&original)
+            let reader = ImageReader::open(&original)
                 .internal("opening image")?
                 .with_guessed_format()
-                .internal("reading image")?
-                .decode()
-                .internal("decoding image")?;
+                .internal("reading image")?;
+            let image = match reader.format() {
+                Some(ImageFormat::Gif) => gif_poster(&original)?,
+                _ => reader.decode().internal("decoding image")?,
+            };
             let thumb = image.thumbnail(px, px);
 
             let (path, media_type, format, thumb) = if thumb.color().has_alpha() {
@@ -122,6 +130,9 @@ impl Thumbs {
         let mut entries = tokio::fs::read_dir(&self.dir).await.internal("reading thumbnail cache")?;
         while let Some(entry) = entries.next_entry().await.internal("reading thumbnail cache")? {
             let file_name = entry.file_name();
+            if file_name == CACHE_VERSION {
+                continue;
+            }
             let hash =
                 file_name.to_str().and_then(|n| n.split_once('-')).and_then(|(stem, _)| stem.parse::<ImageHash>().ok());
             files.push((hash, entry.path()));
@@ -132,7 +143,9 @@ impl Thumbs {
     pub(crate) async fn clear(&self) -> Result<()> {
         let mut entries = tokio::fs::read_dir(&self.dir).await.internal("reading thumbnail cache")?;
         while let Some(entry) = entries.next_entry().await.internal("reading thumbnail cache")? {
-            let _ = tokio::fs::remove_file(entry.path()).await;
+            if entry.file_name() != CACHE_VERSION {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            }
         }
         Ok(())
     }
@@ -140,4 +153,39 @@ impl Thumbs {
     fn path(&self, hash: &ImageHash, px: u32, media_type: MediaType) -> PathBuf {
         self.dir.join(format!("{hash}-{px}.{}", media_type.extension()))
     }
+}
+
+const CACHE_VERSION: &str = ".gif-posters";
+const POSTER_SEARCH_FRAMES: usize = 60;
+const WELL_LIT_SPREAD: u32 = 160;
+
+fn gif_poster(path: &Path) -> Result<DynamicImage> {
+    let file = std::io::BufReader::new(std::fs::File::open(path).internal("opening image")?);
+    let frames = GifDecoder::new(file)
+        .internal("decoding image")?
+        .into_frames()
+        .take(POSTER_SEARCH_FRAMES)
+        .map_while(Result::ok)
+        .map(image::Frame::into_buffer);
+    let mut best: Option<(u32, image::RgbaImage)> = None;
+    for frame in frames {
+        let spread = spread(&frame);
+        if spread >= WELL_LIT_SPREAD {
+            return Ok(frame.into());
+        }
+        if best.as_ref().is_none_or(|(most, _)| spread > *most) {
+            best = Some((spread, frame));
+        }
+    }
+    let (_, frame) = best.ok_or_else(|| InvalidInput::new("image", "the GIF has no frames"))?;
+    Ok(frame.into())
+}
+
+fn spread(frame: &image::RgbaImage) -> u32 {
+    let shades = frame.pixels().map(|p| {
+        let [r, g, b, a] = p.0;
+        (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) / 1000 * u32::from(a) / 255
+    });
+    let (low, high) = shades.fold((u32::MAX, 0), |(low, high), shade| (low.min(shade), high.max(shade)));
+    high.saturating_sub(low)
 }
