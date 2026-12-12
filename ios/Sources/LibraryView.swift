@@ -22,7 +22,7 @@ struct LibraryView: View {
             ScrollView {
                 ZStack(alignment: .topLeading) {
                     ForEach(masonry.tiles(in: window), id: \.image.hash) { tile in
-                        GridCell(image: tile.image, ratio: ratio(tile.image)) { editing = tile.image.hash } delete: {
+                        GridCell(image: tile.image, ratio: ratio(tile.image), compact: layout == .small) { editing = tile.image.hash } delete: {
                             deleting = tile.image
                         } measured: { ratio in
                             if ratios[tile.image.hash] != ratio { ratios[tile.image.hash] = ratio }
@@ -330,11 +330,12 @@ private struct EditedImage: Identifiable {
 }
 
 private struct GridCell: View, Equatable {
-    nonisolated static func == (a: GridCell, b: GridCell) -> Bool { a.image == b.image && a.ratio == b.ratio }
+    nonisolated static func == (a: GridCell, b: GridCell) -> Bool { a.image == b.image && a.ratio == b.ratio && a.compact == b.compact }
 
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
     let ratio: CGFloat
+    let compact: Bool
     let edit: () -> Void
     let delete: () -> Void
     let measured: (CGFloat) -> Void
@@ -344,7 +345,8 @@ private struct GridCell: View, Equatable {
     var body: some View {
         CopyPlaying(image) { playing in
             AnimatedImage(
-                image, client: library.client, maxPixel: Int(scale * 200), playing: playing, fill: true, badgeInset: 6
+                image, client: library.client, maxPixel: Int(scale * 200), playing: playing, fill: true,
+                badgeInset: compact ? 4 : 6, compactBadge: compact
             ) {
                 Tile(source: library.thumbnail(image, size: .grid), measured: measured)
             }

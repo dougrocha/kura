@@ -15,19 +15,25 @@ struct NameField: View {
         VStack(spacing: 4) {
             Group {
                 if editing {
-                    TextField("Name", text: $draft)
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.center)
-                        .frame(width: 320)
-                        .focused($focused)
-                        .onSubmit(save)
-                        .onExitCommand(perform: cancel)
-                        .onAppear {
-                            draft = image.name
-                            focused = true
+                    Text(draft.isEmpty ? "Name" : draft)
+                        .lineLimit(1)
+                        .padding(.horizontal, 24)
+                        .hidden()
+                        .frame(minWidth: 200, maxWidth: 320)
+                        .overlay {
+                            TextField("Name", text: $draft)
+                                .textFieldStyle(.plain)
+                                .multilineTextAlignment(.center)
+                                .focused($focused)
+                                .onSubmit(save)
+                                .onExitCommand(perform: cancel)
+                                .onAppear {
+                                    draft = image.name
+                                    focused = true
+                                }
+                                .onChange(of: focused) { if !focused && editing { save() } }
+                                .onChange(of: draft) { failure = nil }
                         }
-                        .onChange(of: focused) { if !focused && editing { save() } }
-                        .onChange(of: draft) { failure = nil }
                         .padding(.horizontal, 8)
                         .frame(height: 28)
                         .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 7))

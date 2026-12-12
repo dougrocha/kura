@@ -547,6 +547,7 @@ struct DevicesPane: View {
             } header: {
                 if !model.devices.isEmpty {
                     HStack {
+                        Text("Devices")
                         Spacer()
                         Button("Add Device…") { adding = AddRequest() }
                     }

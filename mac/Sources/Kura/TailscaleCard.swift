@@ -73,7 +73,7 @@ struct TailscaleSection: View {
             if case .on = reading {
                 Toggle(isOn: enabled) {
                     Text("Pair without a code")
-                    Text("Computers on your tailnet skip the code")
+                    Text("Computers on your tailnet can pair without a code")
                 }
                 .disabled(model.thisDevice == nil)
             }
@@ -146,7 +146,7 @@ struct TailscaleSection: View {
 }
 
 enum TailscaleWords {
-    static let caption = "Syncs across networks, not only at home."
+    static let caption = "Syncs away from home too."
     static let offHint = "Turn it on to sync away from home"
 }
 
