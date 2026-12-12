@@ -4,3 +4,4 @@ dev.db
 .kura-dev
 /.claude/worktrees/
 /.agents/
+.DS_Store
