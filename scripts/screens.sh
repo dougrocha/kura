@@ -27,7 +27,8 @@ if [[ $only != mac ]]; then
 echo "== iPhone"
 rm -rf "$out/ios" && mkdir -p "$out/ios"
 python3 ios/genproj.py
-device=$(xcrun simctl list devices available | sed -n 's/^ *\(iPhone[^(]*\) (\([0-9A-F-]*\)) .*/\2/p' | head -1)
+# KURA_SIMULATOR picks a simulator by id, so runs from two checkouts don't uninstall each other's app.
+device=${KURA_SIMULATOR:-$(xcrun simctl list devices available | sed -n 's/^ *\(iPhone[^(]*\) (\([0-9A-F-]*\)) .*/\2/p' | head -1)}
 [[ -n $device ]] || { echo "error: no iPhone simulator is installed" >&2; exit 1; }
 booted_here=0
 if ! xcrun simctl list devices | grep "$device" | grep -q Booted; then

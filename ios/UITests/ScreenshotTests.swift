@@ -37,6 +37,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 10), "no Grid picker")
         if !grid.isHittable { app.swipeUp() }
         grid.tap()
+        let option = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        if !option.waitForExistence(timeout: 3) { grid.tap() }
         tap(title)
         settle()
         tap("Done")
@@ -114,6 +116,9 @@ final class ScreenshotTests: XCTestCase {
         tap("Edit")
         settle(2)
         shot("ios-image-editor")
+        app.swipeUp()
+        settle()
+        shot("ios-image-editor-scrolled")
         tap("Done")
         settle()
 

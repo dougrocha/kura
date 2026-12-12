@@ -246,10 +246,6 @@ final class LibraryModel {
         return nil
     }
 
-    func removeText(_ image: KuraImage) async -> EditFailure? {
-        await setCaption(image, to: "")
-    }
-
     private func edit(_ operation: (KuraClient) async throws -> KuraImage) async -> EditFailure? {
         guard let client else { return .unavailable("Kura isn't connected.") }
         do {
