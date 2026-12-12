@@ -340,7 +340,7 @@ private struct TightListTop: NSViewRepresentable {
         let view = NSView()
         DispatchQueue.main.async {
             guard let table = Self.table(near: view) else { return }
-            table.enclosingScrollView?.additionalSafeAreaInsets.top = -10
+            table.enclosingScrollView?.additionalSafeAreaInsets.top = -4
         }
         return view
     }
