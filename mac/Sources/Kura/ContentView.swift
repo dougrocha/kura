@@ -126,15 +126,6 @@ struct ContentView: View {
                 .help("Add images (⌘O). You can also drop or paste them.")
                 .disabled(library.client == nil)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await library.copy() }
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-                .help("Copy the image (⌘C). Return copies and hides Kura.")
-                .disabled(library.selected == nil)
-            }
         }
     }
 

@@ -94,16 +94,16 @@ private struct SidebarStatus: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
-        HStack(spacing: 8) {
-            AppIconImage(size: 28)
+        Label {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Kura")
                 if let problem = library.serverProblem {
                     Text(problem).font(.caption).foregroundStyle(.secondary)
                 }
             }
+        } icon: {
+            AppIconImage(size: 28).frame(width: SettingsIcon.side, height: SettingsIcon.side)
         }
-        .padding(.vertical, 2)
     }
 }
 
