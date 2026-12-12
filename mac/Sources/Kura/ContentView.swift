@@ -19,13 +19,23 @@ struct ContentView: View {
                 let image = library.image(in: ids)
                 Button("Copy") { Task { await library.copy(image) } }
                 Divider()
-                Button("Rename") {
-                    library.selection = image?.id
-                    library.requestRename()
+                Group {
+                    Button("Rename") {
+                        library.selection = image?.id
+                        library.requestRename()
+                    }
+                    Button("Add Tag") {
+                        library.selection = image?.id
+                        library.request(.addTag)
+                    }
+                    Button(image?.scanTitle ?? "Scan for Text") {
+                        library.selection = image?.id
+                        library.request(.scan)
+                    }
+                    Divider()
+                    Button("Delete…", role: .destructive) { deleting = image }
                 }
                 .disabled(image == nil)
-                Button("Delete…", role: .destructive) { deleting = image }
-                    .disabled(image == nil)
             } primaryAction: { ids in
                 Task { await library.pick(library.image(in: ids)) }
             }
@@ -69,12 +79,15 @@ struct ContentView: View {
                 } else if !library.cantOpen && !library.isOpening {
                     if library.images.isEmpty {
                         ContentUnavailableView {
-                            Text("No Images Yet")
+                            Label("No Images Yet", systemImage: "photo.on.rectangle")
+                        } description: {
+                            Text("Drop, paste or choose images to add them.")
                         } actions: {
                             Button("Add Images…") { choosingFiles = true }
+                                .buttonStyle(.borderedProminent)
                         }
                     } else {
-                        Text("No Image Selected").foregroundStyle(.secondary)
+                        ContentUnavailableView("No Image Selected", systemImage: "photo")
                     }
                 }
             }

@@ -17,6 +17,7 @@ struct LibraryView: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        @Bindable var library = library
         let masonry = masonry(layout)
         return NavigationStack {
             ScrollView {
@@ -61,14 +62,30 @@ struct LibraryView: View {
                 }
             }
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
-            .safeAreaBar(edge: .bottom, spacing: 8) { bottomBar }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: library.searchText) {
                 step = 0
                 position.scrollTo(y: 0)
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("Kura")
+            .navigationSubtitle(subtitle)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
+                        Label("Add Images", systemImage: "plus")
+                    }
+                    .disabled(library.client == nil)
+                }
+                ToolbarItem(placement: .bottomBar) {
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                }
+                ToolbarSpacer(.fixed, placement: .bottomBar)
+                DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            }
+            .searchable(text: $library.searchText, prompt: "Search")
+            .searchFocused($searchFocused)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
             .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
                 ImageEditor(hash: edited.id)
             }
@@ -86,7 +103,6 @@ struct LibraryView: View {
 
     private static let margin: CGFloat = 8
     private static let step: CGFloat = 100
-    nonisolated static let barHeight: CGFloat = 48
 
     private func ratio(_ image: KuraImage) -> CGFloat { ratios[image.hash] ?? 1 }
 
@@ -110,64 +126,11 @@ struct LibraryView: View {
         position.scrollTo(y: target)
     }
 
-    private var bottomBar: some View {
-        @Bindable var library = library
-        return GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                Button { showingSettings = true } label: {
-                    Image(systemName: "gearshape").barIcon()
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Settings")
-
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search", text: $library.searchText)
-                        .focused($searchFocused)
-                        .focusEffectDisabled()
-                        .submitLabel(.search)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if !library.searchText.isEmpty {
-                        Button { library.searchText = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Search")
-                    }
-                }
-                .font(.body)
-                .padding(.horizontal, 16)
-                .frame(height: Self.barHeight)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .onTapGesture { searchFocused = true }
-
-                PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
-                    Image(systemName: "plus").barIcon()
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .disabled(library.client == nil)
-                .accessibilityLabel("Add")
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 4)
-        .background { Self.barFade }
-    }
-
-    private static var barFade: some View {
-        LinearGradient(
-            stops: [
-                .init(color: Color(.systemBackground).opacity(0), location: 0),
-                .init(color: Color(.systemBackground).opacity(0.9), location: 0.5),
-                .init(color: Color(.systemBackground), location: 1),
-            ],
-            startPoint: .top, endPoint: .bottom)
-        .padding(.top, -28)
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(false)
+    private var subtitle: String {
+        if library.isOpening || library.cantOpen { return "" }
+        let total = library.images.count
+        let shown = library.visibleImages.count
+        return library.searchText.isEmpty ? "\(total.formatted()) images" : "\(shown.formatted()) of \(total.formatted())"
     }
 
     @ViewBuilder private var status: some View {
@@ -187,7 +150,7 @@ struct LibraryView: View {
             ContentUnavailableView {
                 Text("No Images Yet")
             } description: {
-                Text("Tap + or share images to Kura.")
+                Text("Tap + to add images, or share them to Kura from another app.")
             }
         }
     }
@@ -227,15 +190,6 @@ enum GridLayout: String, CaseIterable, Identifiable {
 
 private final class ScrollOffset {
     var offset: CGFloat = 0
-}
-
-private extension Image {
-    func barIcon() -> some View {
-        font(.title3)
-            .foregroundStyle(.tint)
-            .frame(width: LibraryView.barHeight, height: LibraryView.barHeight)
-            .contentShape(.circle)
-    }
 }
 
 private struct Masonry {
