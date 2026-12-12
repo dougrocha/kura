@@ -35,15 +35,34 @@ final class DevicesModel {
     private(set) var error: String?
     private(set) var joined: String?
     @ObservationIgnored private var known: Set<String>?
+    @ObservationIgnored private var rows: [DeviceRow] = []
     private let refreshes: Bool
+    private let labels: DeviceLabels
 
     init(control: SyncControl, thisDevice: ThisDevice? = nil, devices: [DeviceRow] = [], nearby: [NearbyDevice] = [],
-         refreshes: Bool = true) {
+         refreshes: Bool = true, labels: DeviceLabels = DeviceLabels()) {
         self.control = control
         self.refreshes = refreshes
+        self.labels = labels
         self.thisDevice = thisDevice
-        self.devices = devices
         self.nearby = nearby
+        rows = devices
+        self.devices = labelled(devices)
+    }
+
+    /// Saves this device's name and icon for a paired device, or clears them when the label is empty.
+    func setLabel(_ label: DeviceLabel, for fingerprint: String) {
+        labels.set(label, for: fingerprint)
+        devices = labelled(rows)
+    }
+
+    private func labelled(_ rows: [DeviceRow]) -> [DeviceRow] {
+        let all = labels.all
+        return rows.map { row in
+            var row = row
+            row.label = all[row.fingerprint] ?? DeviceLabel()
+            return row
+        }
     }
 
     func keepRefreshing() async {
@@ -102,6 +121,7 @@ final class DevicesModel {
     func remove(_ device: DeviceRow) async {
         do {
             try await control.remove(device.fingerprint)
+            labels.remove(device.fingerprint)
         } catch {
             self.error = error.localizedDescription
         }
@@ -113,9 +133,10 @@ final class DevicesModel {
         await paired(address, at: address)
     }
 
-    func pair(_ address: String, code: String) async throws {
+    func pair(_ address: String, code: String, label: DeviceLabel = DeviceLabel()) async throws {
         let target = codeAddress(for: address)
-        _ = try await control.pair(address: target, code: code.filter(\.isNumber))
+        let them = try await control.pair(address: target, code: code.filter(\.isNumber))
+        if !label.isEmpty { labels.set(label, for: them.fingerprint) }
         await paired(address, at: target)
     }
 
@@ -136,7 +157,7 @@ final class DevicesModel {
         let before = Set(devices.map(\.fingerprint))
         await refresh()
         if joined == nil, let new = devices.first(where: { !before.contains($0.fingerprint) }) {
-            joined = "Paired with \(new.name)"
+            joined = "Paired with \(new.title)"
         }
     }
 
@@ -154,7 +175,8 @@ final class DevicesModel {
             if !new.isEmpty { joined = "Now syncing with \(new.formatted(.list(type: .and)))" }
         }
         known = Set(rows.map(\.fingerprint))
-        devices = rows
+        self.rows = rows
+        devices = labelled(rows)
     }
 
     nonisolated static func joined(_ rows: [DeviceRow], since known: Set<String>) -> [DeviceRow] {
@@ -163,7 +185,7 @@ final class DevicesModel {
 }
 
 extension DeviceRow {
-    var symbol: String { Self.symbol(for: name) }
+    var symbol: String { label.icon ?? Self.symbol(for: name) }
 
     static func symbol(for name: String) -> String {
         let name = name.lowercased()
@@ -173,7 +195,7 @@ extension DeviceRow {
         return "desktopcomputer"
     }
 
-    var isPhone: Bool { symbol == "iphone" }
+    var isPhone: Bool { Self.symbol(for: name) == "iphone" }
 
     var state: DeviceState {
         guard isSyncing else { return .unpaired }
@@ -279,7 +301,7 @@ enum DeviceWords {
     }
 
     static func removeTitle(_ device: DeviceRow?) -> String {
-        "Remove \(device?.name ?? "Device")?"
+        "Remove \(device?.title ?? "Device")?"
     }
 }
 
@@ -383,7 +405,7 @@ struct DeviceLine<Accessory: View>: View {
 
     private func titles(_ status: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(device.name).font(.headline).lineLimit(1)
+            Text(device.title).font(.headline).lineLimit(1)
             Text(status)
                 .font(.subheadline)
                 .foregroundStyle(device.state.tone.text)

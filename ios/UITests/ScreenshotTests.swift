@@ -118,10 +118,40 @@ final class ScreenshotTests: XCTestCase {
         app.swipeDown()
         tap("Add Device")
         settle(1)
-        // A fresh simulator's keyboard first shows a swipe-typing tip over the page.
-        let tip = app.buttons["Continue"]
-        if tip.exists { tip.tap(); settle() }
         shot("ios-add-device")
+        tap("Enter Code")
+        settle(1)
+        shot("ios-add-device-code")
+    }
+
+    /// A name given on this iPhone replaces the device's own in the list, and clearing it brings the own name back.
+    func testRenameDevice() {
+        tap("Settings")
+        let studio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Studio Mac")).firstMatch
+        XCTAssertTrue(studio.waitForExistence(timeout: 10), "the sample devices didn't show")
+        studio.tap()
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "the device page has no name field")
+        name.tap()
+        name.typeText("Render Box\n")
+        back(from: "Render Box")
+        let renamed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Render Box")).firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5), "the list still shows the device's own name")
+
+        renamed.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Render Box".count) + "\n")
+        back(from: "Studio Mac")
+        XCTAssertTrue(studio.waitForExistence(timeout: 5), "clearing the name didn't bring back the device's own")
+    }
+
+    /// Goes back from the page titled `title`. The library's bar sits under the Settings sheet, so match the page's own.
+    private func back(from title: String) {
+        let bar = app.navigationBars[title]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the page isn't titled \(title)")
+        bar.buttons.element(boundBy: 0).tap()
+        settle(0.8)
     }
 
     /// Opened by KURA_OPEN_IMAGE rather than from the touch-and-hold menu: XCTest waits 60 s before every action while

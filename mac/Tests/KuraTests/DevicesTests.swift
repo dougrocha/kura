@@ -147,4 +147,25 @@ struct DeviceActionTests {
         #expect(try row(#""last_error":"x","problem":"diverged","#).state.tone == .red)
         #expect(try row("").state.action == nil)
     }
+
+    @MainActor @Test func aNameAndIconGivenHereReplaceTheDevicesOwnUntilCleared() throws {
+        let defaults = try #require(UserDefaults(suiteName: "DevicesTests.labels"))
+        defaults.removePersistentDomain(forName: "DevicesTests.labels")
+        let row = try KuraClient.decoder.decode(
+            DeviceRow.self, from: Data(
+            #"{"name":"Studio Mac","fingerprint":"f1","short":"f1","address":null,"last_synced":null,"last_error":null,"trust":["code"]}"#.utf8))
+        let model = DevicesModel(
+            control: SyncControl(address: "/nonexistent"), devices: [row], refreshes: false, labels: DeviceLabels(defaults: defaults))
+        #expect(model.devices[0].title == "Studio Mac" && model.devices[0].symbol == "laptopcomputer")
+
+        model.setLabel(DeviceLabel(name: "  Render Box ", icon: DeviceIcon.server.symbol), for: "f1")
+        #expect(model.devices[0].title == "Render Box" && model.devices[0].symbol == "server.rack")
+        let reopened = DevicesModel(
+            control: SyncControl(address: "/nonexistent"), devices: [row], refreshes: false, labels: DeviceLabels(defaults: defaults))
+        #expect(reopened.devices[0].title == "Render Box", "the label didn't survive a relaunch")
+
+        model.setLabel(DeviceLabel(name: "   "), for: "f1")
+        #expect(model.devices[0].title == "Studio Mac" && model.devices[0].symbol == "laptopcomputer")
+        #expect(DeviceLabels(defaults: defaults).all.isEmpty, "an empty label should be removed, not stored")
+    }
 }

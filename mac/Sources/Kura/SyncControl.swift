@@ -106,8 +106,16 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let lastError: String?
     let problem: Problem?
     let trust: [Trust]
+    /// This device's own name and icon for it, if any. Not from the server.
+    var label = DeviceLabel()
+
+    private enum CodingKeys: String, CodingKey {
+        case name, fingerprint, short, address, lastSynced, lastError, problem, trust
+    }
 
     var id: String { fingerprint }
+    /// The name to show: the one given here, or the device's own.
+    var title: String { label.name ?? name }
     var viaTailscale: Bool { trust.contains(.tailnet) }
     var viaCode: Bool { trust.contains(.code) }
     var isSyncing: Bool { !trust.isEmpty }
