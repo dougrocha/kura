@@ -154,7 +154,7 @@ enum TailscaleWords {
 
 enum Tailnet {
     static func current() -> String? {
-        address(in: interfaceAddresses())
+        SampleDevices.enabled ? nil : address(in: interfaceAddresses())
     }
 
     /// Carriers hand out the same range on cellular (pdp_ip), so the interface matters, not just the address.

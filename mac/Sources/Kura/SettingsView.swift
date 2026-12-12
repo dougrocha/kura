@@ -3,14 +3,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
-    @State private var pane: Pane?
+    @State private var pane: Pane? = .kura
     @State private var needingAction = 0
-    private let sample: KuraConfig?
-
-    init(pane: Pane = .kura, config: KuraConfig? = nil) {
-        _pane = State(initialValue: pane)
-        sample = config
-    }
 
     enum Pane: CaseIterable, Identifiable {
         case kura, devices, keyboard
@@ -68,11 +62,12 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await library.refreshConfig() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showPane)) { pane = $0.object as? Pane }
     }
 
     @ViewBuilder private func detail(for pane: Pane) -> some View {
         switch pane {
-        case .kura: KuraDetail(config: sample)
+        case .kura: KuraDetail()
         case .devices: DevicesDetail()
         case .keyboard: KeyboardPane()
         }
@@ -116,13 +111,12 @@ extension LibraryModel {
 
 struct KuraDetail: View {
     @Environment(LibraryModel.self) private var library
-    var config: KuraConfig?
 
     var body: some View {
         if let address = library.controlAddress {
-            KuraPane(model: DevicesModel(control: SyncControl(address: address)), config: config).id(address)
+            KuraPane(model: DevicesModel.forApp(control: SyncControl(address: address))).id(address)
         } else {
-            KuraPane(model: nil, config: config)
+            KuraPane(model: nil)
         }
     }
 }
@@ -133,20 +127,16 @@ struct KuraPane: View {
     @State private var restarting = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
-    private let sample: KuraConfig?
-    private let polling: Bool
 
-    init(model: DevicesModel?, config: KuraConfig? = nil, polling: Bool = true) {
+    init(model: DevicesModel?) {
         _model = State(initialValue: model)
-        sample = config
-        self.polling = polling
     }
 
     nonisolated static let hasUpdates = Bundle.main.infoDictionary?["CFBundleVersion"] != nil
 
     var body: some View {
         Form {
-            if let config = sample ?? library.config {
+            if let config = library.config {
                 Section {
                     SettingRow("Location", libraryLine(config)) {
                         Menu("Show in Finder") {
@@ -178,7 +168,7 @@ struct KuraPane: View {
                 SectionTitle("Appearance")
             }
 
-            if let config = sample ?? library.config, Self.hasUpdates { UpdateCard(config: config) }
+            if let config = library.config, Self.hasUpdates { UpdateCard(config: config) }
 
             ConfigErrorSection()
 
@@ -204,13 +194,7 @@ struct KuraPane: View {
         } message: {
             Text("Syncing pauses for a moment.")
         }
-        .task {
-            guard polling, let model else { return }
-            while !Task.isCancelled {
-                await model.refresh()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
+        .task { await model?.keepRefreshing() }
     }
 
     private func running(now: Date) -> String {

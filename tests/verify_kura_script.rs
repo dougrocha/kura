@@ -59,8 +59,14 @@ impl Run {
             fs::set_permissions(&rex, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let path = format!("{}:{}", fake.path().display(), std::env::var("PATH").unwrap_or_default());
-        let output =
-            Command::new("bash").arg(kv_sh()).args(args).env("KV_RUN", &self.id).env("PATH", path).output().unwrap();
+        let output = Command::new("bash")
+            .arg(kv_sh())
+            .args(args)
+            .env("KV_RUN", &self.id)
+            .env("KV_TYPE_TRIES", "1")
+            .env("PATH", path)
+            .output()
+            .unwrap();
         (output, fs::read_to_string(&log).unwrap_or_default())
     }
 

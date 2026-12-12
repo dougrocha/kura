@@ -18,7 +18,6 @@
 		497819307542602BD6567900 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B61A33538951D56F5A76F56 /* AddDeviceView.swift */; };
 		57884EC12CE350CDB7F179B9 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1010F83D3DA1A01D7134A40F /* ShareInbox.swift */; };
 		C03915D2F4E80BC371D4C609 /* InboxImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F699773323D970512FEDD33 /* InboxImport.swift */; };
-		F8BD1810FC1558381ED1C45C /* SampleDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACC8B7BF9DF0C0B2E776A8EE /* SampleDevices.swift */; };
 		0754CD1A6AACC4DB96CB9562 /* KuraClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0707B3B970F9427DEB694C06 /* KuraClient.swift */; };
 		5D112224EBC7DC66928F6098 /* NewImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C919FEEB99201F431CF40FDD /* NewImage.swift */; };
 		DF26A73E6781C3409AE8B10D /* VideoGIF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB6C97364C8BA9CC962005C /* VideoGIF.swift */; };
@@ -37,6 +36,7 @@
 		41E470B347EA14E51E212DE7 /* CopyBurst.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE2B389B8E9FE9AA99DB199 /* CopyBurst.swift */; };
 		D6A8808B5B8824B728672FF9 /* Notice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C3189C335D726A080F83EB5 /* Notice.swift */; };
 		28EB96F8644E1B07F62369FC /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 043ACC357A38966D57449A6D /* Appearance.swift */; };
+		43FB55AEAABAC30412686DF3 /* SampleDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6FBA635B2F3AB21ECCFB71A /* SampleDevices.swift */; };
 		08DA985C1E88615F32CF3F4B /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1010F83D3DA1A01D7134A40F /* ShareInbox.swift */; };
 		6D483C54DFB31ACBCFDD8FBF /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 043ACC357A38966D57449A6D /* Appearance.swift */; };
 		7CB64DAC08895E4CC1ABD95F /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D6AB3D9DF38B65B80036F05 /* ShareViewController.swift */; };
@@ -88,7 +88,6 @@
 		4B61A33538951D56F5A76F56 /* AddDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDeviceView.swift; sourceTree = "<group>"; };
 		1010F83D3DA1A01D7134A40F /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareInbox.swift; sourceTree = "<group>"; };
 		6F699773323D970512FEDD33 /* InboxImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxImport.swift; sourceTree = "<group>"; };
-		ACC8B7BF9DF0C0B2E776A8EE /* SampleDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleDevices.swift; sourceTree = "<group>"; };
 		0707B3B970F9427DEB694C06 /* KuraClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KuraClient.swift; sourceTree = "<group>"; };
 		C919FEEB99201F431CF40FDD /* NewImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewImage.swift; sourceTree = "<group>"; };
 		6CB6C97364C8BA9CC962005C /* VideoGIF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoGIF.swift; sourceTree = "<group>"; };
@@ -107,6 +106,7 @@
 		5EE2B389B8E9FE9AA99DB199 /* CopyBurst.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyBurst.swift; sourceTree = "<group>"; };
 		3C3189C335D726A080F83EB5 /* Notice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notice.swift; sourceTree = "<group>"; };
 		043ACC357A38966D57449A6D /* Appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
+		B6FBA635B2F3AB21ECCFB71A /* SampleDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleDevices.swift; sourceTree = "<group>"; };
 		1D6AB3D9DF38B65B80036F05 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		DA234DCBB61A997A369B552E /* ScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTests.swift; sourceTree = "<group>"; };
 		EA22F8C4AB43D8366FA86FBF /* KuraUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KuraUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -174,7 +174,6 @@
 				4B61A33538951D56F5A76F56,
 				1010F83D3DA1A01D7134A40F,
 				6F699773323D970512FEDD33,
-				ACC8B7BF9DF0C0B2E776A8EE,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -218,6 +217,7 @@
 				5EE2B389B8E9FE9AA99DB199,
 				3C3189C335D726A080F83EB5,
 				043ACC357A38966D57449A6D,
+				B6FBA635B2F3AB21ECCFB71A,
 			);
 			name = "Shared with the Mac";
 			path = ../mac/Sources/Kura;
@@ -386,7 +386,6 @@
 				497819307542602BD6567900,
 				57884EC12CE350CDB7F179B9,
 				C03915D2F4E80BC371D4C609,
-				F8BD1810FC1558381ED1C45C,
 				0754CD1A6AACC4DB96CB9562,
 				5D112224EBC7DC66928F6098,
 				DF26A73E6781C3409AE8B10D,
@@ -405,6 +404,7 @@
 				41E470B347EA14E51E212DE7,
 				D6A8808B5B8824B728672FF9,
 				28EB96F8644E1B07F62369FC,
+				43FB55AEAABAC30412686DF3,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -488,6 +488,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				KURA_APP_GROUP = "group.$(KURA_APP_ID)";
+				KURA_APP_ID = com.dougrocha.kura.phone;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -542,6 +544,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				KURA_APP_GROUP = "group.$(KURA_APP_ID)";
+				KURA_APP_ID = com.dougrocha.kura.phone;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -565,7 +569,6 @@
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_PREVIEWS = NO;
 				INFOPLIST_FILE = Info.plist;
-				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -579,7 +582,7 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KURA_APP_ID)";
 				PRODUCT_NAME = Kura;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -603,7 +606,6 @@
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_PREVIEWS = NO;
 				INFOPLIST_FILE = Info.plist;
-				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -617,7 +619,7 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KURA_APP_ID)";
 				PRODUCT_NAME = Kura;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -638,14 +640,13 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
-				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KURA_APP_ID).share";
 				PRODUCT_NAME = ShareExtension;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -666,14 +667,13 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
-				KURA_APP_GROUP = group.com.dougrocha.kura.phone;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone.share;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KURA_APP_ID).share";
 				PRODUCT_NAME = ShareExtension;
 				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -697,7 +697,7 @@
 					"@loader_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KURA_APP_ID).uitests";
 				PRODUCT_NAME = KuraUITests;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -721,7 +721,7 @@
 					"@loader_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.dougrocha.kura.phone.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(KURA_APP_ID).uitests";
 				PRODUCT_NAME = KuraUITests;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

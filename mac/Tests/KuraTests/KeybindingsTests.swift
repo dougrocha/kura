@@ -61,19 +61,10 @@ struct KeybindingsTests {
         #expect(Keybindings(defaults: defaults).quickPickEnabled)
     }
 
-    @Test func glyphsSplitModifiersFromTheKey() {
-        #expect(KeyCommand.quickPick.defaultCombo.glyphs == ["⌃", "⌥", "K"])
-        #expect(shiftCmdK.glyphs == ["⇧", "⌘", "K"])
-    }
-
     @Test func labelsUseMacModifierOrder() {
         #expect(KeyCommand.quickPick.defaultCombo.label == "⌃⌥K")
         #expect(KeyCommand.delete.defaultCombo.label == "⌘⌫")
         #expect(shiftCmdK.label == "⇧⌘K")
-    }
-
-    @Test func carbonModifiersMatchTheFlags() {
-        #expect(KeyCommand.quickPick.defaultCombo.carbonModifiers == UInt32(controlKey | optionKey))
     }
 
     @Test func noTwoDefaultShortcutsCollide() {

@@ -27,6 +27,9 @@ final class ServerProcess {
         var arguments = ["serve", "--bind", "127.0.0.1:0", "--exit-with-stdin", "--config-api"]
         if let library { arguments += ["--library", library] }
         if sync { arguments.append("--sync") }
+        if sync, let bind = ProcessInfo.processInfo.environment["KURA_SYNC_BIND"], !bind.isEmpty {
+            arguments += ["--sync-bind", bind]
+        }
 
         let process = Process()
         let stdin = Pipe()

@@ -511,15 +511,13 @@ struct DevicesPane: View {
     @State private var model: DevicesModel
     @State private var removing: DeviceRow?
     @State private var adding: AddRequest?
-    private let polling: Bool
 
-    init(model: DevicesModel, polling: Bool = true) {
+    init(model: DevicesModel) {
         _model = State(initialValue: model)
-        self.polling = polling
     }
 
     init(control: SyncControl) {
-        self.init(model: DevicesModel(control: control))
+        self.init(model: DevicesModel.forApp(control: control))
     }
 
     var body: some View {
@@ -563,13 +561,7 @@ struct DevicesPane: View {
         .formStyle(.grouped)
         .buttonStyle(.bordered)
         .joinedNotice(model)
-        .task {
-            guard polling else { return }
-            while !Task.isCancelled {
-                await model.refresh()
-                try? await Task.sleep(for: .seconds(5))
-            }
-        }
+        .task { await model.keepRefreshing() }
         .sheet(item: $adding) { PairingCodeSheet(model: model, enterCodeFor: $0.name) }
         .removeConfirmation($removing, model: model)
     }

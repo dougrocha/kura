@@ -87,14 +87,12 @@ struct DetailPills: View {
     @State private var draft = ""
     @State private var failure: String?
     @State private var copied = false
-    @Environment(\.copyBurstFrozenAt) private var frozen
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 8) {
             FlowLayout(spacing: 8, centered: true) {
-                let showsCopied = copied || frozen != nil
-                ActionPill(showsCopied ? "Copied" : "Copy", systemImage: showsCopied ? "checkmark" : "doc.on.doc", prominent: true, iconOnly: true) {
+                ActionPill(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc", prominent: true, iconOnly: true) {
                     Task {
                         await library.copy(image)
                         withAnimation(.snappy(duration: 0.2)) { copied = true }

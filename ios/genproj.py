@@ -2,11 +2,9 @@ import hashlib, os, plistlib
 here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "Kura.xcodeproj", "project.pbxproj")
 app_id = os.environ.get("KURA_BUNDLE_ID", "com.dougrocha.kura.phone")
-ext_id = app_id + ".share"
-group_id = "group." + app_id
 def oid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
-ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "ImageEditor", "AddDeviceView", "ShareInbox", "InboxImport", "SampleDevices"]
-shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "AppIconImage", "LibraryCache", "AnimatedImage", "CopyBurst", "Notice", "Appearance"]
+ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "ImageEditor", "AddDeviceView", "ShareInbox", "InboxImport"]
+shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesPane","ServerPane","TailscaleCard", "AppIconImage", "LibraryCache", "AnimatedImage", "CopyBurst", "Notice", "Appearance", "SampleDevices"]
 files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
 ext_files = [("ios","ShareInbox"), ("shared","Appearance"), ("share","ShareViewController")]
 ui_files = ["ScreenshotTests"]
@@ -17,7 +15,7 @@ for folder, listed, name in (("Sources", ios, "ios"), ("ShareExtension", ["Share
                          "Add or remove the file in genproj.py; Xcode edits to the project are overwritten by ios/build.sh.")
 def write_plist(path, data):
     with open(path, "wb") as f: plistlib.dump(data, f)
-entitlements = {"com.apple.security.application-groups": [group_id]}
+entitlements = {"com.apple.security.application-groups": ["$(KURA_APP_GROUP)"]}
 os.makedirs(os.path.join(here, "ShareExtension"), exist_ok=True)
 write_plist(os.path.join(here, "Kura.entitlements"), entitlements)
 write_plist(os.path.join(here, "ShareExtension", "ShareExtension.entitlements"), entitlements)
@@ -232,6 +230,8 @@ proj_common = {
  "ALWAYS_SEARCH_USER_PATHS":"NO","CLANG_ENABLE_MODULES":"YES","ENABLE_USER_SCRIPT_SANDBOXING":"NO",
  "IPHONEOS_DEPLOYMENT_TARGET":"26.0","SDKROOT":"iphoneos","SWIFT_VERSION":"6.0","ENABLE_STRICT_OBJC_MSGSEND":"YES",
  "GCC_C_LANGUAGE_STANDARD":"gnu17","CLANG_CXX_LANGUAGE_STANDARD":"\"gnu++20\"",
+ # One setting names the app, its extension, tests and group, so a build can pass KURA_APP_ID to install beside the real app.
+ "KURA_APP_ID":app_id,"KURA_APP_GROUP":"\"group.$(KURA_APP_ID)\"",
 }
 def conf(key, name, settings):
     body = "".join(f"\t\t\t\t{k} = {v};\n" for k,v in sorted(settings.items()))
@@ -239,8 +239,8 @@ def conf(key, name, settings):
 conf('pdebug','Debug',{**proj_common,"DEBUG_INFORMATION_FORMAT":"dwarf","SWIFT_OPTIMIZATION_LEVEL":"\"-Onone\"","SWIFT_ACTIVE_COMPILATION_CONDITIONS":"\"DEBUG $(inherited)\"","GCC_OPTIMIZATION_LEVEL":"0","ENABLE_TESTABILITY":"YES"})
 conf('prelease','Release',{**proj_common,"DEBUG_INFORMATION_FORMAT":"\"dwarf-with-dsym\"","SWIFT_COMPILATION_MODE":"wholemodule","VALIDATE_PRODUCT":"YES"})
 tgt = {
- "PRODUCT_NAME":"Kura","PRODUCT_BUNDLE_IDENTIFIER":app_id,
- "KURA_APP_GROUP":group_id,"CODE_SIGN_ENTITLEMENTS":"Kura.entitlements",
+ "PRODUCT_NAME":"Kura","PRODUCT_BUNDLE_IDENTIFIER":"\"$(KURA_APP_ID)\"",
+ "CODE_SIGN_ENTITLEMENTS":"Kura.entitlements",
  "INFOPLIST_FILE":"Info.plist","MARKETING_VERSION":"0.1.0","CURRENT_PROJECT_VERSION":"1",
  "CODE_SIGN_STYLE":"Automatic","TARGETED_DEVICE_FAMILY":"1","SUPPORTED_PLATFORMS":"\"iphoneos iphonesimulator\"",
  "ASSETCATALOG_COMPILER_APPICON_NAME":"AppIcon",
@@ -257,7 +257,7 @@ tgt = {
 conf('tdebug','Debug',tgt)
 conf('trelease','Release',tgt)
 ext = {
- "PRODUCT_NAME":"ShareExtension","PRODUCT_BUNDLE_IDENTIFIER":ext_id,"KURA_APP_GROUP":group_id,
+ "PRODUCT_NAME":"ShareExtension","PRODUCT_BUNDLE_IDENTIFIER":"\"$(KURA_APP_ID).share\"",
  "INFOPLIST_FILE":"ShareExtension/Info.plist","CODE_SIGN_ENTITLEMENTS":"ShareExtension/ShareExtension.entitlements",
  "MARKETING_VERSION":"0.1.0","CURRENT_PROJECT_VERSION":"1","CODE_SIGN_STYLE":"Automatic",
  "TARGETED_DEVICE_FAMILY":"1","SUPPORTED_PLATFORMS":"\"iphoneos iphonesimulator\"","SKIP_INSTALL":"YES",
@@ -269,7 +269,7 @@ ext = {
 conf('xdebug','Debug',ext)
 conf('xrelease','Release',ext)
 ui = {
- "PRODUCT_NAME":"KuraUITests","PRODUCT_BUNDLE_IDENTIFIER":app_id + ".uitests","GENERATE_INFOPLIST_FILE":"YES",
+ "PRODUCT_NAME":"KuraUITests","PRODUCT_BUNDLE_IDENTIFIER":"\"$(KURA_APP_ID).uitests\"","GENERATE_INFOPLIST_FILE":"YES",
  "TEST_TARGET_NAME":"Kura","CODE_SIGN_STYLE":"Automatic","TARGETED_DEVICE_FAMILY":"1",
  "SUPPORTED_PLATFORMS":"\"iphoneos iphonesimulator\"","\"EXCLUDED_ARCHS[sdk=iphonesimulator*]\"":"x86_64",
  "SUPPORTS_MACCATALYST":"NO","SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD":"NO","SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD":"NO",

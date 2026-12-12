@@ -9,11 +9,6 @@ struct KeyboardPane: View {
     @State private var conflict: (command: KeyCommand, combo: KeyCombo, other: KeyCommand)?
     @State private var reserved: KeyCombo?
 
-    init(recording: KeyCommand? = nil) {
-        _recording = State(initialValue: recording)
-    }
-
-
     var body: some View {
         Form {
             Section {

@@ -124,3 +124,15 @@ async fn files_are_cacheable_and_resumable() {
     assert_eq!(beyond.status, StatusCode::RANGE_NOT_SATISFIABLE);
     assert_eq!(beyond.headers[header::CONTENT_RANGE], format!("bytes */{len}"));
 }
+
+#[tokio::test]
+async fn the_change_feed_sends_bytes_as_soon_as_it_opens() {
+    let (app, _tmp) = app().await;
+    let request = Request::builder().uri("/events").body(Body::empty()).unwrap();
+    let mut body = app.oneshot(request).await.unwrap().into_body();
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert!(
+        first.starts_with(b": open"),
+        "the first bytes should be the opening comment, not a keep-alive 15 s later: {first:?}"
+    );
+}

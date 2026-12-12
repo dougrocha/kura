@@ -91,6 +91,10 @@ test *args:
 mac-test:
     swift test --package-path mac
 
+# Screenshots of the real Mac and iPhone apps, light and dark, on sample data, e.g. `just screens /tmp/shots mac`
+screens out only="all":
+    scripts/screens.sh '{{out}}' {{only}}
+
 # Formatting and clippy
 lint:
     cargo fmt --all --check >/dev/null || echo "fmt: some files are unformatted; run: just fmt"
