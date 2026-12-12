@@ -114,8 +114,11 @@ struct AddDeviceView: View {
             // Large text needs the room: keep a usable camera and let the words scroll below it.
             ScrollView {
                 VStack(spacing: 12) {
-                    // A message inside a clipped camera could be cut off, so it goes under it here.
-                    camera(showingStatus: false).frame(height: 260)
+                    // A message inside a clipped camera could be cut off, so it goes under it here. With nothing to
+                    // show in the camera, the message takes its place so its button is in reach without scrolling.
+                    if failure == nil, access == .ready || access == .ask || SampleDevices.enabled {
+                        camera(showingStatus: false).frame(height: 260)
+                    }
                     status
                     scanHint
                 }
@@ -326,6 +329,8 @@ struct DeviceLabelRow: View {
                 Image(systemName: icon?.symbol ?? automatic)
                     .foregroundStyle(.tint)
                     .frame(width: RowIcon.side)
+                    .frame(minHeight: 24)
+                    // At least 44 points each way, reaching into the row's own padding rather than adding height.
                     .contentShape(.rect.inset(by: -10))
             }
             .accessibilityLabel("Choose Device Icon")

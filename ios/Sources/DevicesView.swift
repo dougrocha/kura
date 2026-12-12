@@ -134,7 +134,7 @@ private struct DeviceDetail: View {
         List {
             Section {
                 // Automatic follows the device's own name, as the list does, whatever it's called here.
-                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: device.name),
+                DeviceLabelRow(name: editingName, icon: editingIcon, automatic: DeviceRow.symbol(for: device.name),
                                placeholder: device.name)
             } footer: {
                 Text("Only this iPhone uses this name and icon.")
@@ -167,18 +167,36 @@ private struct DeviceDetail: View {
         .navigationTitle(device.title)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
-        // Each edit saves only its own field over what's saved now, so a change made elsewhere isn't written back.
-        .onChange(of: name) { _, name in
-            let saved = device.label
-            if DeviceLabel(name: name).name != saved.name { model.setLabel(DeviceLabel(name: name, icon: saved.icon), for: initial.fingerprint) }
-        }
-        .onChange(of: icon) { _, icon in
-            let saved = device.label
-            if icon?.symbol != saved.icon { model.setLabel(DeviceLabel(name: saved.name, icon: icon?.symbol), for: initial.fingerprint) }
-        }
+        // A change saved elsewhere, such as by pairing again, shows here. Only typing or picking saves.
         .onChange(of: device.label) { _, saved in
             if DeviceLabel(name: name).name != saved.name { name = saved.name ?? "" }
             if icon?.symbol != saved.icon { icon = saved.icon.flatMap(DeviceIcon.init(rawValue:)) }
+        }
+    }
+
+    /// What's saved for this device now, read at the moment of an edit rather than from the last render.
+    private var saved: DeviceLabel {
+        model.devices.first { $0.id == initial.id }?.label ?? initial.label
+    }
+
+    // Each edit saves only its own field over what's saved, so a change made elsewhere isn't written back.
+    private var editingName: Binding<String> {
+        Binding {
+            name
+        } set: { new in
+            name = new
+            let current = saved
+            if DeviceLabel(name: new).name != current.name { model.setLabel(DeviceLabel(name: new, icon: current.icon), for: initial.fingerprint) }
+        }
+    }
+
+    private var editingIcon: Binding<DeviceIcon?> {
+        Binding {
+            icon
+        } set: { new in
+            icon = new
+            let current = saved
+            if new?.symbol != current.icon { model.setLabel(DeviceLabel(name: current.name, icon: new?.symbol), for: initial.fingerprint) }
         }
     }
 

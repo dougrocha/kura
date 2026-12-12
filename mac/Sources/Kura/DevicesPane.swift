@@ -136,7 +136,7 @@ final class DevicesModel {
     func pair(_ address: String, code: String, label: DeviceLabel = DeviceLabel()) async throws {
         let target = codeAddress(for: address)
         let them = try await control.pair(address: target, code: code.filter(\.isNumber))
-        if !label.isEmpty { labels.set(label, for: them.fingerprint) }
+        labels.merge(label, for: them.fingerprint)
         await paired(address, at: target)
     }
 

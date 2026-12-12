@@ -32,6 +32,14 @@ struct DeviceLabels {
         defaults.set(try? JSONEncoder().encode(labels), forKey: Self.key)
     }
 
+    /// Sets only the fields `label` has, keeping the rest: pairing again with just a name keeps the icon.
+    func merge(_ label: DeviceLabel, for fingerprint: String) {
+        var merged = all[fingerprint] ?? DeviceLabel()
+        if let name = label.name { merged.name = name }
+        if let icon = label.icon { merged.icon = icon }
+        set(merged, for: fingerprint)
+    }
+
     func remove(_ fingerprint: String) {
         set(DeviceLabel(), for: fingerprint)
     }
