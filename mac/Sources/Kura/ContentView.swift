@@ -163,16 +163,25 @@ struct ContentView: View {
 struct ImageRow: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     let image: KuraImage
     @State private var hovering = false
     @State private var hoverPlays = false
+
+    private var rowPlays: Bool {
+        switch playback {
+        case .always: true
+        case .selected: hoverPlays
+        case .never: false
+        }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             CopyPlaying(image) { copied in
                 AnimatedImage(
                     image, client: library.client, maxPixel: 128,
-                    playing: copied || (!reduceMotion && hoverPlays), fill: true, badgeInset: 3, compactBadge: true
+                    playing: copied || (!reduceMotion && rowPlays), fill: true, badgeInset: 3, compactBadge: true
                 ) {
                     Thumbnail(source: library.thumbnail(image, size: .grid), cornerRadius: 8)
                 }
@@ -254,6 +263,7 @@ struct PreviewImage: View {
 }
 
 struct ImageDetail: View {
+    @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
     @State private var duration: Double?
@@ -277,7 +287,7 @@ struct ImageDetail: View {
             Spacer(minLength: 0)
             AnimatedImage(
                 image, client: library.client, maxPixel: 1000, playing: true, badgeInset: 10, togglable: true,
-                loaded: { duration = $0.duration }
+                autoplay: playback != .never, loaded: { duration = $0.duration }
             ) {
                 PreviewImage(source: library.thumbnail(image, size: .preview))
             }

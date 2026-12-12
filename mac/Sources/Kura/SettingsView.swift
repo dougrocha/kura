@@ -132,6 +132,7 @@ struct KuraPane: View {
     @State private var model: DevicesModel?
     @State private var restarting = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system
+    @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     private let sample: KuraConfig?
     private let polling: Bool
 
@@ -163,6 +164,9 @@ struct KuraPane: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: appearance) { _, new in new.apply() }
+                Picker("Play GIFs", selection: $playback) {
+                    ForEach(GIFPlayback.allCases) { Text($0.title).tag($0) }
+                }
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     SettingRow("Sync Server", running(now: context.date)) {
                         Button("Restart…") { restarting = true }.buttonStyle(.borderless)

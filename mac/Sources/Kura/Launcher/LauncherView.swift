@@ -223,13 +223,17 @@ private struct LauncherRow: View {
 }
 
 private struct LauncherTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: LauncherItem
     let highlighted: Bool
 
+    static let gifBudget = 6 << 20
+
     var body: some View {
         VStack(spacing: LauncherMetrics.labelSpacing) {
-            Thumbnail(source: item.image, cornerRadius: 10)
+            picture
                 .aspectRatio(1, contentMode: .fit)
+                .clipShape(.rect(cornerRadius: 10))
                 .animatedBadge(item.animated, inset: 6)
                 .overlay {
                     RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
@@ -243,6 +247,18 @@ private struct LauncherTile: View {
                 .lineLimit(1)
                 .frame(height: LauncherMetrics.labelHeight)
                 .foregroundStyle(highlighted ? Color.accentColor : Color(nsColor: .secondaryLabelColor))
+        }
+    }
+
+    @ViewBuilder private var picture: some View {
+        if let gif = item.gif {
+            AnimatedImage(
+                gif.image, client: gif.client, maxPixel: 256, playing: !reduceMotion, fill: true, budget: Self.gifBudget
+            ) {
+                Thumbnail(source: item.image, cornerRadius: 10)
+            }
+        } else {
+            Thumbnail(source: item.image, cornerRadius: 10)
         }
     }
 }
