@@ -79,7 +79,9 @@ struct TailscaleSection: View {
             }
             #endif
         } footer: {
+            #if os(iOS)
             if case .on = reading { Text(TailscaleWords.caption) }
+            #endif
         }
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
