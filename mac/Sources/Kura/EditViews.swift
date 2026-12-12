@@ -20,6 +20,7 @@ struct NameField: View {
                         .padding(.horizontal, 24)
                         .hidden()
                         .frame(minWidth: 200, maxWidth: 320)
+                        .fixedSize(horizontal: true, vertical: false)
                         .overlay {
                             TextField("Name", text: $draft)
                                 .textFieldStyle(.plain)
