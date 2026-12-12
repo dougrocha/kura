@@ -138,6 +138,9 @@ struct DetailPills: View {
             if !focused && adding { draft.trimmingCharacters(in: .whitespaces).isEmpty ? cancel() : add() }
         }
         .onChange(of: draft) { failure = nil }
+        .onChange(of: library.pendingAction, initial: true) {
+            if library.take(.addTag, for: image) { adding = true }
+        }
     }
 
     private func cancel() {
@@ -296,6 +299,10 @@ private struct TextPill: View {
             }
         }
         .sheet(isPresented: $editing) { CaptionEditSheet(image: image) }
+        .onChange(of: library.pendingAction, initial: true) {
+            guard library.take(.scan, for: image), !scanning else { return }
+            if isManual { replacing = true } else { scan() }
+        }
         .confirmationDialog("Replace your text?", isPresented: $replacing, titleVisibility: .visible) {
             Button("Replace", role: .destructive) { run { await library.scanForText(image) } }
         } message: {
@@ -323,7 +330,7 @@ private struct TextPill: View {
                     editing = true
                 }
                 Spacer(minLength: 8)
-                Button(isManual ? "Replace with Scan…" : "Scan Again") {
+                Button(image.scanTitle) {
                     showing = false
                     if isManual { replacing = true } else { scan() }
                 }
@@ -338,6 +345,13 @@ private struct TextPill: View {
 
     private func run(_ action: @escaping () async -> EditFailure?) {
         Task { failure = await action()?.message() }
+    }
+}
+
+extension KuraImage {
+    var scanTitle: String {
+        guard caption?.text.isEmpty == false else { return "Scan for Text" }
+        return caption?.isManual == true ? "Replace with Scan…" : "Scan Again"
     }
 }
 
