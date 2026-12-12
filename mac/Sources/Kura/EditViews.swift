@@ -92,12 +92,12 @@ struct DetailPills: View {
         VStack(spacing: 8) {
             FlowLayout(spacing: 8, centered: true) {
                 let showsCopied = copied || frozen != nil
-                ActionPill(showsCopied ? "Copied" : "Copy", systemImage: showsCopied ? "checkmark" : "doc.on.doc", prominent: true) {
+                ActionPill(showsCopied ? "Copied" : "Copy", systemImage: showsCopied ? "checkmark" : "doc.on.doc", prominent: true, iconOnly: true) {
                     Task {
                         await library.copy(image)
-                        copied = true
+                        withAnimation(.snappy(duration: 0.2)) { copied = true }
                         try? await Task.sleep(for: .seconds(1.4))
-                        copied = false
+                        withAnimation(.snappy(duration: 0.25)) { copied = false }
                     }
                 }
                     .help("Copy the image (⌘C)")
@@ -170,19 +170,30 @@ struct ActionPill: View {
     let title: String
     let systemImage: String
     var prominent = false
+    var iconOnly = false
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: String, systemImage: String, prominent: Bool = false, action: @escaping () -> Void) {
+    init(_ title: String, systemImage: String, prominent: Bool = false, iconOnly: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.systemImage = systemImage
         self.prominent = prominent
+        self.iconOnly = iconOnly
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            if prominent {
+            if prominent && iconOnly {
+                Image(systemName: systemImage)
+                    .font(.callout.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(.white)
+                    .frame(width: Pill.height, height: Pill.height)
+                    .background(Color.accentColor.opacity(hovering ? 0.85 : 1), in: .circle)
+                    .contentShape(.circle)
+                    .accessibilityLabel(title)
+            } else if prominent {
                 Label(title, systemImage: systemImage)
                     .labelStyle(PillLabelStyle())
                     .font(.callout.weight(.medium))
