@@ -164,7 +164,7 @@ struct KuraPane: View {
                 .pickerStyle(.segmented)
                 .onChange(of: appearance) { _, new in new.apply() }
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    SettingRow("Server", running(now: context.date)) {
+                    SettingRow("Sync Server", running(now: context.date)) {
                         Button("Restart…") { restarting = true }.buttonStyle(.borderless)
                     }
                 }

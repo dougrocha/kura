@@ -74,6 +74,13 @@ struct ImageEditor: View {
                         .onSubmit { commitName(image) }
                         .onAppear { name = image.name }
                         .onChange(of: image.name) { if focused != .name { name = image.name } }
+                } trailing: {
+                    if focused != .name {
+                        Button("Rename", systemImage: "pencil") { focused = .name }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 row("Tags") {
                     FlowLayout(spacing: 6) {
