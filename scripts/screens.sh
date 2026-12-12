@@ -124,7 +124,7 @@ for test in json.load(open(manifest)) if os.path.exists(manifest) else []:
         if item["exportedFileName"].endswith(".png"):
             shutil.copy(os.path.join(src, item["exportedFileName"]), os.path.join(dst, f"{name}.png"))
 PY
-    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device add-device-code; do
+    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device add-device-code device-page; do
         for look in light dark; do
             [[ -f "$out/ios/ios-$shot-$look.png" ]] || { echo "error: ios-$shot-$look.png is missing" >&2; failed=1; }
         done

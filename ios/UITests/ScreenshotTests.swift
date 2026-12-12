@@ -134,6 +134,8 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5), "the device page has no name field")
         name.tap()
         name.typeText("Render Box\n")
+        settle()
+        shot("ios-device-page")
         back(from: "Render Box")
         let renamed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Render Box")).firstMatch
         XCTAssertTrue(renamed.waitForExistence(timeout: 5), "the list still shows the device's own name")

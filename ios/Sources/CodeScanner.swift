@@ -9,17 +9,18 @@ struct CodeScanner: View {
     var failed: (String) -> Void = { _ in }
 
     enum Access: Equatable {
-        case ready, ask, off, none
-
-        var canScan: Bool { self == .ready || self == .ask }
+        /// `off`: the person said no, and Settings can change that. `blocked`: Screen Time, device management or
+        /// something else on the phone keeps the camera from Kura, and Kura's settings can't.
+        case ready, ask, off, blocked, none
     }
 
     static var access: Access {
         guard DataScannerViewController.isSupported else { return .none }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined: return .ask
+        case .denied: return .off
         case .authorized where DataScannerViewController.isAvailable: return .ready
-        default: return .off
+        default: return .blocked
         }
     }
 
@@ -43,16 +44,20 @@ private struct Camera: UIViewControllerRepresentable {
         let scanner = DataScannerViewController(
             recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced, isHighlightingEnabled: true)
         scanner.delegate = context.coordinator
+        return scanner
+    }
+
+    // Scanning starts only once the region is in place, so a code outside the brackets can't pair before layout.
+    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
+        guard !region.isEmpty else { return }
+        if scanner.regionOfInterest != region { scanner.regionOfInterest = region }
+        guard !context.coordinator.started else { return }
+        context.coordinator.started = true
         do {
             try scanner.startScanning()
         } catch {
             Task { @MainActor in failed("The camera couldn't start: \(error.localizedDescription)") }
         }
-        return scanner
-    }
-
-    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        if !region.isEmpty, scanner.regionOfInterest != region { scanner.regionOfInterest = region }
     }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
@@ -66,6 +71,7 @@ private struct Camera: UIViewControllerRepresentable {
         let found: (PairLink) -> Void
         let failed: (String) -> Void
         private var done = false
+        var started = false
 
         init(found: @escaping (PairLink) -> Void, failed: @escaping (String) -> Void) {
             self.found = found

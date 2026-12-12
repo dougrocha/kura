@@ -114,14 +114,16 @@ struct AddDeviceView: View {
             // Large text needs the room: keep a usable camera and let the words scroll below it.
             ScrollView {
                 VStack(spacing: 12) {
-                    camera.frame(height: 260)
+                    // A message inside a clipped camera could be cut off, so it goes under it here.
+                    camera(showingStatus: false).frame(height: 260)
+                    status
                     scanHint
                 }
                 .padding(.horizontal, 20)
             }
         } else {
             VStack(spacing: 12) {
-                camera.frame(maxHeight: .infinity)
+                camera(showingStatus: true).frame(maxHeight: .infinity)
                 scanHint
             }
             .padding(.horizontal, 20)
@@ -137,7 +139,7 @@ struct AddDeviceView: View {
             .padding(.horizontal, 12)
     }
 
-    private var camera: some View {
+    private func camera(showingStatus: Bool) -> some View {
         GeometryReader { geometry in
             ZStack {
                 if access == .ready, failure == nil {
@@ -152,33 +154,49 @@ struct AddDeviceView: View {
                 } else {
                     Color.black
                 }
-                if failure == nil, !pairing { Viewfinder().allowsHitTesting(false) }
-                if pairing {
-                    ProgressView("Pairing…")
-                        .padding(16)
-                        .background(.regularMaterial, in: .rect(cornerRadius: 16))
-                } else if let failure {
-                    VStack(spacing: 12) {
-                        ErrorLabel(message: failure)
-                        Button("Scan Again") {
-                            self.failure = nil
-                            scans += 1
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding(16)
-                    .background(.regularMaterial, in: .rect(cornerRadius: 16))
-                    .padding(16)
-                } else if access == .off {
-                    Button("Allow Camera", systemImage: "camera") {
-                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                    }
-                    .buttonStyle(.borderedProminent)
+                if failure == nil, !pairing, access == .ready || SampleDevices.enabled {
+                    Viewfinder().allowsHitTesting(false)
                 }
+                if showingStatus { status.padding(16) }
             }
         }
         .frame(maxWidth: .infinity)
         .clipShape(.rect(cornerRadius: 28))
+    }
+
+    /// Pairing, a failed scan, or why the camera is off, with what to do about it.
+    @ViewBuilder private var status: some View {
+        if pairing {
+            ProgressView("Pairing…")
+                .padding(16)
+                .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        } else if let failure {
+            VStack(spacing: 12) {
+                ErrorLabel(message: failure)
+                Button("Scan Again") {
+                    self.failure = nil
+                    scans += 1
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+            .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        } else if access == .off {
+            Button("Allow Camera", systemImage: "camera") {
+                if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+            }
+            .buttonStyle(.borderedProminent)
+        } else if access == .blocked {
+            // Kura's settings can't lift a Screen Time or device management limit, so offer the code instead.
+            VStack(spacing: 12) {
+                Text("The camera isn't available to Kura on this iPhone.")
+                    .multilineTextAlignment(.center)
+                Button("Enter Code") { typing = true }
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(16)
+            .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        }
     }
 
     // MARK: Enter Code
@@ -209,7 +227,7 @@ struct AddDeviceView: View {
                         .focused($focus, equals: .code)
                         .accessibilityIdentifier("Code")
                         .onChange(of: code) { _, typed in
-                            let digits = String(typed.filter { ("0"..."9").contains($0) }.prefix(6))
+                            let digits = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(6))
                             if digits != typed { code = digits }
                         }
                 }
@@ -221,11 +239,15 @@ struct AddDeviceView: View {
                 }
             }
             .listRowBackground(Color(.secondarySystemGroupedBackground))
-            Section("Device Details") {
-                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: name.isEmpty ? target : name),
-                               placeholder: "Name (optional)")
+            // A device being paired again keeps its name and icon on its own page, so nothing here can overwrite them.
+            if !repairing {
+                Section("Device Details") {
+                    // Until pairing, the address is the best guess at the name the device will give itself.
+                    DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: target),
+                                   placeholder: "Name (optional)")
+                }
+                .listRowBackground(Color(.secondarySystemGroupedBackground))
             }
-            .listRowBackground(Color(.secondarySystemGroupedBackground))
         }
         .contentMargins(.top, 4, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
@@ -299,12 +321,12 @@ struct DeviceLabelRow: View {
                     }
                 }
             } label: {
+                // Just the icon, in the column the other rows use, so the row stays as slim as its text. The tap
+                // area reaches past the icon to fill the row.
                 Image(systemName: icon?.symbol ?? automatic)
-                    .font(.body)
-                    .frame(width: 36, height: 36)
-                    .background(.tint.opacity(0.15), in: .circle)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+                    .foregroundStyle(.tint)
+                    .frame(width: RowIcon.side)
+                    .contentShape(.rect.inset(by: -10))
             }
             .accessibilityLabel("Choose Device Icon")
             .accessibilityValue(icon?.title ?? "Automatic")
