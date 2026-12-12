@@ -110,6 +110,7 @@ if [[ $only != mac ]]; then
         xcodebuild -project ios/Kura.xcodeproj -scheme KuraScreens -destination "id=$device" -derivedDataPath "$derived" KURA_APP_ID=$app_id \
         -only-testing KuraUITests/ScreenshotTests/testEmptyLibrary -only-testing KuraUITests/ScreenshotTests/testSmallGrid \
         -only-testing KuraUITests/ScreenshotTests/testScreens -only-testing KuraUITests/ScreenshotTests/testEditor \
+        -only-testing KuraUITests/ScreenshotTests/testRenameDevice \
         -resultBundlePath "$result" test-without-building >"$out/ios/tests.log" 2>&1 || failed=1
     xcrun xcresulttool export attachments --path "$result" --output-path "$work/export" >>"$out/ios/tests.log" 2>&1 ||
         { echo "error: couldn't export the attachments from $result" >&2; failed=1; }
@@ -123,7 +124,7 @@ for test in json.load(open(manifest)) if os.path.exists(manifest) else []:
         if item["exportedFileName"].endswith(".png"):
             shutil.copy(os.path.join(src, item["exportedFileName"]), os.path.join(dst, f"{name}.png"))
 PY
-    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device; do
+    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device add-device-code; do
         for look in light dark; do
             [[ -f "$out/ios/ios-$shot-$look.png" ]] || { echo "error: ios-$shot-$look.png is missing" >&2; failed=1; }
         done

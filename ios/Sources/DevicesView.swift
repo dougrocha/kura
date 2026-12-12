@@ -2,16 +2,15 @@ import SwiftUI
 
 struct SettingsList: View {
     let sync: SyncStatus
-    @Binding var path: NavigationPath
     @Environment(LibraryModel.self) private var library
     @State private var model: DevicesModel?
     @State private var removing: DeviceRow?
+    @State private var adding: AddRequest?
     @AppStorage(Appearance.key, store: ShareInbox.defaults) private var appearance = Appearance.system
     @AppStorage(GridLayout.key) private var grid = GridLayout.large
 
-    init(sync: SyncStatus, path: Binding<NavigationPath>) {
+    init(sync: SyncStatus) {
         self.sync = sync
-        _path = path
         if case .control(let address) = sync {
             let control = SyncControl(address: address)
             _model = State(initialValue: DevicesModel.forApp(control: control))
@@ -49,12 +48,12 @@ struct SettingsList: View {
         }
         .listSectionSpacing(16)
         .modifier(Polling(model: model, removing: $removing))
-        .navigationDestination(for: AddRequest.self) { request in
+        .sheet(item: $adding) { request in
             if let model { AddDeviceView(model: model, enterCodeFor: request.name) }
         }
         .navigationDestination(for: String.self) { id in
             if let model, let device = model.devices.first(where: { $0.id == id }) {
-                DeviceDetail(model: model, initial: device) { path.append(AddRequest(name: $0)) }
+                DeviceDetail(model: model, initial: device) { adding = AddRequest(name: $0) }
             }
         }
     }
@@ -69,9 +68,11 @@ struct SettingsList: View {
                     Button("Remove") { removing = device }.tint(.red)
                 }
             }
-            NavigationLink(value: AddRequest()) {
+            Button {
+                adding = AddRequest()
+            } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "plus").foregroundStyle(.tint).frame(width: RowIcon.side).accessibilityHidden(true)
+                    Image(systemName: "plus").frame(width: RowIcon.side).accessibilityHidden(true)
                     Text("Add Device")
                 }
             }
@@ -117,10 +118,26 @@ private struct DeviceDetail: View {
     let pairWithCode: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var removing: DeviceRow?
+    @State private var name: String
+    @State private var icon: DeviceIcon?
+
+    init(model: DevicesModel, initial: DeviceRow, pairWithCode: @escaping (String) -> Void) {
+        self.model = model
+        self.initial = initial
+        self.pairWithCode = pairWithCode
+        _name = State(initialValue: initial.label.name ?? "")
+        _icon = State(initialValue: initial.label.icon.flatMap(DeviceIcon.init(rawValue:)))
+    }
 
     var body: some View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
         List {
+            Section {
+                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: name.isEmpty ? device.name : name),
+                               placeholder: device.name)
+            } footer: {
+                Text("Only this iPhone uses this name and icon.")
+            }
             Section {
                 LabeledContent("Status") { DeviceStatus(device: device) }
                 DisclosureGroup("Details") {
@@ -146,8 +163,14 @@ private struct DeviceDetail: View {
                 Button(DeviceWords.removeButton, role: .destructive) { removing = device }
             }
         }
-        .navigationTitle(device.name)
+        .navigationTitle(device.title)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
+        .onChange(of: name) { save() }
+        .onChange(of: icon) { save() }
+    }
+
+    private func save() {
+        model.setLabel(DeviceLabel(name: name, icon: icon?.symbol), for: initial.fingerprint)
     }
 }
