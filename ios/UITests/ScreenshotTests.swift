@@ -69,7 +69,7 @@ final class ScreenshotTests: XCTestCase {
 
     func testKeyboardFollowsScroll() {
         XCTAssertTrue(app.scrollViews.firstMatch.buttons.firstMatch.waitForExistence(timeout: 30), "the seeded library didn't show")
-        let search = app.textFields["Search"]
+        let search = app.searchFields["Search"]
         search.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard")
         settle(1)
@@ -114,7 +114,10 @@ final class ScreenshotTests: XCTestCase {
         tap("Edit")
         settle(2)
         shot("ios-image-editor")
-        tap("Done")
+        app.swipeUp()
+        settle()
+        shot("ios-image-editor-scrolled")
+        tap("Close")
         settle()
 
         tap("Settings")
