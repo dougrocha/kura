@@ -141,6 +141,11 @@ enum AnimationLoader {
 
 struct AnimatedImage<Still: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(macOS)
+    @Environment(\.appearsActive) private var appearsActive
+    #else
+    private let appearsActive = true
+    #endif
     let image: KuraImage
     let client: KuraClient?
     let maxPixel: Int
@@ -175,7 +180,7 @@ struct AnimatedImage<Still: View>: View {
     }
 
     private var shows: Bool {
-        playing && (choice ?? true) && animation?.hash == image.hash
+        playing && appearsActive && (choice ?? true) && animation?.hash == image.hash
     }
 
     var body: some View {
