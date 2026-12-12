@@ -97,8 +97,18 @@ struct LibraryView: View {
                 Button("Delete", role: .destructive) { Task { await library.delete(image) } }
             }
             .onChange(of: picked) { add() }
+            .onChange(of: library.images.count, initial: true) { openForScreenshots() }
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
+    }
+
+    /// The screenshot tests set KURA_OPEN_IMAGE to open an image's editor at launch, without the touch-and-hold menu.
+    private static var openAtLaunch = ProcessInfo.processInfo.environment["KURA_OPEN_IMAGE"]
+
+    private func openForScreenshots() {
+        guard let name = Self.openAtLaunch, let image = library.images.first(where: { $0.name == name }) else { return }
+        Self.openAtLaunch = nil
+        editing = image.hash
     }
 
     private static let margin: CGFloat = 8

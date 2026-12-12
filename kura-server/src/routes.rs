@@ -212,7 +212,9 @@ async fn events(
         None => q.since,
     };
     let feed = lib.watch(since.map(ChangeSeq)).await?;
-    let events = until_failed(feed).map(|event| Ok(sse_event(&event)));
+    // URLSession returns a stream only once bytes arrive; without this the apps wait for the first keep-alive.
+    let opened = futures::stream::once(async { Ok(Event::default().comment("open")) });
+    let events = opened.chain(until_failed(feed).map(|event| Ok(sse_event(&event))));
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 

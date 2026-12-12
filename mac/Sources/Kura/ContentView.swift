@@ -281,11 +281,6 @@ struct ImageDetail: View {
     let image: KuraImage
     @State private var renaming: String?
 
-    init(image: KuraImage, renaming: Bool = false) {
-        self.image = image
-        _renaming = State(initialValue: renaming ? image.hash : nil)
-    }
-
     private var facts: ImageFacts? { library.facts[image.hash] }
     private var pixels: CGSize? { facts?.size }
 

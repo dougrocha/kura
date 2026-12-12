@@ -235,9 +235,11 @@ cmd_type() {
   need_run; local name="${1:-a}" d blk i; d="$(dir_of "$name")"; shift
   [[ -f "$d/tui-block" ]] || die "instance $name has no TUI: run 'kv.sh tui $name'"
   blk="$(<"$d/tui-block")"
-  for i in $(seq 1 20); do
+  local tries="${KV_TYPE_TRIES:-20}"
+  [[ "$tries" =~ ^[1-9][0-9]{0,2}$ ]] || die "KV_TYPE_TRIES must be a number from 1 to 999, not '$tries'"
+  for ((i = 1; ; i++)); do
     text_box_open "$blk" && break
-    ((i < 20)) || die "no text box is open in $name's TUI, and on the list letters are commands (o opens the image on the user's screen): press / first, 'kv.sh keys $name /'"
+    ((i < tries)) || die "no text box is open in $name's TUI, and on the list letters are commands (o opens the image on the user's screen): press / first, 'kv.sh keys $name /'"
     sleep 0.1
   done
   rex send -b "$blk" "$*"

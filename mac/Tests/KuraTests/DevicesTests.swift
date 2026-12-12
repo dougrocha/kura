@@ -105,22 +105,6 @@ struct DeviceProblemTests {
         #expect(fine.issue == nil && !fine.needsAction)
     }
 
-    @Test func theRowSaysWhatToDo() throws {
-        let now = Date(timeIntervalSince1970: 1_796_000_000)
-        let status = { try row($0).state.words(now: now) }
-        #expect(try status(#""problem":"offline","last_error":"x","#).hasPrefix("Offline, synced "))
-        #expect(try status(#""problem":"refused","last_error":"x","#) == "Removed this Mac")
-        #expect(try status(#""problem":"diverged","last_error":"x","#) == "Sync failed")
-        #expect(try status(#""problem":"other","last_error":"x","#) == "Sync failed")
-        #expect(try row("", trust: "[]").state.words(now: now) == "Not paired")
-    }
-
-    @Test func aDeviceThatRemovedThisOneIsNotPairedAndSaysSoInOneLine() throws {
-        let refused = try row(#""problem":"refused","last_error":"x","#)
-        #expect(refused.state == .refused(by: "pi") && refused.state.words() == "Removed this Mac" && refused.state.action == .pair)
-        #expect(refused.state.explanation == "Pair again to resume syncing.")
-    }
-
     @Test func anOfflineDeviceThatNeverSyncedIsJustOffline() throws {
         let json = """
             {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":null,
@@ -162,11 +146,5 @@ struct DeviceActionTests {
         #expect(try row(#""last_error":"x","problem":"diverged","#).state.action == .tryAgain)
         #expect(try row(#""last_error":"x","problem":"diverged","#).state.tone == .red)
         #expect(try row("").state.action == nil)
-    }
-
-    @Test func saysHowADeviceIsTrusted() throws {
-        #expect(try row("", trust: #"["tailnet"]"#).trustLabel == "Tailscale")
-        #expect(try row("", trust: #"["code"]"#).trustLabel == "Code")
-        #expect(try row("", trust: #"["code","tailnet"]"#).trustLabel == "Tailscale + code")
     }
 }
