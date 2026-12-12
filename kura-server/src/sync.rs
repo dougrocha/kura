@@ -446,7 +446,8 @@ impl SyncStatus {
 }
 
 fn stamp_is_due(last_written: Option<Timestamp>, now: Timestamp, recovery: Recovery) -> bool {
-    recovery == Recovery::Recovered || last_written.is_none_or(|written| now.duration_since(written) >= STAMP_WRITTEN_EVERY)
+    recovery == Recovery::Recovered
+        || last_written.is_none_or(|written| now.duration_since(written) >= STAMP_WRITTEN_EVERY)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
