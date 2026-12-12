@@ -56,7 +56,6 @@ struct ContentView: View {
                 library.focusSearch()
                 return .handled
             }
-            .background(TightListTop())
             .searchable(text: $library.searchText, placement: .sidebar, prompt: "Search")
             .searchFocused($searchFocused)
             .onSubmit(of: .search) { Task { await library.pickBestMatch() } }
@@ -330,38 +329,5 @@ private struct BurstOnCopy: ViewModifier {
 extension View {
     func burstOnCopy(_ image: KuraImage, cornerRadius: CGFloat) -> some View {
         modifier(BurstOnCopy(image: image, cornerRadius: cornerRadius))
-    }
-}
-
-/// Pulls the list up so its first row sits 8 pt under the search field: the sidebar list otherwise
-/// starts its rows 10 pt below its own top, on top of the search field's margin.
-private struct TightListTop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            guard let table = Self.table(near: view) else { return }
-            table.enclosingScrollView?.additionalSafeAreaInsets.top = -4
-        }
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    private static func table(near view: NSView) -> NSTableView? {
-        var ancestor = view.superview
-        while let current = ancestor {
-            if let table = current.firstSubview(of: NSTableView.self) { return table }
-            ancestor = current.superview
-        }
-        return nil
-    }
-}
-
-private extension NSView {
-    func firstSubview<T: NSView>(of type: T.Type) -> T? {
-        for subview in subviews {
-            if let match = subview as? T ?? subview.firstSubview(of: type) { return match }
-        }
-        return nil
     }
 }
