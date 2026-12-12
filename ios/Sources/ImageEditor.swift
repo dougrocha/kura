@@ -14,7 +14,6 @@ struct ImageEditor: View {
     @State private var deleting = false
     @State private var replacing = false
     @State private var finished = false
-    @State private var duration: Double?
     @State private var fitted: CGFloat = 640
     @FocusState private var focused: Field?
 
@@ -188,10 +187,15 @@ struct ImageEditor: View {
         } message: {
             Text("Scanning replaces the text you wrote.")
         }
-        .task(id: hash) { await load(image) }
+        .task(id: hash) {
+            async let facts = library.facts(for: image)
+            await load(image)
+            _ = await facts
+        }
     }
 
-    private var pixels: CGSize? { data.flatMap(PixelSize.of) }
+    private var facts: ImageFacts? { library.facts[hash] }
+    private var pixels: CGSize? { facts?.size }
 
     private func hasText(_ image: KuraImage) -> Bool { image.caption?.text.isEmpty == false }
 
@@ -262,7 +266,7 @@ struct ImageEditor: View {
     private func info(_ image: KuraImage) -> String {
         let gif = image.showsGIFBadge
         var parts = gif ? [] : [image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
-        if gif, let duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
+        if gif, let duration = facts?.duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
         if let size = pixels { parts.append("\(Int(size.width)) × \(Int(size.height))") }
         return parts.joined(separator: ", ")
     }
@@ -271,8 +275,7 @@ struct ImageEditor: View {
         if loadFailed {
             ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
         } else {
-            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, badgeInset: 10, togglable: true,
-                          loaded: { duration = $0.duration }) {
+            AnimatedImage(image, client: library.client, maxPixel: 800, playing: true, badgeInset: 10, togglable: true) {
                 StillImage(source: library.thumbnail(image, size: .preview))
             }
             .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
