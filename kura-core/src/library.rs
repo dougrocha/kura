@@ -139,11 +139,26 @@ pub struct Limits {
     /// Whether a picture is flushed to disk before it is recorded, so a crash or power
     /// cut can't leave a row without its file. Only tests turn this off, for speed.
     pub flush_pictures: bool,
+    /// Reads the wall clock, which stamps every edit for sync and dates an image
+    /// added without one. Only tests replace it, so their stamps don't depend on
+    /// when they run.
+    pub now: fn() -> Timestamp,
+    /// The sync ID a new library takes; `None` draws a random one. Only tests set it,
+    /// so which of two edits stamped at the same instant wins is the same every run.
+    /// A restored or copied library still draws a random new ID.
+    pub replica: Option<ReplicaId>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 500, flush_pictures: true }
+        Self {
+            max_image_bytes: 50 * 1024 * 1024,
+            keep_ops: 1000,
+            pull_page: 500,
+            flush_pictures: true,
+            now: Timestamp::now,
+            replica: None,
+        }
     }
 }
 
@@ -207,7 +222,7 @@ impl Library {
         layout.create_dirs().await?;
         let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
         let store = Store::open(&paths.data.join("kura.db"), Marks::new(paths.marks)).await?;
-        upgrade::run(&store).await?;
+        upgrade::run(&store, limits.replica).await?;
         drop(upgrading);
         upgrade::check_restored(&store).await?;
         layout.clear_stale_staging(STALE_STAGING).await?;
@@ -299,7 +314,7 @@ impl Library {
         let mut tags = tags.to_vec();
         tags.sort();
         tags.dedup();
-        let created_at = created_at.unwrap_or_else(Timestamp::now);
+        let created_at = created_at.unwrap_or_else(self.inner.limits.now);
         let created_at = Timestamp::from_second(created_at.as_second()).internal("rounding created_at")?;
         let mut edits = Vec::new();
         if let Some(previous) = previous {
@@ -402,7 +417,8 @@ impl Library {
     async fn commit_edits(&self, mut tx: Tx, edits: impl IntoIterator<Item = Edit>) -> Result<()> {
         let mut dropped = Vec::new();
         for edit in edits {
-            dropped.append(&mut record_local(&mut tx, &self.inner.layout, edit).await?.dropped);
+            dropped
+                .append(&mut record_local(&mut tx, &self.inner.layout, edit, (self.inner.limits.now)()).await?.dropped);
         }
         tx.commit().await?;
         for (hash, extension) in dropped {

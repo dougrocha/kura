@@ -405,14 +405,12 @@ fn pair_both_ways(one: &Syncing, other: &Syncing) {
 }
 
 async fn next_synced(syncing: &mut Syncing) -> (u64, u64) {
-    let wait = async {
-        loop {
-            if let Some(SyncEvent::Synced { edits, files, .. }) = syncing.next_event().await {
-                return (edits, files);
-            }
+    // No deadline: an edit that never arrives hangs, and nextest fails the test.
+    loop {
+        if let Some(SyncEvent::Synced { edits, files, .. }) = syncing.next_event().await {
+            return (edits, files);
         }
-    };
-    tokio::time::timeout(Duration::from_secs(20), wait).await.expect("the edit never arrived")
+    }
 }
 
 #[tokio::test]

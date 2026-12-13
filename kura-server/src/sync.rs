@@ -1240,8 +1240,9 @@ mod tests {
             all_three_started.wait().await;
             Err(unreachable())
         });
-        let together = tokio::time::timeout(Duration::from_secs(5), round).await;
-        assert!(together.is_ok(), "the three pulls never ran together");
+        // Pulls run one after another would wait at the barrier forever, and
+        // nextest fails a hung test, so no deadline races a slow machine.
+        let _ = round.await;
     }
 
     #[tokio::test]

@@ -22,8 +22,14 @@ fn tag(s: &str) -> Tag {
 fn name(s: &str) -> ImageName {
     ImageName::parse(s).unwrap()
 }
-const SMALL_PAGES: Limits =
-    Limits { max_image_bytes: 50 * 1024 * 1024, keep_ops: 1000, pull_page: 5, flush_pictures: false };
+const SMALL_PAGES: Limits = Limits {
+    max_image_bytes: 50 * 1024 * 1024,
+    keep_ops: 1000,
+    pull_page: 5,
+    flush_pictures: false,
+    now: kura_core::Timestamp::now,
+    replica: None,
+};
 
 async fn open(root: &Path) -> Library {
     Library::open_with(LibraryPaths::under(root), SMALL_PAGES).await.unwrap()
