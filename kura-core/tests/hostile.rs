@@ -82,33 +82,62 @@ async fn a_page_bigger_than_asked_for_is_refused() {
     assert!(mine.pull_from(&liar).await.is_err());
 }
 
-#[tokio::test]
-async fn a_copy_of_a_library_can_sync_with_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let original = open(&tmp.path().join("a")).await;
-    let _ = add(&original, 7, "before").await;
+/// Opens a library whose clock stands still at `now`. A copy shares its original's
+/// sync clock, so on the real clock an edit on each lands in the same millisecond
+/// only now and then; standing both clocks at one instant makes that collision
+/// happen on every run.
+async fn at(paths: LibraryPaths, now: fn() -> Timestamp) -> Library {
+    Library::open_with(paths, Limits { now, ..common::quick() }).await.unwrap()
+}
+
+fn one_instant() -> Timestamp {
+    Timestamp::from_second(1_700_000_000).unwrap()
+}
+
+/// A library, and a copy of its folder that keeps its own sync marks, both reading
+/// [`one_instant`], after `before` was added to the original.
+async fn original_and_copy(tmp: &Path, before: &str) -> (Library, Library, ImageHash) {
+    let original = at(LibraryPaths::under(tmp.join("a")), one_instant).await;
+    let hash = add(&original, 7, before).await.hash().clone();
     original.close().await;
-    copy_dir(&tmp.path().join("a"), &tmp.path().join("b"));
-    let marks = tmp.path().join("b-marks");
-    let (a, b) = (
-        open(&tmp.path().join("a")).await,
-        common::open_paths(LibraryPaths { marks, ..LibraryPaths::under(tmp.path().join("b")) }).await.unwrap(),
-    );
+    copy_dir(&tmp.join("a"), &tmp.join("b"));
+    let a = at(LibraryPaths::under(tmp.join("a")), one_instant).await;
+    let b = at(LibraryPaths { marks: tmp.join("b-marks"), ..LibraryPaths::under(tmp.join("b")) }, one_instant).await;
+    (a, b, hash)
+}
+
+async fn sync_both_ways(a: &Library, b: &Library) {
+    b.pull_from(a).await.unwrap();
+    a.pull_from(b).await.unwrap();
+    b.pull_from(a).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_copy_and_its_original_keep_both_edits_made_in_the_same_millisecond() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, _) = original_and_copy(tmp.path(), "before").await;
     let _ = add(&a, 8, "on-a").await;
-    let after_a = jiff::Timestamp::now().as_millisecond();
-    while jiff::Timestamp::now().as_millisecond() <= after_a {}
     let _ = add(&b, 9, "on-b").await;
 
-    b.pull_from(&a).await.unwrap();
-    a.pull_from(&b).await.unwrap();
-    b.pull_from(&a).await.unwrap();
-    let mut want = vec!["before", "on-a", "on-b"];
-    want.sort_unstable();
+    sync_both_ways(&a, &b).await;
     for lib in [&a, &b] {
         let mut got = names(lib).await;
         got.sort();
-        assert_eq!(got, want);
+        assert_eq!(got, ["before", "on-a", "on-b"]);
     }
+}
+
+#[tokio::test]
+async fn a_copy_and_its_original_agree_on_one_name_given_in_the_same_millisecond() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, hash) = original_and_copy(tmp.path(), "before").await;
+    let _ = a.rename(hash.clone(), ImageName::parse("named-on-a").unwrap()).await.unwrap();
+    let _ = b.rename(hash, ImageName::parse("named-on-b").unwrap()).await.unwrap();
+
+    sync_both_ways(&a, &b).await;
+    let (on_a, on_b) = (names(&a).await, names(&b).await);
+    assert_eq!(on_a, on_b, "the two libraries show different names");
+    assert!(on_a == ["named-on-a"] || on_a == ["named-on-b"], "{on_a:?}");
 }
 
 fn redate(reply: &mut Value, to: &str) {
@@ -221,9 +250,9 @@ async fn serving_a_pull_works_while_another_connection_holds_the_write_lock() {
     sqlx::query("BEGIN IMMEDIATE").execute(&mut writer).await.unwrap();
 
     let serve = async { lib.sync_pull(&VersionVector::default(), None).await.unwrap() };
-    let reply = tokio::time::timeout(std::time::Duration::from_secs(3), serve)
-        .await
-        .expect("serving a pull waited for the write lock");
+    // Waiting for the write lock would end in SQLite's busy error, and the unwrap
+    // above fails the test, with no deadline for a slow machine to miss.
+    let reply = serve.await;
     assert!(matches!(reply, PullReply::Ops { ref ops, .. } if ops.len() == 1));
     sqlx::query("ROLLBACK").execute(&mut writer).await.unwrap();
 }

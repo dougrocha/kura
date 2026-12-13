@@ -132,6 +132,33 @@ impl Loaded {
     }
 }
 
+/// What the ops still held wrote, per image in `queued`, for [`Library::reassert`]
+/// to tell a value only a cut fork wrote from one the peer's history wrote too. Also
+/// the stamps whose edit can't be read, a compacted base or an edit kind from a newer
+/// version: those count as held for every image.
+fn held_writes(
+    loaded: &Loaded,
+    queued: &BTreeMap<ImageHash, BTreeSet<Stamp>>,
+) -> (BTreeSet<Stamp>, BTreeMap<ImageHash, super::ImageDoc>) {
+    let mut unreadable: BTreeSet<Stamp> = loaded.stored.base_stamps().collect();
+    let mut held: BTreeMap<ImageHash, super::ImageDoc> = BTreeMap::new();
+    for (origin, _) in loaded.log.vector().iter() {
+        let after = loaded.log.floor(origin).saturating_sub(1);
+        for op in loaded.log.ops_of(origin, after).unwrap_or_default() {
+            match op.body.parse() {
+                Some(edit) if queued.contains_key(edit.image()) => {
+                    held.entry(edit.image().clone()).or_default().merge_from(&edit.delta(op.stamp));
+                }
+                Some(_) => {}
+                None => {
+                    unreadable.insert(op.stamp);
+                }
+            }
+        }
+    }
+    (unreadable, held)
+}
+
 impl Library {
     pub async fn sync_hello(&self) -> Result<Hello> {
         let mut tx = self.store().begin_read().await?;
@@ -571,13 +598,14 @@ impl Library {
             return Ok(0);
         }
         let loaded = load(&mut tx).await?;
-        let held: BTreeSet<Stamp> = loaded.stored.stamps().collect();
+        let (unreadable, held) = held_writes(&loaded, &queued);
         let mut sent = 0;
         let mut dropped = Vec::new();
         for (image, stamps) in queued {
-            let stamps: BTreeSet<Stamp> = stamps.difference(&held).copied().collect();
+            let stamps: BTreeSet<Stamp> = stamps.difference(&unreadable).copied().collect();
             let Some(doc) = tx.doc(&image).await? else { continue };
-            for (edit, stamp) in doc.reassert(&image, &stamps, loaded.replica.me) {
+            let held = held.get(&image).cloned().unwrap_or_default();
+            for (edit, stamp) in doc.reassert(&image, &stamps, &held, loaded.replica.me) {
                 dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
                 sent += 1;
             }
