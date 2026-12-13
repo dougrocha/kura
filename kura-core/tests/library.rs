@@ -176,11 +176,8 @@ async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
 
 async fn next_change(feed: &mut (impl futures::Stream<Item = kura_core::Result<WatchEvent>> + Unpin)) -> WatchEvent {
     use futures::StreamExt;
-    tokio::time::timeout(std::time::Duration::from_secs(5), feed.next())
-        .await
-        .expect("no change within 5 s")
-        .expect("feed ended")
-        .unwrap()
+    // No deadline: a change that never comes hangs, and nextest fails the test.
+    feed.next().await.expect("feed ended").unwrap()
 }
 
 fn change(event: WatchEvent) -> Change {

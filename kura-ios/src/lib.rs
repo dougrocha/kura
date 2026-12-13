@@ -113,7 +113,7 @@ fn error(why: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpStream;
+    use std::{io::Read, net::TcpStream};
 
     use super::*;
 
@@ -127,11 +127,23 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let offline = |args| ServeArgs { sync: false, ..args };
         let first = address(&start_with(root.path().into(), offline));
-        assert!(TcpStream::connect(&first).is_ok());
+        // Held open, not reconnected later: once the first server lets its port go,
+        // the second server or another test may be given the same port.
+        let mut to_first = TcpStream::connect(&first).unwrap();
+        // Set now: macOS refuses socket options once the peer has reset the
+        // connection. The first server stops before the read below, so the read
+        // ends at once; the timeout only turns a server that kept running into a
+        // failure.
+        to_first.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
 
         let second = address(&start_with(root.path().into(), offline));
         assert!(TcpStream::connect(&second).is_ok());
-        assert!(TcpStream::connect(&first).is_err(), "the first server still answers");
+        let closed = match to_first.read(&mut [0]) {
+            Ok(0) => true,
+            Err(e) => matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted),
+            Ok(_) => false,
+        };
+        assert!(closed, "the first server still answers");
     }
 }
 

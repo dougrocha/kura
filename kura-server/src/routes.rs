@@ -214,14 +214,17 @@ async fn events(
     let feed = lib.watch(since.map(ChangeSeq)).await?;
     // URLSession returns a stream only once bytes arrive; without this the apps wait for the first keep-alive.
     let opened = futures::stream::once(async { Ok(Event::default().comment("open")) });
-    let events = opened.chain(until_failed(feed).map(|event| Ok(sse_event(&event))));
+    let events = opened.chain(until_failed(feed, kura_core::warn).map(|event| Ok(sse_event(&event))));
     Ok(Sse::new(events).keep_alive(KeepAlive::default()))
 }
 
-fn until_failed(feed: impl Stream<Item = kura_core::Result<WatchEvent>>) -> impl Stream<Item = WatchEvent> {
-    feed.take_while(|event| {
+fn until_failed(
+    feed: impl Stream<Item = kura_core::Result<WatchEvent>>,
+    warn: impl Fn(String),
+) -> impl Stream<Item = WatchEvent> {
+    feed.take_while(move |event| {
         if let Err(e) = event {
-            kura_core::warn(format!("change feed: {e:?}"));
+            warn(format!("change feed: {e:?}"));
         }
         futures::future::ready(event.is_ok())
     })
@@ -240,23 +243,24 @@ fn sse_event(event: &WatchEvent) -> Event {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use super::*;
 
     #[tokio::test]
     async fn a_change_feed_error_is_a_warning_and_ends_the_feed() {
-        let warned = Arc::new(Mutex::new(Vec::new()));
-        let sink = warned.clone();
-        let _sink = kura_core::set_warning_sink(Box::new(move |message| sink.lock().unwrap().push(message)));
+        let warned = Mutex::new(Vec::new());
         let feed = futures::stream::iter([
             Ok(WatchEvent::Resync),
             Err(kura_core::Error::Setup("the database went away".into())),
             Ok(WatchEvent::Resync),
         ]);
-        let seen: Vec<_> = until_failed(feed).collect().await;
+        let seen: Vec<_> = until_failed(feed, |message| warned.lock().unwrap().push(message)).collect().await;
         assert_eq!(seen.len(), 1, "the feed ends at the error");
-        let warned = warned.lock().unwrap();
-        assert!(!warned.is_empty(), "the error was not warned about");
+        let warned = warned.into_inner().unwrap();
+        assert!(
+            warned.iter().any(|m| m.contains("the database went away")),
+            "the error was not warned about: {warned:?}"
+        );
     }
 }

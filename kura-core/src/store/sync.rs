@@ -35,8 +35,8 @@ impl LoadedLogIndex {
         self.bases.get(&origin).copied()
     }
 
-    pub(crate) fn stamps(&self) -> impl Iterator<Item = Stamp> + '_ {
-        self.bases.values().map(|b| b.stamp).chain(self.ops.values().copied())
+    pub(crate) fn base_stamps(&self) -> impl Iterator<Item = Stamp> + '_ {
+        self.bases.values().map(|b| b.stamp)
     }
 }
 

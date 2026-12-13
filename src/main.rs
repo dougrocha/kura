@@ -1,5 +1,6 @@
 mod cli;
 mod live_sync;
+mod report;
 mod tui;
 
 use std::path::{Path, PathBuf};
@@ -14,12 +15,12 @@ use kura_server::{
     tailnet::Link,
 };
 
+use crate::report::{Report, Result};
 use clap::{CommandFactory, Parser};
 use kura_core::{
     Added, CaptionEdit, CaptionSource, CaptionText, Config, ConfigFile, FetchPolicy, HttpUrl, ImageFilter, ImageHash,
     ImageName, ImageRef, InvalidInput, Library, LibraryPaths, Outcome, Problem, Source, Tag,
 };
-use miette::{IntoDiagnostic, Result, miette};
 
 use crate::{
     cli::{Cli, Commands, ConfigAction, SyncAction},
@@ -30,7 +31,7 @@ use crate::{
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let Some(command) = cli.command else {
-        Cli::command().print_help().into_diagnostic()?;
+        Cli::command().print_help()?;
         println!();
         return Ok(());
     };
@@ -38,40 +39,40 @@ async fn main() -> Result<()> {
         library: cli.library,
         state: cli.state,
         clear_cache: cli.clear_cache,
-        config_file: ConfigFile::locate().into_diagnostic()?,
+        config_file: ConfigFile::locate()?,
     };
 
     match command {
-        Commands::Config { action } => config(&setup.config_file, action),
-        Commands::Nuke => setup.paths()?.0.destroy().await.into_diagnostic(),
+        Commands::Config { action } => config(&setup.config_file, action)?,
+        Commands::Nuke => setup.paths()?.0.destroy().await?,
         Commands::Serve(args) => {
             let (paths, _) = setup.paths()?;
-            kura_server::run(paths, setup.config_file, args).await.map_err(|e| miette!("{e}"))
+            kura_server::run(paths, setup.config_file, args).await.map_err(Report::msg)?;
         }
-        Commands::Tui { sync_bind } => browse(setup, Mode::Browse, sync_bind).await,
-        Commands::Pick => browse(setup, Mode::Pick, kura_server::sync::DEFAULT_BIND).await,
+        Commands::Tui { sync_bind } => browse(setup, Mode::Browse, sync_bind).await?,
+        Commands::Pick => browse(setup, Mode::Pick, kura_server::sync::DEFAULT_BIND).await?,
         Commands::Add { source, name, tags, created_at } => {
-            add(&setup.open().await?.lib, source, name, tags, created_at).await.into_diagnostic()
+            add(&setup.open().await?.lib, source, name, tags, created_at).await?;
         }
-        Commands::Remove { image, file } => remove(&setup.open().await?.lib, image, file).await.into_diagnostic(),
-        Commands::List { tag } => list(&setup.open().await?.lib, tag).await.into_diagnostic(),
-        Commands::Tags => tags(&setup.open().await?.lib).await.into_diagnostic(),
-        Commands::Tag { image, tag } => tag_image(&setup.open().await?.lib, image, tag).await.into_diagnostic(),
-        Commands::Untag { image, tag } => untag(&setup.open().await?.lib, image, tag).await.into_diagnostic(),
+        Commands::Remove { image, file } => remove(&setup.open().await?.lib, image, file).await?,
+        Commands::List { tag } => list(&setup.open().await?.lib, tag).await?,
+        Commands::Tags => tags(&setup.open().await?.lib).await?,
+        Commands::Tag { image, tag } => tag_image(&setup.open().await?.lib, image, tag).await?,
+        Commands::Untag { image, tag } => untag(&setup.open().await?.lib, image, tag).await?,
         Commands::Rename { image, new_name } => {
-            let edited = setup.open().await?.lib.rename(image, new_name).await.into_diagnostic()?;
+            let edited = setup.open().await?.lib.rename(image, new_name).await?;
             println!("Renamed to {}", edited.image.name());
-            Ok(())
         }
         Commands::Caption { image, text, none, clear, reread } => {
-            caption(&setup.open().await?.lib, image, text, none, clear, reread).await.into_diagnostic()
+            caption(&setup.open().await?.lib, image, text, none, clear, reread).await?;
         }
-        Commands::Doctor { fix } => doctor(&setup.open().await?.lib, fix).await.into_diagnostic(),
+        Commands::Doctor { fix } => doctor(&setup.open().await?.lib, fix).await?,
         Commands::Sync { action } => {
             let open = setup.open().await?;
-            sync(&open.lib, &open.device, &setup.config_file, action).await.into_diagnostic()
+            sync(&open.lib, &open.device, &setup.config_file, action).await?;
         }
     }
+    Ok(())
 }
 
 struct Setup {
@@ -89,17 +90,17 @@ struct Opened {
 
 impl Setup {
     fn paths(&self) -> Result<(LibraryPaths, Config)> {
-        let config = self.config_file.load().into_diagnostic()?;
-        let paths = LibraryPaths::resolve(self.library.as_deref(), self.state.as_deref(), &config).into_diagnostic()?;
+        let config = self.config_file.load()?;
+        let paths = LibraryPaths::resolve(self.library.as_deref(), self.state.as_deref(), &config)?;
         Ok((paths, config))
     }
 
     async fn open(&self) -> Result<Opened> {
         let (paths, config) = self.paths()?;
         let device = paths.device.clone();
-        let lib = Library::open(paths).await.into_diagnostic()?;
+        let lib = Library::open(paths).await?;
         if self.clear_cache {
-            lib.clear_thumbnails().await.into_diagnostic()?;
+            lib.clear_thumbnails().await?;
         }
         Ok(Opened { lib, device, config })
     }
@@ -107,9 +108,9 @@ impl Setup {
 
 async fn browse(setup: Setup, mode: Mode, bind: std::net::SocketAddr) -> Result<()> {
     let Opened { lib, device, config } = setup.open().await?;
-    let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await.into_diagnostic()?;
+    let app = KuraApp::new(lib.clone(), mode, config.close_after_copy).await?;
     let (_live, notes) = sync_for(mode, lib, device, bind, Link::real(setup.config_file)).unzip();
-    hako::run(app.with_sync(notes)).await.into_diagnostic()
+    Ok(hako::run(app.with_sync(notes)).await?)
 }
 
 fn sync_for(
@@ -507,21 +508,21 @@ fn config(file: &ConfigFile, action: Option<ConfigAction>) -> Result<()> {
         None => {
             println!("{}\n", file.path().display());
             for key in kura_core::KEYS {
-                let value = file.get(key.name).into_diagnostic()?;
+                let value = file.get(key.name)?;
                 let shown = value.unwrap_or_else(|| "(default)".to_owned());
                 println!("{:<26} {:<12} {}", key.name, shown, key.about);
             }
-            file.load().into_diagnostic()?;
+            file.load()?;
         }
-        Some(ConfigAction::Get { key }) => match file.get(&key).into_diagnostic()? {
+        Some(ConfigAction::Get { key }) => match file.get(&key)? {
             Some(value) => println!("{value}"),
             None => println!("(default)"),
         },
-        Some(ConfigAction::Set { key, value }) => file.set(&key, &value).into_diagnostic()?,
-        Some(ConfigAction::Unset { key }) => file.unset(&key).into_diagnostic()?,
+        Some(ConfigAction::Set { key, value }) => file.set(&key, &value)?,
+        Some(ConfigAction::Unset { key }) => file.unset(&key)?,
         Some(ConfigAction::Path) => println!("{}", file.path().display()),
         Some(ConfigAction::Edit) => {
-            file.create_template().into_diagnostic()?;
+            file.create_template()?;
             let path = file.path();
             let editor = std::env::var("VISUAL")
                 .or_else(|_| std::env::var("EDITOR"))
@@ -529,16 +530,12 @@ fn config(file: &ConfigFile, action: Option<ConfigAction>) -> Result<()> {
                 .filter(|e| !e.trim().is_empty())
                 .unwrap_or_else(|| "vi".to_owned());
             // Through the shell, so EDITOR="code --wait" works.
-            let status = std::process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("{editor} \"$0\""))
-                .arg(path)
-                .status()
-                .into_diagnostic()?;
+            let status =
+                std::process::Command::new("sh").arg("-c").arg(format!("{editor} \"$0\"")).arg(path).status()?;
             if !status.success() {
-                return Err(miette!("{editor} exited with {status}"));
+                return Err(Report::msg(format!("{editor} exited with {status}")));
             }
-            file.load().into_diagnostic()?;
+            file.load()?;
         }
     }
     Ok(())

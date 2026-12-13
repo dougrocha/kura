@@ -554,7 +554,7 @@ enum ControlListener {
 fn control_token() -> String {
     let mut bytes = [0u8; 32];
     aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source works");
-    hex::encode(bytes)
+    kura_core::hex::encode(bytes)
 }
 
 async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {
@@ -1240,8 +1240,9 @@ mod tests {
             all_three_started.wait().await;
             Err(unreachable())
         });
-        let together = tokio::time::timeout(Duration::from_secs(5), round).await;
-        assert!(together.is_ok(), "the three pulls never ran together");
+        // Pulls run one after another would wait at the barrier forever, and
+        // nextest fails a hung test, so no deadline races a slow machine.
+        let _ = round.await;
     }
 
     #[tokio::test]

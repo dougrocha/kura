@@ -134,17 +134,28 @@ impl ImageDoc {
         })
     }
 
+    /// Edits that re-send the values here carrying one of `stamps`, except those `held`
+    /// has too: `held` is what the ops still held wrote to this image. Comparing values,
+    /// not just stamps, matters because a copied library shares its original's clock,
+    /// so a value only the cut fork wrote can carry the stamp of a different held edit.
     pub(crate) fn reassert(
         &self,
         image: &ImageHash,
         stamps: &std::collections::BTreeSet<Stamp>,
+        held: &Self,
         me: ReplicaId,
     ) -> Vec<(Edit, Stamp)> {
-        let ours = |stamp: Stamp| stamps.contains(&stamp);
+        fn ours<T: PartialEq>(
+            stamps: &std::collections::BTreeSet<Stamp>,
+            field: &Lww<T>,
+            held: Option<&Lww<T>>,
+        ) -> bool {
+            stamps.contains(&field.stamp()) && held != Some(field)
+        }
         let just_after = |stamp: Stamp| Stamp::new(stamp.wall_ms(), stamp.counter().saturating_add(1), me);
         let mut edits = Vec::new();
         let mut named = false;
-        if let Some(present) = self.present.as_ref().filter(|p| ours(p.stamp())) {
+        if let Some(present) = self.present.as_ref().filter(|p| ours(stamps, p, held.present.as_ref())) {
             match (*present.value(), &self.fixed, &self.name) {
                 (true, Some(fixed), Some(name)) => {
                     let add = Edit::Add {
@@ -161,16 +172,19 @@ impl ImageDoc {
                 _ => {}
             }
         }
-        if let Some(name) = self.name.as_ref().filter(|n| !named && ours(n.stamp())) {
+        if let Some(name) = self.name.as_ref().filter(|n| !named && ours(stamps, n, held.name.as_ref())) {
             let rename = Edit::Rename { image: image.clone(), name: name.value().clone() };
             edits.push((rename, just_after(name.stamp())));
         }
-        for (tag, entry) in self.tags.entries().filter(|(_, e)| ours(e.stamp())) {
+        let held_tag = |tag: &Tag| held.tags.entries().find(|(t, _)| *t == tag).map(|(_, e)| e);
+        for (tag, entry) in self.tags.entries().filter(|(tag, e)| ours(stamps, e, held_tag(tag))) {
             let edit = Edit::Tag { image: image.clone(), tag: tag.clone(), present: *entry.value() };
             edits.push((edit, just_after(entry.stamp())));
         }
-        for (source, field) in [(CaptionSource::Ocr, &self.ocr), (CaptionSource::Manual, &self.manual)] {
-            if let Some(value) = field.as_ref().filter(|c| ours(c.stamp())) {
+        for (source, field, held) in
+            [(CaptionSource::Ocr, &self.ocr, &held.ocr), (CaptionSource::Manual, &self.manual, &held.manual)]
+        {
+            if let Some(value) = field.as_ref().filter(|c| ours(stamps, c, held.as_ref())) {
                 let edit = Edit::Caption { image: image.clone(), source, value: value.value().clone() };
                 edits.push((edit, just_after(value.stamp())));
             }
@@ -353,7 +367,7 @@ mod tests {
         );
         let queued = doc.stamps().filter(|s| s.replica() == MAC).collect();
 
-        let edits = doc.reassert(&hash(), &queued, ME);
+        let edits = doc.reassert(&hash(), &queued, &ImageDoc::default(), ME);
 
         let stamps: Vec<_> = edits.iter().map(|(_, stamp)| *stamp).collect();
         assert!(stamps.iter().all(|s| s.replica() == ME));
@@ -361,6 +375,26 @@ mod tests {
         assert_eq!(stamps[0], Stamp::new(120, 5, ME), "the add carries the later name's time");
         assert_eq!(stamps[1], Stamp::new(100, 1, ME), "the tag the add made");
         assert_eq!(stamps[2], Stamp::new(130, 1, ME));
+    }
+
+    #[test]
+    fn a_value_is_re_sent_unless_a_held_edit_wrote_that_same_value_at_its_stamp() {
+        const ME: ReplicaId = ReplicaId::from_bytes([3; 32]);
+        let rename = |name: &str| {
+            Edit::Rename { image: hash(), name: ImageName::parse(name).unwrap() }.delta(Stamp::new(120, 0, MAC))
+        };
+        let mut doc = add("cat", 100, MAC);
+        doc.merge_from(&rename("from-the-fork"));
+        let queued = [Stamp::new(120, 0, MAC)].into();
+
+        let same = doc.reassert(&hash(), &queued, &rename("from-the-fork"), ME);
+        assert!(same.is_empty(), "the held edit already wrote it: {same:?}");
+
+        // A copy shares its original's clock: the held edit has the fork's stamp but
+        // wrote another name.
+        let other = doc.reassert(&hash(), &queued, &rename("from-the-peer"), ME);
+        let name = ImageName::parse("from-the-fork").unwrap();
+        assert_eq!(other, [(Edit::Rename { image: hash(), name }, Stamp::new(120, 1, ME))]);
     }
 
     #[test]
