@@ -3,6 +3,7 @@ mod changes;
 mod config;
 mod error;
 mod health;
+pub mod hex;
 mod library;
 mod model;
 mod plural;

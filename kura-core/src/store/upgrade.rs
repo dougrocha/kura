@@ -9,22 +9,22 @@ use crate::{
     sync::{Edit, SafeExtension, record},
 };
 
-pub(crate) async fn run(store: &Store) -> Result<()> {
+pub(crate) async fn run(store: &Store, new_replica: Option<ReplicaId>) -> Result<()> {
     sqlx::migrate!().run(store.pool()).await.map_err(|e| match e {
         MigrateError::VersionMissing(v) => Error::Setup(format!(
             "this library was upgraded by a newer version of kura (migration {v}); update kura to open it"
         )),
         e => internal("running migrations", e),
     })?;
-    bootstrap_sync(store).await
+    bootstrap_sync(store, new_replica).await
 }
 
-async fn bootstrap_sync(store: &Store) -> Result<()> {
+async fn bootstrap_sync(store: &Store, new_replica: Option<ReplicaId>) -> Result<()> {
     let mut tx = store.begin_write().await?;
     if tx.replica().await?.is_some() {
         return Ok(());
     }
-    let me = ReplicaId::random();
+    let me = new_replica.unwrap_or_else(ReplicaId::random);
     tx.put_replica(ReplicaRow { me, clock: Clock::new(me).last(), restored: false }).await?;
 
     let mut images = tx.images(Query::default()).await?;
