@@ -9,8 +9,8 @@ use crate::{
 
 pub(crate) use super::project::project;
 
-pub(crate) async fn record_local(tx: &mut Tx, layout: &Layout, edit: Edit) -> Result<Projected> {
-    let now = u64::try_from(Timestamp::now().as_millisecond()).unwrap_or(0);
+pub(crate) async fn record_local(tx: &mut Tx, layout: &Layout, edit: Edit, now: Timestamp) -> Result<Projected> {
+    let now = u64::try_from(now.as_millisecond()).unwrap_or(0);
     let stamp = append_local(tx, &edit, now).await?;
     apply(tx, layout, &edit, stamp).await
 }

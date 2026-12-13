@@ -221,11 +221,30 @@ const RENAMES: [&str; 6] = ["cat", "Cat", "CAT", "Ä", "ä", "dog"];
 
 const SEED: u64 = 2;
 
+/// A library whose clock stands still and whose sync ID is fixed, so two edits
+/// stamped at the same instant are always ordered the same way and every run of
+/// [`random_edits`] takes the same path.
+async fn open_fixed(root: &Path, id: u8) -> Library {
+    let limits = kura_core::Limits {
+        now: || kura_core::Timestamp::from_second(1_700_000_000).unwrap(),
+        replica: Some(kura_core::ReplicaId::from_bytes([id; 32])),
+        ..common::quick()
+    };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
+
+/// An edit `random_edits` makes may be refused, but only for the name it picked.
+fn refused_for_its_name<T: std::fmt::Debug>(result: kura_core::Result<T>) {
+    if let Err(e) = result {
+        assert!(matches!(e, kura_core::Error::NameTaken(_)), "{e:?}");
+    }
+}
+
 async fn random_edits(seed: u64) {
     let tmp = tempfile::tempdir().unwrap();
     let mut libs = Vec::new();
     for i in 0..3 {
-        libs.push(open(&tmp.path().join(format!("lib{i}"))).await);
+        libs.push(open_fixed(&tmp.path().join(format!("lib{i}")), i + 1).await);
     }
     let mut rng = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
     let mut next = |n: u64| {
@@ -240,11 +259,11 @@ async fn random_edits(seed: u64) {
         match next(7) {
             0 | 1 => {
                 let seed = u8::try_from(next(8)).unwrap();
-                let _ = lib.add(Source::bytes(png(seed), None), NewName::FromSource, &[], None).await;
+                refused_for_its_name(lib.add(Source::bytes(png(seed), None), NewName::FromSource, &[], None).await);
             }
             2 => {
                 if let Some(h) = pick(next(100)) {
-                    let _ = lib.rename(h, name(RENAMES[next(RENAMES.len() as u64) as usize])).await;
+                    refused_for_its_name(lib.rename(h, name(RENAMES[next(RENAMES.len() as u64) as usize])).await);
                 }
             }
             3 => {
@@ -279,7 +298,7 @@ async fn random_edits(seed: u64) {
             }
         }
     }
-    let observer = open(&tmp.path().join("observer")).await;
+    let observer = open_fixed(&tmp.path().join("observer"), 9).await;
     for lib in &libs {
         observer.pull_from(lib).await.unwrap();
     }
