@@ -9,7 +9,6 @@ bytes = { workspace = true }
 directories = { workspace = true }
 futures = { workspace = true }
 hako = { workspace = true, default-features = false }
-hex = { workspace = true }
 image = { workspace = true }
 jiff = { workspace = true }
 nucleo-matcher = { workspace = true }

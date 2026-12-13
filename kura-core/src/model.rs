@@ -41,7 +41,7 @@ impl ImageHash {
     }
 
     pub(crate) fn from_digest(hasher: Sha256) -> Self {
-        Self(hex::encode(hasher.finalize()))
+        Self(crate::hex::encode(hasher.finalize()))
     }
 
     pub fn as_str(&self) -> &str {

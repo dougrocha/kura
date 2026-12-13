@@ -554,7 +554,7 @@ enum ControlListener {
 fn control_token() -> String {
     let mut bytes = [0u8; 32];
     aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source works");
-    hex::encode(bytes)
+    kura_core::hex::encode(bytes)
 }
 
 async fn require_token(State(token): State<Arc<str>>, request: Request, next: Next) -> Response {

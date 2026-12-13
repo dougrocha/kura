@@ -110,14 +110,14 @@ impl Fingerprint {
     }
 
     pub fn short(&self) -> String {
-        let hex = hex::encode(&self.0[..6]);
+        let hex = kura_core::hex::encode(&self.0[..6]);
         format!("{} {} {}", &hex[0..4], &hex[4..8], &hex[8..12])
     }
 }
 
 impl fmt::Display for Fingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&hex::encode(self.0))
+        f.write_str(&kura_core::hex::encode(self.0))
     }
 }
 
@@ -132,7 +132,7 @@ impl FromStr for Fingerprint {
 
     fn from_str(s: &str) -> std::result::Result<Self, String> {
         let mut bytes = [0; 32];
-        hex::decode_to_slice(s, &mut bytes).map_err(|_| format!("'{s}' is not a device fingerprint"))?;
+        kura_core::hex::decode_to_slice(s, &mut bytes).map_err(|_| format!("'{s}' is not a device fingerprint"))?;
         Ok(Self(bytes))
     }
 }
