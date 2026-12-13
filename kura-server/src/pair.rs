@@ -105,11 +105,11 @@ fn signed(side: Side, transcript: &[u8]) -> Vec<u8> {
 }
 
 fn proof(key: &[u8], side: Side, transcript: &[u8]) -> String {
-    hex::encode(hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), &signed(side, transcript)))
+    kura_core::hex::encode(hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), &signed(side, transcript)))
 }
 
 fn proves(key: &[u8], side: Side, transcript: &[u8], given: &str) -> bool {
-    let Ok(given) = hex::decode(given) else { return false };
+    let Ok(given) = kura_core::hex::decode(given) else { return false };
     hmac::verify(&hmac::Key::new(hmac::HMAC_SHA256, key), &signed(side, transcript), &given).is_ok()
 }
 
@@ -173,7 +173,7 @@ impl Pairing {
         if open.pending.len() >= MAX_PENDING && !open.pending.contains_key(&caller.fingerprint) {
             return Err(refused("too_many_pairings", "too many devices are pairing at once"));
         }
-        let message = hex::decode(&hello.spake).unwrap_or_default();
+        let message = kura_core::hex::decode(&hello.spake).unwrap_or_default();
         let (spake, reply) = Spake2::<Ed25519Group>::start_a(
             &open.code.password(),
             &Identity::new(SERVER_ID),
@@ -182,7 +182,7 @@ impl Pairing {
         let key = spake.finish(&message).map_err(|_| refused("bad_pairing", "that isn't a pairing message"))?;
         let port = hello.port.filter(|&p| p != 0);
         open.pending.insert(caller.fingerprint, Pending { name: clean_name(&hello.name), key, port });
-        Ok(Hello { spake: hex::encode(reply), name: self.0.device.key.name().to_owned(), port: None })
+        Ok(Hello { spake: kura_core::hex::encode(reply), name: self.0.device.key.name().to_owned(), port: None })
     }
 
     fn confirm(&self, caller: &Caller, confirm: &Confirm) -> ApiResult<Confirm> {
@@ -285,9 +285,9 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
     let reply: Hello = server
-        .post("pair/hello", &Hello { spake: hex::encode(message), name: device.key.name().to_owned(), port })
+        .post("pair/hello", &Hello { spake: kura_core::hex::encode(message), name: device.key.name().to_owned(), port })
         .await?;
-    let message = hex::decode(&reply.spake).map_err(|_| garbled())?;
+    let message = kura_core::hex::decode(&reply.spake).map_err(|_| garbled())?;
     let key = spake.finish(&message).map_err(|_| garbled())?;
     let them = server.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
     let name = clean_name(&reply.name);
@@ -392,13 +392,15 @@ mod tests {
 
         let (spake, message) =
             Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
-        let reply = ok(pairing.hello(&real, &Hello { spake: hex::encode(message), name: "arsene".into(), port: None }));
+        let reply =
+            ok(pairing
+                .hello(&real, &Hello { spake: kura_core::hex::encode(message), name: "arsene".into(), port: None }));
         assert!(pairing.confirm(&other, &Confirm { proof: "00".into() }).is_err());
         let (_, junk) =
             Spake2::<Ed25519Group>::start_b(&Password::new("0"), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
-        ok(pairing.hello(&other, &Hello { spake: hex::encode(junk), name: "x".into(), port: None }));
+        ok(pairing.hello(&other, &Hello { spake: kura_core::hex::encode(junk), name: "x".into(), port: None }));
 
-        let key = spake.finish(&hex::decode(reply.spake).unwrap()).unwrap();
+        let key = spake.finish(&kura_core::hex::decode(reply.spake).unwrap()).unwrap();
         let seen = transcript(server.key.fingerprint(), real.fingerprint, server.key.name(), "arsene");
         ok(pairing.confirm(&real, &Confirm { proof: proof(&key, Side::Client, &seen) }));
         let saved = server.paired.find("arsene").unwrap().unwrap();
