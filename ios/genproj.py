@@ -230,7 +230,6 @@ proj_common = {
  "ALWAYS_SEARCH_USER_PATHS":"NO","CLANG_ENABLE_MODULES":"YES","ENABLE_USER_SCRIPT_SANDBOXING":"NO",
  "IPHONEOS_DEPLOYMENT_TARGET":"26.0","SDKROOT":"iphoneos","SWIFT_VERSION":"6.0","ENABLE_STRICT_OBJC_MSGSEND":"YES",
  "GCC_C_LANGUAGE_STANDARD":"gnu17","CLANG_CXX_LANGUAGE_STANDARD":"\"gnu++20\"",
- # One setting names the app, its extension, tests and group, so a build can pass KURA_APP_ID to install beside the real app.
  "KURA_APP_ID":app_id,"KURA_APP_GROUP":"\"group.$(KURA_APP_ID)\"",
 }
 def conf(key, name, settings):
@@ -311,7 +310,6 @@ open(os.path.join(scheme_dir, "KuraScreens.xcscheme"), "w").write(f"""<?xml vers
    </LaunchAction>
 </Scheme>
 """)
-# A shared scheme turns off Xcode's automatic ones, and `ios/build.sh` builds the scheme named Kura.
 open(os.path.join(scheme_dir, "Kura.xcscheme"), "w").write(f"""<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion = "2720" version = "1.7">
    <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">

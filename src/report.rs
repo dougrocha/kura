@@ -1,5 +1,3 @@
-//! The error `main` returns: any error, printed with the errors that caused it.
-
 use std::{error::Error, fmt};
 
 pub type Result<T, E = Report> = std::result::Result<T, E>;

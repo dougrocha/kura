@@ -139,7 +139,6 @@ fn listen(daemon: &ServiceDaemon, wait: Duration, wanted: Option<Fingerprint>) -
 
 fn parse(service: &ResolvedService) -> Option<Nearby> {
     let fingerprint: Fingerprint = service.get_property_val_str("fp")?.parse().ok()?;
-    // Link-local IPv6 needs an interface to connect, which an `ip:port` can't carry.
     let mut addresses: Vec<IpAddr> =
         service.get_addresses().iter().map(|a| a.to_ip_addr()).filter(|a| !is_link_local_v6(a)).collect();
     addresses.sort_by_key(|a| (a.is_ipv6(), *a));

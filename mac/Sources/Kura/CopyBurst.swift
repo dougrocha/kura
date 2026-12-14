@@ -106,7 +106,6 @@ struct CopyButton: View {
             copy()
             copies += 1
         } label: {
-            // A plain HStack, not a Label: in a List row a Label takes the row's icon column.
             ZStack {
                 Text(title).hidden()
                 Self.copiedText.hidden()

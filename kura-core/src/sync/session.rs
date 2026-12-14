@@ -132,16 +132,10 @@ impl Loaded {
     }
 }
 
-/// What the ops still held wrote, per image in `queued`, for [`Library::reassert`]
-/// to tell a value only a cut fork wrote from one the peer's history wrote too.
-///
-/// Only an edit that can be read counts. A stamp alone proves nothing: a copied
-/// library shares its original's clock, so the start of a trimmed or snapshot
-/// history (which keeps no edit), or an edit kind from a newer version, can carry
-/// the stamp of a different value the fork wrote. Re-sending a value the peer
-/// already holds only writes it again just after the original; skipping one only
-/// the fork wrote loses it for good.
-fn held_writes(loaded: &Loaded, queued: &BTreeMap<ImageHash, BTreeSet<Stamp>>) -> BTreeMap<ImageHash, super::ImageDoc> {
+fn readable_held_writes(
+    loaded: &Loaded,
+    queued: &BTreeMap<ImageHash, BTreeSet<Stamp>>,
+) -> BTreeMap<ImageHash, super::ImageDoc> {
     let mut held: BTreeMap<ImageHash, super::ImageDoc> = BTreeMap::new();
     for (origin, _) in loaded.log.vector().iter() {
         let after = loaded.log.floor(origin).saturating_sub(1);
@@ -593,7 +587,7 @@ impl Library {
             return Ok(0);
         }
         let loaded = load(&mut tx).await?;
-        let held = held_writes(&loaded, &queued);
+        let held = readable_held_writes(&loaded, &queued);
         let mut sent = 0;
         let mut dropped = Vec::new();
         for (image, stamps) in queued {

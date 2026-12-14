@@ -1,6 +1,3 @@
-//! Checks on `.claude/skills/verify-kura/kv.sh`, the script agents use to drive
-//! throwaway Kura instances. Each test enforces a rule the skill used to state in prose.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -11,7 +8,6 @@ fn kv_sh() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(".claude/skills/verify-kura/kv.sh")
 }
 
-/// The scratch and evidence folders kv.sh uses for one run id, removed on drop.
 struct Run {
     id: String,
 }
@@ -36,8 +32,6 @@ impl Run {
         let _ = fs::remove_dir_all(self.evidence());
     }
 
-    /// Runs kv.sh with a fake `rex` first on PATH that prints `screen` for
-    /// `capture` and records every `send` in the returned log.
     fn kv(&self, args: &[&str], screen: &str) -> (Output, String) {
         let fake = tempfile::tempdir().unwrap();
         let screen_file = fake.path().join("screen");

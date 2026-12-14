@@ -33,8 +33,6 @@ struct LibraryView: View {
                         .offset(x: tile.frame.minX, y: tile.frame.minY)
                     }
                 }
-                // The grid takes the width it is given and never asks for its own: a fixed width here
-                // would hold the scroll view at the old width after the phone turns.
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: masonry.height, maxHeight: masonry.height, alignment: .topLeading)
                 .animation(.snappy(duration: 0.3), value: library.visibleImages.map(\.hash))
                 .padding(.horizontal, Self.margin)
@@ -102,7 +100,6 @@ struct LibraryView: View {
         }
     }
 
-    /// The screenshot tests set KURA_OPEN_IMAGE to open an image's editor at launch, without the touch-and-hold menu.
     private static var openAtLaunch = ProcessInfo.processInfo.environment["KURA_OPEN_IMAGE"]
 
     private func openForScreenshots() {

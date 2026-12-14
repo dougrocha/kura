@@ -3,7 +3,6 @@ import SwiftUI
 import VisionKit
 
 struct CodeScanner: View {
-    /// Where to look for codes, in this view's coordinates; the rest of the picture is ignored.
     var region: CGRect = .zero
     let found: (PairLink) -> Void
     var failed: (String) -> Void = { _ in }
@@ -47,7 +46,6 @@ private struct Camera: UIViewControllerRepresentable {
         return scanner
     }
 
-    // Scanning starts only once the region is in place, so a code outside the brackets can't pair before layout.
     func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
         guard !region.isEmpty else { return }
         if scanner.regionOfInterest != region { scanner.regionOfInterest = region }

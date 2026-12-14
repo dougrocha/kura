@@ -213,12 +213,10 @@ final class LibraryModel {
         deleteRequests += 1
     }
 
-    /// A menu command for the selected image, carried out by its detail view.
     func request(_ kind: ImageAction.Kind) {
         pendingAction = selected.map { ImageAction(hash: $0.hash, kind: kind) }
     }
 
-    /// Whether `kind` was requested for `image`; answering yes consumes the request.
     func take(_ kind: ImageAction.Kind, for image: KuraImage) -> Bool {
         guard let pendingAction, pendingAction.hash == image.hash, pendingAction.kind == kind else { return false }
         self.pendingAction = nil

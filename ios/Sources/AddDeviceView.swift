@@ -1,8 +1,6 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// A half-height sheet. A Scan / Enter Code switch at the top swaps the camera for the address and code, at the same
-/// height. Swipe down to close it.
 struct AddDeviceView: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
@@ -34,9 +32,7 @@ struct AddDeviceView: View {
     }
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    // The iPhone can't ask Tailscale who a device is, so it always pairs by code.
     private var ready: Bool { !target.isEmpty && code.count == 6 && !pairing }
-    // Offered whenever the phone has a camera, even with access denied, so Allow Camera stays reachable.
     // The simulator has no camera; sample mode shows a stand-in so the layout can be seen.
     private var canScan: Bool { access != .none || SampleDevices.enabled }
     private var scanning: Bool { canScan && !typing }
@@ -55,7 +51,6 @@ struct AddDeviceView: View {
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
-        // Pairing takes a moment; keep the sheet up so its result isn't lost.
         .interactiveDismissDisabled(pairing)
         .disabled(pairing)
         .animation(.default, value: failure)
@@ -107,15 +102,10 @@ struct AddDeviceView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: Scan
-
     @ViewBuilder private var scanner: some View {
         if typeSize.isAccessibilitySize {
-            // Large text needs the room: keep a usable camera and let the words scroll below it.
             ScrollView {
                 VStack(spacing: 12) {
-                    // A message inside a clipped camera could be cut off, so it goes under it here. With nothing to
-                    // show in the camera, the message takes its place so its button is in reach without scrolling.
                     if failure == nil, access == .ready || access == .ask || SampleDevices.enabled {
                         camera(showingStatus: false).frame(height: 260)
                     }
@@ -147,7 +137,6 @@ struct AddDeviceView: View {
             ZStack {
                 if access == .ready, failure == nil {
                     CodeScanner(region: Viewfinder.square(in: geometry.size)) { link in
-                        // A scan pairs with its own address and code, and leaves anything typed alone.
                         guard !pairing, !typing else { return }
                         pair(link.address, code: link.code)
                     } failed: { failure = $0 }
@@ -167,7 +156,6 @@ struct AddDeviceView: View {
         .clipShape(.rect(cornerRadius: 28))
     }
 
-    /// Pairing, a failed scan, or why the camera is off, with what to do about it.
     @ViewBuilder private var status: some View {
         if pairing {
             ProgressView("Pairing…")
@@ -201,8 +189,6 @@ struct AddDeviceView: View {
             .background(.regularMaterial, in: .rect(cornerRadius: 16))
         }
     }
-
-    // MARK: Enter Code
 
     private var fields: some View {
         Form {
@@ -242,10 +228,8 @@ struct AddDeviceView: View {
                 }
             }
             .listRowBackground(Color(.secondarySystemGroupedBackground))
-            // A device being paired again keeps its name and icon on its own page, so nothing here can overwrite them.
             if !repairing {
                 Section("Device Details") {
-                    // Until pairing, the address is the best guess at the name the device will give itself.
                     DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: target),
                                    placeholder: "Name (optional)")
                 }
@@ -268,7 +252,6 @@ struct AddDeviceView: View {
         }
     }
 
-    /// A field with its label beside it, or above it at the largest text sizes so the field keeps its width.
     @ViewBuilder private func labelled(_ title: String, @ViewBuilder field: () -> some View) -> some View {
         if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 4) {
@@ -284,7 +267,6 @@ struct AddDeviceView: View {
         }
     }
 
-    /// The forms an address can take, shown in turn while the field is empty.
     private static let addresses = ["192.168.1.20", "studio-mac.local", "studio-mac.tail1234.ts.net", "kura.example.com:7879"]
 
     private func pair(_ address: String, code: String, label: DeviceLabel = DeviceLabel()) {
@@ -306,8 +288,6 @@ struct AddDeviceView: View {
     }
 }
 
-/// An icon and a name on one line: how this iPhone shows a paired device. The icon menu starts on Automatic, which
-/// guesses from the name.
 struct DeviceLabelRow: View {
     @Binding var name: String
     @Binding var icon: DeviceIcon?
@@ -324,13 +304,10 @@ struct DeviceLabelRow: View {
                     }
                 }
             } label: {
-                // Just the icon, in the column the other rows use, so the row stays as slim as its text. The tap
-                // area reaches past the icon to fill the row.
                 Image(systemName: icon?.symbol ?? automatic)
                     .foregroundStyle(.tint)
                     .frame(width: RowIcon.side)
                     .frame(minHeight: 24)
-                    // At least 44 points each way, reaching into the row's own padding rather than adding height.
                     .contentShape(.rect.inset(by: -10))
             }
             .accessibilityLabel("Choose Device Icon")
@@ -342,7 +319,6 @@ struct DeviceLabelRow: View {
     }
 }
 
-/// Placeholder text that cycles through examples: each one rises and fades out as the next rises into place.
 private struct RotatingPlaceholder: View {
     let examples: [String]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -371,7 +347,6 @@ private struct RotatingPlaceholder: View {
     }
 }
 
-/// Corner brackets that frame where the code should go. The scanner reads only inside the same square.
 private struct Viewfinder: View {
     static func square(in size: CGSize) -> CGRect {
         let side = max(min(size.width, size.height) - 72, 0)
@@ -407,7 +382,6 @@ private struct Viewfinder: View {
     }
 }
 
-/// What the camera might see in the simulator: a QR code on a screen across the desk.
 private struct SampleCamera: View {
     var body: some View {
         ZStack {

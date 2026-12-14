@@ -27,7 +27,6 @@ listeners() {
 }
 
 stragglers() {
-  # The needle is split in two so awk's own command line doesn't match it.
   ps -axww -o pid=,command= | awk -v f=--library -v s="$(scratch)/" -v me="$$" -v up="$PPID" 'index($0, f " " s) && $1 != me && $1 != up'
 }
 
@@ -58,7 +57,7 @@ cmd_up() {
   printf '[sync]\ntailscale = false\n' >"$d/config.toml"
   local args=(serve --library "$d/library" --state "$d/state" --bind 127.0.0.1:0)
   ((sync)) && args+=(--sync --sync-bind 127.0.0.1:0)
-  # New session, so the server outlives the shell that started it. python3 because macOS has no setsid.
+  # python3 because macOS has no setsid.
   KURA_CONFIG="$d/config.toml" KURA_STATE="$d/state" \
     python3 -I -c 'import os, sys; os.setsid(); os.execv(sys.argv[1], sys.argv[1:])' "$KURA" "${args[@]}" \
     >"$d/server.log" 2>&1 </dev/null &

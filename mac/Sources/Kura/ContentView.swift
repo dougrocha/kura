@@ -39,9 +39,6 @@ struct ContentView: View {
             } primaryAction: { ids in
                 Task { await library.pick(library.image(in: ids)) }
             }
-            // The copy downloads the file, so it can't hand SwiftUI providers
-            // synchronously. SwiftUI may clear the clipboard for the empty
-            // answer, so a failed copy restores what was there.
             .onCopyCommand {
                 let snapshot = Pasteboard.snapshot()
                 Task { await library.copy(restoring: snapshot) }

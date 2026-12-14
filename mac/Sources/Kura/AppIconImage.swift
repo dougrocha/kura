@@ -11,7 +11,6 @@ struct AppIconImage: View {
 
     var body: some View {
         #if os(macOS)
-        // A Mac icon carries its own shape and margin.
         Image(nsImage: NSApp.applicationIconImage)
             .resizable()
             .interpolation(.high)
