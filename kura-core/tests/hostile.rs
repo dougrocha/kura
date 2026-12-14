@@ -140,6 +140,37 @@ async fn a_copy_and_its_original_agree_on_one_name_given_in_the_same_millisecond
     assert!(on_a == ["named-on-a"] || on_a == ["named-on-b"], "{on_a:?}");
 }
 
+#[tokio::test]
+async fn a_copy_keeps_its_same_millisecond_edit_when_the_original_answers_with_a_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let trimming = |paths| Library::open_with(paths, Limits { now: one_instant, keep_ops: 0, ..common::quick() });
+    let original = trimming(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
+    let _ = add(&original, 7, "before").await;
+    original.close().await;
+    copy_dir(&tmp.path().join("a"), &tmp.path().join("b"));
+    let a = trimming(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
+    let b = trimming(LibraryPaths { marks: tmp.path().join("b-marks"), ..LibraryPaths::under(tmp.path().join("b")) })
+        .await
+        .unwrap();
+    let _ = add(&a, 8, "on-a").await;
+    let _ = add(&b, 9, "on-b").await;
+    // Once a third library holds a's edits, a trims them, so it answers the copy
+    // with a snapshot whose history starts at a's colliding edit.
+    let c = trimming(LibraryPaths::under(tmp.path().join("c"))).await.unwrap();
+    c.pull_from(&a).await.unwrap();
+    a.pull_from(&c).await.unwrap();
+
+    let first = b.pull_from(&a).await.unwrap();
+    assert!(first.snapshot && first.reborn, "{first:?}");
+    a.pull_from(&b).await.unwrap();
+    b.pull_from(&a).await.unwrap();
+    for lib in [&a, &b] {
+        let mut got = names(lib).await;
+        got.sort();
+        assert_eq!(got, ["before", "on-a", "on-b"]);
+    }
+}
+
 fn redate(reply: &mut Value, to: &str) {
     for op in ops(reply) {
         *op = serde_json::from_str(&op.to_string().replace("2023-11-14T22:13:20Z", to)).unwrap();

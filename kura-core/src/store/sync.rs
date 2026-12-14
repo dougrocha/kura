@@ -34,10 +34,6 @@ impl LoadedLogIndex {
     pub(crate) fn base(&self, origin: ReplicaId) -> Option<Head> {
         self.bases.get(&origin).copied()
     }
-
-    pub(crate) fn base_stamps(&self) -> impl Iterator<Item = Stamp> + '_ {
-        self.bases.values().map(|b| b.stamp)
-    }
 }
 
 fn parse<T: std::str::FromStr<Err = scuttle_sync::ParseError>>(s: &str) -> Result<T> {
