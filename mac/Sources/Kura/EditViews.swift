@@ -137,7 +137,7 @@ struct DetailPills: View {
         }
         .onChange(of: draft) { failure = nil }
         .onChange(of: library.pendingAction, initial: true) {
-            if library.take(.addTag, for: image) { adding = true }
+            library.fulfillRequest(.addTag, for: image) { adding = true }
         }
     }
 
@@ -298,8 +298,10 @@ private struct TextPill: View {
         }
         .sheet(isPresented: $editing) { CaptionEditSheet(image: image) }
         .onChange(of: library.pendingAction, initial: true) {
-            guard library.take(.scan, for: image), !scanning else { return }
-            if isManual { replacing = true } else { scan() }
+            library.fulfillRequest(.scan, for: image) {
+                guard !scanning else { return }
+                if isManual { replacing = true } else { scan() }
+            }
         }
         .confirmationDialog("Replace your text?", isPresented: $replacing, titleVisibility: .visible) {
             Button("Replace", role: .destructive) { run { await library.scanForText(image) } }

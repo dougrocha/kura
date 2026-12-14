@@ -122,6 +122,17 @@ final class ScreenshotTests: XCTestCase {
         tap("Enter Code")
         settle(1)
         shot("ios-add-device-code")
+
+        let pair = app.buttons["Pair"]
+        let code = app.textFields["Code"]
+        XCTAssertFalse(pair.isEnabled, "Pair is on with nothing entered")
+        app.textFields["Address"].tap()
+        app.textFields["Address"].typeText("studio-mac.local\n")
+        code.typeText("12345")
+        XCTAssertFalse(pair.isEnabled, "Pair is on with five digits")
+        code.typeText("67")
+        XCTAssertEqual(code.value as? String, "123456", "the code field took more than six digits")
+        XCTAssertTrue(pair.isEnabled, "Pair is off with an address and six digits")
     }
 
     func testRenameDevice() {
@@ -132,7 +143,10 @@ final class ScreenshotTests: XCTestCase {
         let name = app.textFields["Name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5), "the device page has no name field")
         name.tap()
-        name.typeText("Render Box\n")
+        name.typeText("Render ")
+        settle()
+        XCTAssertEqual(name.value as? String, "Render ", "the saved name took back the trailing space being typed")
+        name.typeText("Box\n")
         settle()
         shot("ios-device-page")
         back(from: "Render Box")
@@ -145,6 +159,24 @@ final class ScreenshotTests: XCTestCase {
         name.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Render Box".count) + "\n")
         back(from: "Studio Mac")
         XCTAssertTrue(studio.waitForExistence(timeout: 5), "clearing the name didn't bring back the device's own")
+
+        studio.tap()
+        let icon = app.buttons["Choose Device Icon"]
+        XCTAssertTrue(icon.waitForExistence(timeout: 5), "the device page has no icon button")
+        XCTAssertEqual(icon.value as? String, "Automatic")
+        chooseIcon("Server", on: icon)
+        back(from: "Studio Mac")
+        studio.tap()
+        XCTAssertTrue(icon.waitForExistence(timeout: 5))
+        XCTAssertEqual(icon.value as? String, "Server", "the icon didn't stay saved")
+        chooseIcon("Automatic", on: icon)
+        back(from: "Studio Mac")
+    }
+
+    private func chooseIcon(_ title: String, on icon: XCUIElement) {
+        icon.tap()
+        tap(title)
+        XCTAssertEqual(icon.value as? String, title, "choosing \(title) didn't change the icon")
     }
 
     /// The library's bar sits under the Settings sheet, so match the page's own.

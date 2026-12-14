@@ -22,10 +22,26 @@ struct ImageActionTests {
         let library = try model()
         library.selection = image(2).id
         library.request(.addTag)
-        #expect(!library.take(.addTag, for: image(1)))
-        #expect(!library.take(.scan, for: image(2)))
-        #expect(library.take(.addTag, for: image(2)))
-        #expect(!library.take(.addTag, for: image(2)))
+        var performed: [String] = []
+        library.fulfillRequest(.addTag, for: image(1)) { performed.append("other image") }
+        library.fulfillRequest(.scan, for: image(2)) { performed.append("other kind") }
+        #expect(performed.isEmpty && library.pendingAction != nil, "a mismatch must leave the request waiting")
+        library.fulfillRequest(.addTag, for: image(2)) { performed.append("add tag") }
+        library.fulfillRequest(.addTag, for: image(2)) { performed.append("add tag again") }
+        #expect(performed == ["add tag"])
+        #expect(library.pendingAction == nil)
+    }
+
+    @Test func aNewerMenuCommandReplacesAnUnfulfilledOne() throws {
+        let library = try model()
+        library.selection = image(1).id
+        library.request(.addTag)
+        library.selection = image(2).id
+        library.request(.scan)
+        var performed: [String] = []
+        library.fulfillRequest(.addTag, for: image(1)) { performed.append("stale") }
+        library.fulfillRequest(.scan, for: image(2)) { performed.append("scan") }
+        #expect(performed == ["scan"])
     }
 
     @Test func aMenuCommandWithNothingSelectedDoesNothing() throws {

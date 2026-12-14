@@ -1,5 +1,15 @@
 import SwiftUI
 
+struct LaunchConfiguration {
+    var openImage: String?
+}
+
+extension LaunchConfiguration {
+    init(environment: [String: String]) {
+        self.init(openImage: environment["KURA_OPEN_IMAGE"])
+    }
+}
+
 @main
 struct KuraPhoneApp: App {
     @State private var library = LibraryModel()
@@ -8,7 +18,7 @@ struct KuraPhoneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            LibraryView()
+            LibraryView(launch: LaunchConfiguration(environment: ProcessInfo.processInfo.environment))
                 .environment(library)
                 .preferredColorScheme(appearance.colorScheme)
                 .task { await library.run() }

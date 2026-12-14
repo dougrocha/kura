@@ -22,27 +22,54 @@ struct AddDeviceView: View {
 
     private enum Field { case address, code }
 
-    private let repairing: Bool
+    private enum Mode {
+        case newDevice
+        case pairAgain
+    }
+
+    private enum ScanAvailability {
+        case noCamera, preview, withheld
+    }
+
+    private let mode: Mode
 
     init(model: DevicesModel, enterCodeFor name: String? = nil) {
         self.model = model
-        repairing = name != nil
+        mode = name == nil ? .newDevice : .pairAgain
         _typing = State(initialValue: name != nil)
         _address = State(initialValue: name ?? "")
     }
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var ready: Bool { !target.isEmpty && code.count == 6 && !pairing }
+    private var typedRequest: PairingRequest? { PairingRequest(address: target, code: code, label: label) }
+
+    private var label: DeviceLabel {
+        switch mode {
+        case .newDevice: DeviceLabel(name: name, icon: icon?.symbol)
+        case .pairAgain: DeviceLabel()
+        }
+    }
+
     // The simulator has no camera; sample mode shows a stand-in so the layout can be seen.
-    private var canScan: Bool { access != .none || SampleDevices.enabled }
-    private var scanning: Bool { canScan && !typing }
+    private var scanAvailability: ScanAvailability {
+        if SampleDevices.enabled { return .preview }
+        switch access {
+        case .ready, .ask: return .preview
+        case .off, .blocked: return .withheld
+        case .none: return .noCamera
+        }
+    }
+
+    private var offersScan: Bool { scanAvailability != .noCamera }
+    private var scanning: Bool { offersScan && !typing }
+    private var statusOverCamera: Bool { !typeSize.isAccessibilitySize }
 
     var body: some View {
         NavigationStack {
             Group {
                 if scanning { scanner } else { fields }
             }
-            .navigationTitle(canScan ? "" : "Add Device")
+            .navigationTitle(offersScan ? "" : "Add Device")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) {
@@ -74,7 +101,7 @@ struct AddDeviceView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        if canScan {
+        if offersScan {
             ToolbarItem(placement: .principal) {
                 Picker("Pairing Method", selection: $typing) {
                     Text("Scan").tag(false)
@@ -87,7 +114,7 @@ struct AddDeviceView: View {
     }
 
     private var pairButton: some View {
-        Button { pair(target, code: code, label: DeviceLabel(name: name, icon: icon?.symbol)) } label: {
+        Button { if let typedRequest { pair(typedRequest) } } label: {
             ZStack {
                 Text("Pair").opacity(pairing ? 0 : 1)
                 if pairing { ProgressView() }
@@ -96,31 +123,31 @@ struct AddDeviceView: View {
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
-        .disabled(!ready)
+        .disabled(typedRequest == nil || pairing)
         .accessibilityLabel(pairing ? "Pairing" : "Pair")
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
     }
 
     @ViewBuilder private var scanner: some View {
-        if typeSize.isAccessibilitySize {
+        if statusOverCamera {
+            VStack(spacing: 12) {
+                camera.frame(maxHeight: .infinity)
+                scanHint
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 4)
+        } else {
             ScrollView {
                 VStack(spacing: 12) {
-                    if failure == nil, access == .ready || access == .ask || SampleDevices.enabled {
-                        camera(showingStatus: false).frame(height: 260)
+                    if failure == nil, scanAvailability == .preview {
+                        camera.frame(height: 260)
                     }
                     status
                     scanHint
                 }
                 .padding(.horizontal, 20)
             }
-        } else {
-            VStack(spacing: 12) {
-                camera(showingStatus: true).frame(maxHeight: .infinity)
-                scanHint
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 4)
         }
     }
 
@@ -132,13 +159,13 @@ struct AddDeviceView: View {
             .padding(.horizontal, 12)
     }
 
-    private func camera(showingStatus: Bool) -> some View {
+    private var camera: some View {
         GeometryReader { geometry in
             ZStack {
                 if access == .ready, failure == nil {
                     CodeScanner(region: Viewfinder.square(in: geometry.size)) { link in
                         guard !pairing, !typing else { return }
-                        pair(link.address, code: link.code)
+                        pair(PairingRequest(scanned: link))
                     } failed: { failure = $0 }
                     .id(scans)
                 } else if SampleDevices.enabled, access == .none {
@@ -149,7 +176,7 @@ struct AddDeviceView: View {
                 if failure == nil, !pairing, access == .ready || SampleDevices.enabled {
                     Viewfinder().allowsHitTesting(false)
                 }
-                if showingStatus { status.padding(16) }
+                if statusOverCamera { status.padding(16) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -209,14 +236,14 @@ struct AddDeviceView: View {
                         }
                 }
                 labelled("Code") {
-                    TextField("Code", text: $code, prompt: Text("6 digits"))
+                    TextField("Code", text: $code, prompt: Text("\(PairingRequest.codeLength) digits"))
                         .keyboardType(.numberPad)
                         .textContentType(.oneTimeCode)
                         .monospacedDigit()
                         .focused($focus, equals: .code)
                         .accessibilityIdentifier("Code")
                         .onChange(of: code) { _, typed in
-                            let digits = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                            let digits = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(PairingRequest.codeLength))
                             if digits != typed { code = digits }
                         }
                 }
@@ -228,7 +255,7 @@ struct AddDeviceView: View {
                 }
             }
             .listRowBackground(Color(.secondarySystemGroupedBackground))
-            if !repairing {
+            if case .newDevice = mode {
                 Section("Device Details") {
                     DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: target),
                                    placeholder: "Name (optional)")
@@ -248,7 +275,10 @@ struct AddDeviceView: View {
             }
         }
         .task {
-            if repairing { focus = .code } else if !canScan { focus = .address }
+            switch mode {
+            case .pairAgain: focus = .code
+            case .newDevice: if !offersScan { focus = .address }
+            }
         }
     }
 
@@ -269,7 +299,7 @@ struct AddDeviceView: View {
 
     private static let addresses = ["192.168.1.20", "studio-mac.local", "studio-mac.tail1234.ts.net", "kura.example.com:7879"]
 
-    private func pair(_ address: String, code: String, label: DeviceLabel = DeviceLabel()) {
+    private func pair(_ request: PairingRequest) {
         guard !pairing else { return }
         focus = nil
         failure = nil
@@ -277,7 +307,7 @@ struct AddDeviceView: View {
         AccessibilityNotification.Announcement("Pairing").post()
         Task {
             do {
-                try await model.pair(address, code: code, label: label)
+                try await model.pair(request.address, code: request.code, label: request.label)
                 paired = true
                 dismiss()
             } catch {
@@ -285,6 +315,27 @@ struct AddDeviceView: View {
             }
             pairing = false
         }
+    }
+}
+
+private struct PairingRequest {
+    static let codeLength = 6
+
+    let address: String
+    let code: String
+    let label: DeviceLabel
+
+    init?(address: String, code: String, label: DeviceLabel) {
+        guard !address.isEmpty, code.count == Self.codeLength else { return nil }
+        self.address = address
+        self.code = code
+        self.label = label
+    }
+
+    init(scanned link: PairLink) {
+        address = link.address
+        code = link.code
+        label = DeviceLabel()
     }
 }
 
