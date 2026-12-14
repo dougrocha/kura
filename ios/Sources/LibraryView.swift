@@ -14,7 +14,12 @@ struct LibraryView: View {
     @State private var position = ScrollPosition()
     @State private var scroll = ScrollOffset()
     @State private var step = 0
+    @State private var imageToOpenAtLaunch: String?
     @FocusState private var searchFocused: Bool
+
+    init(launch: LaunchConfiguration = LaunchConfiguration()) {
+        _imageToOpenAtLaunch = State(initialValue: launch.openImage)
+    }
 
     var body: some View {
         @Bindable var library = library
@@ -33,7 +38,7 @@ struct LibraryView: View {
                         .offset(x: tile.frame.minX, y: tile.frame.minY)
                     }
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: masonry.height, maxHeight: masonry.height, alignment: .topLeading)
+                .followingParentWidth(height: masonry.height)
                 .animation(.snappy(duration: 0.3), value: library.visibleImages.map(\.hash))
                 .padding(.horizontal, Self.margin)
             }
@@ -95,16 +100,14 @@ struct LibraryView: View {
                 Button("Delete", role: .destructive) { Task { await library.delete(image) } }
             }
             .onChange(of: picked) { add() }
-            .onChange(of: library.images.count, initial: true) { openForScreenshots() }
+            .onChange(of: library.images.count, initial: true) { openLaunchImage() }
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
     }
 
-    private static var openAtLaunch = ProcessInfo.processInfo.environment["KURA_OPEN_IMAGE"]
-
-    private func openForScreenshots() {
-        guard let name = Self.openAtLaunch, let image = library.images.first(where: { $0.name == name }) else { return }
-        Self.openAtLaunch = nil
+    private func openLaunchImage() {
+        guard let name = imageToOpenAtLaunch, let image = library.images.first(where: { $0.name == name }) else { return }
+        imageToOpenAtLaunch = nil
         editing = image.hash
     }
 
@@ -419,5 +422,11 @@ private struct PickedMovie: Transferable {
             try FileManager.default.copyItem(at: received.file, to: file)
             return PickedMovie(file: file)
         }
+    }
+}
+
+private extension View {
+    func followingParentWidth(height: CGFloat) -> some View {
+        frame(minWidth: 0, maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
     }
 }

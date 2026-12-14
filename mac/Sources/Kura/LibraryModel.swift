@@ -217,10 +217,10 @@ final class LibraryModel {
         pendingAction = selected.map { ImageAction(hash: $0.hash, kind: kind) }
     }
 
-    func take(_ kind: ImageAction.Kind, for image: KuraImage) -> Bool {
-        guard let pendingAction, pendingAction.hash == image.hash, pendingAction.kind == kind else { return false }
+    func fulfillRequest(_ kind: ImageAction.Kind, for image: KuraImage, perform action: () -> Void) {
+        guard let pendingAction, pendingAction.hash == image.hash, pendingAction.kind == kind else { return }
         self.pendingAction = nil
-        return true
+        action()
     }
 
     func rename(_ image: KuraImage, to name: String) async -> EditFailure? {

@@ -119,14 +119,12 @@ private struct DeviceDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var removing: DeviceRow?
     @State private var name: String
-    @State private var icon: DeviceIcon?
 
     init(model: DevicesModel, initial: DeviceRow, pairWithCode: @escaping (String) -> Void) {
         self.model = model
         self.initial = initial
         self.pairWithCode = pairWithCode
         _name = State(initialValue: initial.label.name ?? "")
-        _icon = State(initialValue: initial.label.icon.flatMap(DeviceIcon.init(rawValue:)))
     }
 
     var body: some View {
@@ -166,9 +164,8 @@ private struct DeviceDetail: View {
         .navigationTitle(device.title)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
-        .onChange(of: device.label) { _, saved in
-            if DeviceLabel(name: name).name != saved.name { name = saved.name ?? "" }
-            if icon?.symbol != saved.icon { icon = saved.icon.flatMap(DeviceIcon.init(rawValue:)) }
+        .onChange(of: device.label.name) { _, saved in
+            if DeviceLabel(name: name).name != saved { name = saved ?? "" }
         }
     }
 
@@ -188,9 +185,8 @@ private struct DeviceDetail: View {
 
     private var editingIcon: Binding<DeviceIcon?> {
         Binding {
-            icon
+            saved.icon.flatMap(DeviceIcon.init(rawValue:))
         } set: { new in
-            icon = new
             let current = saved
             if new?.symbol != current.icon { model.setLabel(DeviceLabel(name: current.name, icon: new?.symbol), for: initial.fingerprint) }
         }

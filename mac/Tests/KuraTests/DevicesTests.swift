@@ -164,12 +164,31 @@ struct DeviceActionTests {
             control: SyncControl(address: "/nonexistent"), devices: [row], refreshes: false, labels: DeviceLabels(defaults: defaults))
         #expect(reopened.devices[0].title == "Render Box", "the label didn't survive a relaunch")
 
-        DeviceLabels(defaults: defaults).merge(DeviceLabel(name: "Studio Server"), for: "f1")
+        DeviceLabels(defaults: defaults).applyPartial(DeviceLabel(name: "Studio Server"), for: "f1")
         #expect(DeviceLabels(defaults: defaults).all["f1"] == DeviceLabel(name: "Studio Server", icon: "server.rack"),
                 "pairing again with only a name should keep the icon")
 
         model.setLabel(DeviceLabel(name: "   "), for: "f1")
         #expect(model.devices[0].title == "Studio Mac" && model.devices[0].symbol == "laptopcomputer")
         #expect(DeviceLabels(defaults: defaults).all.isEmpty, "an empty label should be removed, not stored")
+    }
+
+    @Test func aPartialLabelOverwritesOnlyTheFieldsItHas() {
+        let saved = DeviceLabel(name: "Render Box", icon: "server.rack")
+        #expect(saved.applying(DeviceLabel(name: "Studio")) == DeviceLabel(name: "Studio", icon: "server.rack"))
+        #expect(saved.applying(DeviceLabel(icon: "pc")) == DeviceLabel(name: "Render Box", icon: "pc"))
+        #expect(saved.applying(DeviceLabel(name: "   ")) == saved, "a blank name is no name, so it keeps the saved one")
+        #expect(saved.applying(DeviceLabel()) == saved)
+        #expect(DeviceLabel().applying(saved) == saved)
+    }
+
+    @Test func aPartialLabelForAnUnlabelledDeviceIsStoredAsGiven() throws {
+        let defaults = try #require(UserDefaults(suiteName: "DevicesTests.partial"))
+        defaults.removePersistentDomain(forName: "DevicesTests.partial")
+        let labels = DeviceLabels(defaults: defaults)
+        labels.applyPartial(DeviceLabel(), for: "f2")
+        #expect(labels.all.isEmpty)
+        labels.applyPartial(DeviceLabel(icon: "ipad"), for: "f2")
+        #expect(labels.all["f2"] == DeviceLabel(icon: "ipad"))
     }
 }
