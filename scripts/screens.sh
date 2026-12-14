@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# Screenshots of the real Mac and iPhone apps, light and dark, on a throwaway sample library.
 #   scripts/screens.sh <out-folder> [mac|ios]      writes <out>/mac/*.png and <out>/ios/*.png, and lists them
-# Mac: the real app, built as a separate "Kura Screens" bundle, walks its own screens (ScreenTour.swift) and this
-# script captures each real window. Its windows show on your screen while it runs.
-# iPhone: the real app in an iOS simulator, driven by ios/UITests/ScreenshotTests.swift. It uses the first iPhone
-# simulator; set KURA_SIMULATOR=<udid> to pick another, so two runs at once don't share one.
-# Nothing touches your Kura app, library, config, settings or devices.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -47,7 +41,6 @@ if [[ $only != ios ]]; then
     cp "$kura" "$app/Contents/MacOS/kura-server"
     xcrun actool mac/Resources/AppIcon.icon --compile "$app/Contents/Resources" --app-icon AppIcon --platform macosx \
         --minimum-deployment-target 26.0 --output-partial-info-plist /dev/null --output-format human-readable-text >/dev/null
-    # Its own bundle ID keeps its settings, window sizes and caches apart from your Kura's.
     version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
     sed -e "s/__VERSION__/$version/; s/__BUILD__/1/; s/>com.kura.mac</>com.kura.mac.screens</" mac/Info.plist >"$app/Contents/Info.plist"
     codesign --force --sign - "$app" 2>/dev/null
@@ -95,14 +88,12 @@ if [[ $only != mac ]]; then
     xcrun simctl bootstatus "$device" >/dev/null
     xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
 
-    derived=ios/build/screens-$device  # per simulator, so two runs never share a build database
-    # Its own app id, so the run never touches a real Kura install or its App Group on this simulator.
+    derived=ios/build/screens-$device
     app_id=com.dougrocha.kura.phone.screens
     xcodebuild -project ios/Kura.xcodeproj -scheme KuraScreens -destination "id=$device" -derivedDataPath "$derived" KURA_APP_ID=$app_id \
         CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= -quiet build-for-testing
     seed "$work/ios-library"
     mkdir -p "$work/ios-empty"
-    # A fresh install, so a saved appearance or a pending share from an earlier run can't change the screenshots.
     xcrun simctl uninstall "$device" "$app_id" >/dev/null 2>&1 || true
 
     result="$work/ios.xcresult"

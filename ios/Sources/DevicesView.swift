@@ -133,7 +133,6 @@ private struct DeviceDetail: View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
         List {
             Section {
-                // Automatic follows the device's own name, as the list does, whatever it's called here.
                 DeviceLabelRow(name: editingName, icon: editingIcon, automatic: DeviceRow.symbol(for: device.name),
                                placeholder: device.name)
             } footer: {
@@ -167,19 +166,16 @@ private struct DeviceDetail: View {
         .navigationTitle(device.title)
         .navigationBarTitleDisplayMode(.inline)
         .removeConfirmation($removing, model: model) { dismiss() }
-        // A change saved elsewhere, such as by pairing again, shows here. Only typing or picking saves.
         .onChange(of: device.label) { _, saved in
             if DeviceLabel(name: name).name != saved.name { name = saved.name ?? "" }
             if icon?.symbol != saved.icon { icon = saved.icon.flatMap(DeviceIcon.init(rawValue:)) }
         }
     }
 
-    /// What's saved for this device now, read at the moment of an edit rather than from the last render.
     private var saved: DeviceLabel {
         model.devices.first { $0.id == initial.id }?.label ?? initial.label
     }
 
-    // Each edit saves only its own field over what's saved, so a change made elsewhere isn't written back.
     private var editingName: Binding<String> {
         Binding {
             name

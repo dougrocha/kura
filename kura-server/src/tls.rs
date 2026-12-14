@@ -41,6 +41,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 const MAX_CONNECTIONS: usize = 64;
+const WAIT_AFTER_ACCEPT_FAILS: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
@@ -153,9 +154,8 @@ pub(crate) async fn serve(listener: TcpListener, config: ServerConfig, app: Rout
             Ok(accepted) => accepted,
             Err(e) if is_per_connection(&e) => continue,
             Err(e) => {
-                // Out of file descriptors and the like: wait instead of spinning.
                 kura_core::warn(format!("sync accept failed: {e}"));
-                crate::clock::sleep(Duration::from_secs(1)).await;
+                crate::clock::sleep(WAIT_AFTER_ACCEPT_FAILS).await;
                 continue;
             }
         };

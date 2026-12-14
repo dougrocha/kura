@@ -9,7 +9,6 @@ enum ScreenTour {
         while library.client == nil || library.visibleImages.isEmpty || library.config == nil {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        // Without sync the Devices shots would show "Sync Is Off", so stop and say why.
         while case .unknown = library.sync { try? await Task.sleep(for: .milliseconds(100)) }
         if case .off(let why) = library.sync { return finish("sync is off: \(why)") }
         NSApp.activate()

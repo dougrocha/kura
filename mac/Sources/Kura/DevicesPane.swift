@@ -50,7 +50,6 @@ final class DevicesModel {
         self.devices = labelled(devices)
     }
 
-    /// Saves this device's name and icon for a paired device, or clears them when the label is empty.
     func setLabel(_ label: DeviceLabel, for fingerprint: String) {
         labels.set(label, for: fingerprint)
         devices = labelled(rows)

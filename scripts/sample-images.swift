@@ -1,4 +1,4 @@
-// Writes sample pictures and GIFs for the screenshots: `swift scripts/sample-images.swift <folder>`.
+// Usage: `swift scripts/sample-images.swift <folder>`
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers

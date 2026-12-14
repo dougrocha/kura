@@ -1,7 +1,5 @@
 import Foundation
 
-/// A name and icon this device gives a paired device. They stay on this device: each one pairs with different
-/// devices, so there is nothing to share. Keyed by fingerprint, so they survive the other device renaming itself.
 struct DeviceLabel: Codable, Equatable, Sendable {
     var name: String?
     var icon: String?
@@ -32,7 +30,6 @@ struct DeviceLabels {
         defaults.set(try? JSONEncoder().encode(labels), forKey: Self.key)
     }
 
-    /// Sets only the fields `label` has, keeping the rest: pairing again with just a name keeps the icon.
     func merge(_ label: DeviceLabel, for fingerprint: String) {
         var merged = all[fingerprint] ?? DeviceLabel()
         if let name = label.name { merged.name = name }
@@ -45,7 +42,6 @@ struct DeviceLabels {
     }
 }
 
-/// The icons a device can be shown with.
 enum DeviceIcon: String, CaseIterable, Identifiable {
     case laptop = "laptopcomputer"
     case desktop = "desktopcomputer"

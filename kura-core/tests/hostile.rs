@@ -82,11 +82,7 @@ async fn a_page_bigger_than_asked_for_is_refused() {
     assert!(mine.pull_from(&liar).await.is_err());
 }
 
-/// Opens a library whose clock stands still at `now`. A copy shares its original's
-/// sync clock, so on the real clock an edit on each lands in the same millisecond
-/// only now and then; standing both clocks at one instant makes that collision
-/// happen on every run.
-async fn at(paths: LibraryPaths, now: fn() -> Timestamp) -> Library {
+async fn frozen_at(paths: LibraryPaths, now: fn() -> Timestamp) -> Library {
     Library::open_with(paths, Limits { now, ..common::quick() }).await.unwrap()
 }
 
@@ -94,15 +90,14 @@ fn one_instant() -> Timestamp {
     Timestamp::from_second(1_700_000_000).unwrap()
 }
 
-/// A library, and a copy of its folder that keeps its own sync marks, both reading
-/// [`one_instant`], after `before` was added to the original.
-async fn original_and_copy(tmp: &Path, before: &str) -> (Library, Library, ImageHash) {
-    let original = at(LibraryPaths::under(tmp.join("a")), one_instant).await;
+async fn original_and_copy_frozen_at_one_instant(tmp: &Path, before: &str) -> (Library, Library, ImageHash) {
+    let original = frozen_at(LibraryPaths::under(tmp.join("a")), one_instant).await;
     let hash = add(&original, 7, before).await.hash().clone();
     original.close().await;
     copy_dir(&tmp.join("a"), &tmp.join("b"));
-    let a = at(LibraryPaths::under(tmp.join("a")), one_instant).await;
-    let b = at(LibraryPaths { marks: tmp.join("b-marks"), ..LibraryPaths::under(tmp.join("b")) }, one_instant).await;
+    let a = frozen_at(LibraryPaths::under(tmp.join("a")), one_instant).await;
+    let b =
+        frozen_at(LibraryPaths { marks: tmp.join("b-marks"), ..LibraryPaths::under(tmp.join("b")) }, one_instant).await;
     (a, b, hash)
 }
 
@@ -115,7 +110,7 @@ async fn sync_both_ways(a: &Library, b: &Library) {
 #[tokio::test]
 async fn a_copy_and_its_original_keep_both_edits_made_in_the_same_millisecond() {
     let tmp = tempfile::tempdir().unwrap();
-    let (a, b, _) = original_and_copy(tmp.path(), "before").await;
+    let (a, b, _) = original_and_copy_frozen_at_one_instant(tmp.path(), "before").await;
     let _ = add(&a, 8, "on-a").await;
     let _ = add(&b, 9, "on-b").await;
 
@@ -130,7 +125,7 @@ async fn a_copy_and_its_original_keep_both_edits_made_in_the_same_millisecond() 
 #[tokio::test]
 async fn a_copy_and_its_original_agree_on_one_name_given_in_the_same_millisecond() {
     let tmp = tempfile::tempdir().unwrap();
-    let (a, b, hash) = original_and_copy(tmp.path(), "before").await;
+    let (a, b, hash) = original_and_copy_frozen_at_one_instant(tmp.path(), "before").await;
     let _ = a.rename(hash.clone(), ImageName::parse("named-on-a").unwrap()).await.unwrap();
     let _ = b.rename(hash, ImageName::parse("named-on-b").unwrap()).await.unwrap();
 
@@ -143,20 +138,22 @@ async fn a_copy_and_its_original_agree_on_one_name_given_in_the_same_millisecond
 #[tokio::test]
 async fn a_copy_keeps_its_same_millisecond_edit_when_the_original_answers_with_a_snapshot() {
     let tmp = tempfile::tempdir().unwrap();
-    let trimming = |paths| Library::open_with(paths, Limits { now: one_instant, keep_ops: 0, ..common::quick() });
-    let original = trimming(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
+    let open_trimmed_and_frozen =
+        |paths| Library::open_with(paths, Limits { now: one_instant, keep_ops: 0, ..common::quick() });
+    let original = open_trimmed_and_frozen(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
     let _ = add(&original, 7, "before").await;
     original.close().await;
     copy_dir(&tmp.path().join("a"), &tmp.path().join("b"));
-    let a = trimming(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
-    let b = trimming(LibraryPaths { marks: tmp.path().join("b-marks"), ..LibraryPaths::under(tmp.path().join("b")) })
-        .await
-        .unwrap();
+    let a = open_trimmed_and_frozen(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
+    let b = open_trimmed_and_frozen(LibraryPaths {
+        marks: tmp.path().join("b-marks"),
+        ..LibraryPaths::under(tmp.path().join("b"))
+    })
+    .await
+    .unwrap();
     let _ = add(&a, 8, "on-a").await;
     let _ = add(&b, 9, "on-b").await;
-    // Once a third library holds a's edits, a trims them, so it answers the copy
-    // with a snapshot whose history starts at a's colliding edit.
-    let c = trimming(LibraryPaths::under(tmp.path().join("c"))).await.unwrap();
+    let c = open_trimmed_and_frozen(LibraryPaths::under(tmp.path().join("c"))).await.unwrap();
     c.pull_from(&a).await.unwrap();
     a.pull_from(&c).await.unwrap();
 

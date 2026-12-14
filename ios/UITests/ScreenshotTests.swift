@@ -124,7 +124,6 @@ final class ScreenshotTests: XCTestCase {
         shot("ios-add-device-code")
     }
 
-    /// A name given on this iPhone replaces the device's own in the list, and clearing it brings the own name back.
     func testRenameDevice() {
         tap("Settings")
         let studio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Studio Mac")).firstMatch
@@ -148,7 +147,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(studio.waitForExistence(timeout: 5), "clearing the name didn't bring back the device's own")
     }
 
-    /// Goes back from the page titled `title`. The library's bar sits under the Settings sheet, so match the page's own.
+    /// The library's bar sits under the Settings sheet, so match the page's own.
     private func back(from title: String) {
         let bar = app.navigationBars[title]
         XCTAssertTrue(bar.waitForExistence(timeout: 5), "the page isn't titled \(title)")

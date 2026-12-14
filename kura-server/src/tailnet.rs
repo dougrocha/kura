@@ -250,7 +250,7 @@ impl Cli {
         Self { paths, timeout, cached_off: Mutex::new(None) }
     }
 
-    #[allow(clippy::disallowed_methods)]
+    #[expect(clippy::disallowed_methods, reason = "the one place that runs commands")]
     async fn run(&self, args: &[&str]) -> Result<String, Unanswered> {
         let mut unanswered = Unanswered::NotInstalled;
         for path in &self.paths {
