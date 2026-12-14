@@ -1,13 +1,8 @@
 # Add and list images
 
-Preconditions: `$KV up a`, `$KV doctor a` exits 0, `. /tmp/kv-$KV_RUN/a/env`, `E=/tmp/kura-verify/$KV_RUN/add-and-list; mkdir -p $E`.
+`tests/cli.rs` drives the real `kura` binary in a throwaway library through add, a duplicate add, list with and without a tag filter, tags, tag, rename, remove and doctor, and checks every output and the stored file. Run it and keep its output as the proof:
 
-- **Add.** `$KV png $E/one.png one; $KV cli a add $E/one.png -n alpha -t cat` prints `Added: alpha (<64 hex>)`.
-- **Second view.** `ls "$KV_LIBRARY/pictures"` holds one file, `<that hash>.png`.
-- **Duplicate.** The same `add` with `-n other` prints `Already stored as 'alpha' (<same hash>)`, and `list` still shows one image.
-- **List and filter.** Add `two.png` as `-n beta -t dog`. `$KV cli a list` prints `beta  [dog]` above `alpha  [cat]`. `list -t cat` prints only `alpha  [cat]`.
-- **Tags.** `$KV cli a tags` prints `cat (1)` and `dog (1)`.
-- **Tag, rename.** `tag alpha bird` prints `Tagged alpha with bird`, `rename alpha gamma` prints `Renamed to gamma`, and `list` shows `gamma  [bird, cat]`.
-- **Remove.** `remove gamma` prints `Removed: gamma (<hash>)`, and `list` shows only `beta`.
-- **Check.** `$KV cli a doctor` prints `Library is healthy.`
-- **Proof.** The transcript, plus `curl -s "$KV_URL/images" | jq .` in `$E/images.json`.
+```sh
+E=/tmp/kura-verify/$KV_RUN/add-and-list; mkdir -p $E
+cargo test --test cli 2>&1 | tee $E/transcript.txt
+```
