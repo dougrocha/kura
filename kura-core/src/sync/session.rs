@@ -133,30 +133,25 @@ impl Loaded {
 }
 
 /// What the ops still held wrote, per image in `queued`, for [`Library::reassert`]
-/// to tell a value only a cut fork wrote from one the peer's history wrote too. Also
-/// the stamps whose edit can't be read, a compacted base or an edit kind from a newer
-/// version: those count as held for every image.
-fn held_writes(
-    loaded: &Loaded,
-    queued: &BTreeMap<ImageHash, BTreeSet<Stamp>>,
-) -> (BTreeSet<Stamp>, BTreeMap<ImageHash, super::ImageDoc>) {
-    let mut unreadable: BTreeSet<Stamp> = loaded.stored.base_stamps().collect();
+/// to tell a value only a cut fork wrote from one the peer's history wrote too.
+///
+/// Only an edit that can be read counts. A stamp alone proves nothing: a copied
+/// library shares its original's clock, so the start of a trimmed or snapshot
+/// history (which keeps no edit), or an edit kind from a newer version, can carry
+/// the stamp of a different value the fork wrote. Re-sending a value the peer
+/// already holds only writes it again just after the original; skipping one only
+/// the fork wrote loses it for good.
+fn held_writes(loaded: &Loaded, queued: &BTreeMap<ImageHash, BTreeSet<Stamp>>) -> BTreeMap<ImageHash, super::ImageDoc> {
     let mut held: BTreeMap<ImageHash, super::ImageDoc> = BTreeMap::new();
     for (origin, _) in loaded.log.vector().iter() {
         let after = loaded.log.floor(origin).saturating_sub(1);
         for op in loaded.log.ops_of(origin, after).unwrap_or_default() {
-            match op.body.parse() {
-                Some(edit) if queued.contains_key(edit.image()) => {
-                    held.entry(edit.image().clone()).or_default().merge_from(&edit.delta(op.stamp));
-                }
-                Some(_) => {}
-                None => {
-                    unreadable.insert(op.stamp);
-                }
+            if let Some(edit) = op.body.parse().filter(|edit| queued.contains_key(edit.image())) {
+                held.entry(edit.image().clone()).or_default().merge_from(&edit.delta(op.stamp));
             }
         }
     }
-    (unreadable, held)
+    held
 }
 
 impl Library {
@@ -598,11 +593,10 @@ impl Library {
             return Ok(0);
         }
         let loaded = load(&mut tx).await?;
-        let (unreadable, held) = held_writes(&loaded, &queued);
+        let held = held_writes(&loaded, &queued);
         let mut sent = 0;
         let mut dropped = Vec::new();
         for (image, stamps) in queued {
-            let stamps: BTreeSet<Stamp> = stamps.difference(&unreadable).copied().collect();
             let Some(doc) = tx.doc(&image).await? else { continue };
             let held = held.get(&image).cloned().unwrap_or_default();
             for (edit, stamp) in doc.reassert(&image, &stamps, &held, loaded.replica.me) {
