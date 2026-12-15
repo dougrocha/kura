@@ -4,6 +4,7 @@ import AppKit
 enum ScreenTour {
     static let enabled = ProcessInfo.processInfo.environment["KURA_SCREEN_TOUR"] == "1"
     static let showPane = Notification.Name("KuraScreenTourShowPane")
+    static let showDevice = Notification.Name("KuraScreenTourShowDevice")
 
     static func run(library: LibraryModel, launcher: LauncherPanel) async {
         while library.client == nil || library.visibleImages.isEmpty || library.config == nil {
@@ -45,6 +46,11 @@ enum ScreenTour {
             for pane in SettingsView.Pane.allCases {
                 NotificationCenter.default.post(name: showPane, object: pane)
                 await shot(settings, "mac-settings-\(pane.title.lowercased())-\(name)")
+                if pane == .devices {
+                    NotificationCenter.default.post(name: showDevice, object: nil)
+                    await shot(settings, "mac-device-sheet-\(name)")
+                    if let sheet = settings.attachedSheet { settings.endSheet(sheet) }
+                }
             }
             settings.close()
 

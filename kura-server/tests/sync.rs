@@ -5,10 +5,10 @@ use jiff::Timestamp;
 use kura_core::{ConfigFile, Error, ImageFilter, ImageName, Library, LibraryPaths, Limits, Source, Tag};
 use kura_server::{
     HttpPeer,
-    device::{Device, Fingerprint, PairedDevice},
-    pair::{Code, open_window, pair_again, pair_with},
+    device::{Device, Fingerprint, PairedDevice, Removed},
+    pair::{Code, open_window, pair_with},
     sync::{ControlAddress, ControlOn, SyncEvent, Syncing, start},
-    tailnet::{Link, Node as TsNode, Tailnet, Tailscale},
+    tailnet::{Link, Node as TsNode, NodeId, Tailnet, Tailscale, UserId},
 };
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
@@ -81,7 +81,7 @@ impl Node {
     }
 
     fn trust(&self, other: &Node) {
-        self.device.paired.add(record(other.fingerprint(), Some(other.address.clone()))).unwrap();
+        self.device.pair_by_code(record(other.fingerprint(), Some(other.address.clone()))).unwrap();
     }
 
     fn to(&self, other: &Node) -> HttpPeer {
@@ -139,7 +139,7 @@ async fn unpaired_devices_are_refused_both_ways() {
 
     mac.trust(&server);
     server.lib.pull_from(&server.to(&mac)).await.unwrap();
-    assert!(mac.device.paired.remove(server.fingerprint()).unwrap());
+    assert_eq!(mac.device.remove(server.fingerprint(), None, "server").unwrap(), Removed::WasPaired);
     let err = server.lib.pull_from(&server.to(&mac)).await.unwrap_err();
     assert!(matches!(err, Error::Refused { .. }), "{err:?}");
 }
@@ -150,7 +150,7 @@ async fn a_stolen_certificate_without_its_key_is_refused() {
     let mac = Node::start(&tmp.path().join("mac")).await;
     let server = device(tmp.path(), "server");
     let thief = device(tmp.path(), "thief");
-    mac.device.paired.add(record(server.key.fingerprint(), None)).unwrap();
+    mac.device.pair_by_code(record(server.key.fingerprint(), None)).unwrap();
 
     assert!(hello(&mac.address, cert(&server), private_key(&server)).await.starts_with("HTTP/1.1 200"));
     assert!(hello(&mac.address, cert(&thief), private_key(&thief)).await.starts_with("HTTP/1.1 403"));
@@ -175,7 +175,7 @@ async fn pairing_with_the_code_lets_both_devices_sync_and_pairing_again_lifts_a_
     assert_eq!(report.files, 1);
     assert_eq!(names(&server.lib).await, names(&mac.lib).await);
 
-    assert_eq!(server.device.remove(mac.fingerprint(), None, "mac").unwrap(), kura_server::device::Removed::WasPaired);
+    assert_eq!(server.device.remove(mac.fingerprint(), None, "mac").unwrap(), Removed::WasPaired);
     assert!(!server.device.paired.trusts(mac.fingerprint()).unwrap());
     assert_eq!(server.device.blocked.list().unwrap().len(), 1);
     pair_with(&mac.address, &server.device, mac.window().await, None).await.unwrap();
@@ -296,8 +296,8 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     let local = "127.0.0.1:0".parse().unwrap();
     let server = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Socket).await.unwrap();
     let theirs = server.device().key.fingerprint();
-    server.device().paired.add(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
-    mac.device.paired.add(record(theirs, Some(server.address.to_string()))).unwrap();
+    server.device().pair_by_code(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
+    mac.device.pair_by_code(record(theirs, Some(server.address.to_string()))).unwrap();
 
     let ControlAddress::Socket(socket) = &server.control else { panic!("{}", server.control) };
     let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
@@ -390,8 +390,24 @@ async fn edits_made_on_a_device_with_loopback_control_reach_the_mac_and_come_bac
     assert!(names(&mac.lib).await.is_empty());
 }
 
+struct OwnName(Tailnet);
+
+impl Tailscale for OwnName {
+    fn status(&self) -> BoxFuture<'_, Tailnet> {
+        Box::pin(async { self.0.clone() })
+    }
+
+    fn whois(&self, _: std::net::IpAddr) -> BoxFuture<'_, Option<TsNode>> {
+        Box::pin(async { None })
+    }
+}
+
 async fn start_syncing(root: &Path, every: Duration) -> (Library, Syncing) {
     let (paths, link) = Node::open(root);
+    start_syncing_over(paths, link, every).await
+}
+
+async fn start_syncing_over(paths: LibraryPaths, link: Link, every: Duration) -> (Library, Syncing) {
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
     let syncing = start(lib.clone(), &paths.device, local, every, link, ControlOn::Socket).await.unwrap();
@@ -400,8 +416,8 @@ async fn start_syncing(root: &Path, every: Duration) -> (Library, Syncing) {
 
 fn pair_both_ways(one: &Syncing, other: &Syncing) {
     let (one_fingerprint, other_fingerprint) = (one.device().key.fingerprint(), other.device().key.fingerprint());
-    one.device().paired.add(record(other_fingerprint, Some(other.address.to_string()))).unwrap();
-    other.device().paired.add(record(one_fingerprint, Some(one.address.to_string()))).unwrap();
+    one.device().pair_by_code(record(other_fingerprint, Some(other.address.to_string()))).unwrap();
+    other.device().pair_by_code(record(one_fingerprint, Some(one.address.to_string()))).unwrap();
 }
 
 async fn next_synced(syncing: &mut Syncing) -> (u64, u64) {
@@ -467,107 +483,51 @@ async fn applying_pulled_edits_is_not_a_local_edit_so_it_pokes_nobody_back() {
     assert_eq!(server.lib.local_head().await.unwrap(), head);
 }
 
-async fn pair_request(mac: &Syncing, body: serde_json::Value) -> (reqwest::StatusCode, serde_json::Value) {
-    let ControlAddress::Socket(socket) = &mac.control else { panic!("{}", mac.control) };
+#[tokio::test]
+async fn pairing_with_an_address_nobody_answers_at_says_unreachable_so_the_phone_tries_the_next_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_lib, phone) = start_syncing(&tmp.path().join("phone"), Duration::from_secs(3600)).await;
+    let ControlAddress::Socket(socket) = &phone.control else { panic!("{}", phone.control) };
     let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+
+    let body = serde_json::json!({ "address": nobody, "code": "123456" });
     let response = client.post("http://kura/sync/pair").json(&body).send().await.unwrap();
-    (response.status(), response.json().await.unwrap())
-}
-
-fn unused_address() -> String {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+    let status = response.status();
+    let answer: serde_json::Value = response.json().await.unwrap();
+    assert_eq!((status.as_u16(), answer["code"].as_str()), (502, Some("unreachable")), "{answer}");
 }
 
 #[tokio::test]
-async fn pairing_again_by_fingerprint_reaches_the_right_one_of_two_devices_with_the_same_name() {
+async fn a_device_shows_the_tailscale_name_its_peer_reports_when_tailscale_tells_it_nothing() {
     let tmp = tempfile::tempdir().unwrap();
-    let (_lib, mac) = start_syncing(&tmp.path().join("mac"), Duration::from_secs(3600)).await;
-    let first = Node::start(&tmp.path().join("first")).await;
-    let second = Node::start(&tmp.path().join("second")).await;
-    assert_eq!(first.device.key.name(), second.device.key.name());
-    for phone in [&first, &second] {
-        let (status, _) = pair_request(
-            &mac,
-            serde_json::json!({ "address": phone.address, "code": phone.window().await.to_string() }),
-        )
-        .await;
-        assert_eq!(status, 200);
-    }
-    let paired_at = |phone: &Node| {
-        mac.device()
-            .paired
-            .list()
-            .unwrap()
-            .into_iter()
-            .find(|d| d.fingerprint == phone.fingerprint())
-            .unwrap()
-            .paired_at
+    let hour = Duration::from_secs(3600);
+    let mac = TsNode {
+        id: NodeId("mac".into()),
+        user: UserId(1),
+        name: "arsene".into(),
+        dns_name: Some("arsene.tail828c71.ts.net".into()),
+        ips: vec!["100.64.0.1".parse().unwrap()],
+        tagged: false,
+        online: true,
     };
-    let second_paired_at = paired_at(&second);
+    let tailnet = Tailnet::Running { me: mac, login: "me@example.com".into(), peers: vec![] };
+    let mac_root = tmp.path().join("mac");
+    let paths = LibraryPaths::under(&mac_root);
+    let link = Link::new(OwnName(tailnet), ConfigFile::at(mac_root.join("config.toml")));
+    let (_mac, mac_sync) = start_syncing_over(paths, link, hour).await;
+    let (_phone, phone_sync) = start_syncing(&tmp.path().join("phone"), hour).await;
+    pair_both_ways(&mac_sync, &phone_sync);
 
-    let body = serde_json::json!({ "fingerprint": first.fingerprint(), "code": first.window().await.to_string() });
-    let (status, answer) = pair_request(&mac, body).await;
-    assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer["fingerprint"], first.fingerprint().to_string());
-    assert!(first.device.paired.trusts(mac.device().key.fingerprint()).unwrap());
-    assert_eq!(paired_at(&second), second_paired_at);
-}
+    phone_sync.status().sync_now().await.unwrap();
 
-#[tokio::test]
-async fn pairing_again_names_the_device_by_address_or_by_fingerprint_and_knows_who_is_paired() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (_lib, mac) = start_syncing(&tmp.path().join("mac"), Duration::from_secs(3600)).await;
-    let stranger = Node::start(&tmp.path().join("stranger")).await;
-    let fingerprint = stranger.fingerprint().to_string();
-
-    let (status, answer) =
-        pair_request(&mac, serde_json::json!({ "fingerprint": fingerprint, "code": "123456" })).await;
-    assert_eq!((status.as_u16(), answer["code"].as_str()), (404, Some("not_found")));
-
-    for body in [
-        serde_json::json!({ "address": stranger.address, "fingerprint": fingerprint, "code": "123456" }),
-        serde_json::json!({ "code": "123456" }),
-    ] {
-        let (status, answer) = pair_request(&mac, body).await;
-        assert_eq!((status.as_u16(), answer["code"].as_str()), (400, Some("address_or_fingerprint")), "{answer}");
-    }
-    assert!(mac.device().paired.list().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn pairing_again_looks_for_a_device_that_moved_and_saves_where_it_was_found() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = device(tmp.path(), "mac");
-    let phone = Node::start(&tmp.path().join("phone")).await;
-    let moved = PairedDevice { address: Some(unused_address()), ..record(phone.fingerprint(), None) };
-    mac.paired.add(moved.clone()).unwrap();
-
-    let found_at = phone.address.parse().unwrap();
-    let asked = std::sync::Mutex::new(None);
-    let find = |fingerprint| {
-        *asked.lock().unwrap() = Some(fingerprint);
-        async move { Ok(Some(found_at)) }
-    };
-    pair_again(&moved, &mac, phone.window().await, None, find).await.unwrap();
-
-    assert_eq!(*asked.lock().unwrap(), Some(phone.fingerprint()));
-    let kept = mac.paired.list().unwrap();
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].address.as_deref(), Some(phone.address.as_str()));
-}
-
-#[tokio::test]
-async fn pairing_again_refuses_another_device_answering_at_the_kept_address_and_saves_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let mac = device(tmp.path(), "mac");
-    let phone = device(tmp.path(), "phone");
-    let stranger = Node::start(&tmp.path().join("stranger")).await;
-    let reused = PairedDevice { address: Some(stranger.address.clone()), ..record(phone.key.fingerprint(), None) };
-    mac.paired.add(reused.clone()).unwrap();
-
-    let err = pair_again(&reused, &mac, stranger.window().await, None, |_| async { Ok(None) }).await.unwrap_err();
-
-    assert!(err.is_unreachable(), "{err:?}");
-    assert_eq!(mac.paired.list().unwrap(), [reused]);
-    assert!(stranger.device.paired.list().unwrap().is_empty());
+    let device = phone_sync.device();
+    let rows = kura_server::control::rows(
+        &device.paired.list().unwrap(),
+        &device.blocked.list().unwrap(),
+        phone_sync.status(),
+        false,
+    );
+    let names: Vec<_> = rows.iter().map(|row| row.tailscale_name.as_deref()).collect();
+    assert_eq!(names, [Some("arsene.tail828c71.ts.net")]);
 }

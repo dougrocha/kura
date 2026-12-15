@@ -87,7 +87,19 @@ struct TailscaleStatus: Decodable, Equatable, Sendable {
 }
 
 struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
-    enum Trust: String, Decodable, Sendable { case code, tailnet }
+    /// Read from the server's list of `"code"` and `"tailnet"`.
+    struct Trust: Decodable, Equatable, Sendable {
+        let code: Bool
+        let tailnet: Bool
+
+        private enum By: String, Decodable { case code, tailnet }
+
+        init(from decoder: Decoder) throws {
+            let list = try decoder.singleValueContainer().decode([By].self)
+            code = list.contains(.code)
+            tailnet = list.contains(.tailnet)
+        }
+    }
 
     enum Problem: String, Decodable, Sendable {
         case offline, refused, diverged, other
@@ -102,24 +114,25 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let fingerprint: String
     let short: String
     let address: String?
+    let tailscaleName: String?
     let lastSynced: Date?
     let lastError: String?
     let problem: Problem?
-    let trust: [Trust]
+    let trust: Trust
     var label = DeviceLabel()
 
     private enum CodingKeys: String, CodingKey {
-        case name, fingerprint, short, address, lastSynced, lastError, problem, trust
+        case name, fingerprint, short, address, tailscaleName, lastSynced, lastError, problem, trust
     }
 
     var id: String { fingerprint }
     var title: String { label.name ?? name }
-    var viaTailscale: Bool { trust.contains(.tailnet) }
-    var viaCode: Bool { trust.contains(.code) }
-    var isSyncing: Bool { !trust.isEmpty }
+    var viaTailscale: Bool { trust.tailnet }
+    var viaCode: Bool { trust.code }
+    var pairedByCode: Bool { viaCode && issue != .refused }
+    var isSyncing: Bool { viaCode || viaTailscale }
 
     var issue: Problem? { problem ?? (lastError == nil ? nil : .other) }
-    var needsAction: Bool { isSyncing && (issue.map { $0 != .offline } ?? false) }
 
     nonisolated static func ago(
         _ date: Date, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current
@@ -143,15 +156,6 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     nonisolated static func synced(_ date: Date, now: Date = .now) -> String {
         "Synced " + ago(date, now: now)
     }
-
-    var trustLabel: String {
-        switch (viaTailscale, viaCode) {
-        case (true, true): "Tailscale + code"
-        case (true, false): "Tailscale"
-        case (false, true): "Code"
-        case (false, false): ""
-        }
-    }
 }
 
 struct NearbyDevice: Decodable, Equatable, Identifiable, Sendable {
@@ -172,7 +176,9 @@ struct PairingCode: Decodable, Equatable, Sendable {
 
 struct PairLink: Decodable, Equatable, Sendable {
     let text: String
+    /// Tailscale's address first when the Mac is on it, then its local network ones.
     let address: String
+    let fallbacks: [String]
     let code: String
 
     init(from decoder: any Decoder) throws {
@@ -186,11 +192,13 @@ struct PairLink: Decodable, Equatable, Sendable {
     init?(_ text: String) {
         guard let link = URLComponents(string: text), link.scheme == "kura", link.host == "pair" else { return nil }
         func value(_ name: String) -> String? { link.queryItems?.first { $0.name == name }?.value }
-        guard let address = value("address"), !address.isEmpty,
+        let addresses = (link.queryItems ?? []).filter { $0.name == "address" }.compactMap(\.value).filter { !$0.isEmpty }
+        guard let address = addresses.first,
             let code = value("code"), code.count == 6, code.allSatisfy(\.isASCII), code.allSatisfy(\.isNumber)
         else { return nil }
         self.text = text
         self.address = address
+        fallbacks = Array(addresses.dropFirst())
         self.code = code
     }
 }
@@ -258,14 +266,6 @@ struct SyncControl: Sendable {
         try await send("POST", "/sync/pair", body: PairRequest(address: address, code: code))
     }
 
-    func pairOverTailscale(fingerprint: String) async throws -> DeviceIdentity {
-        try await send("POST", "/sync/pair", body: PairRequest(fingerprint: fingerprint, code: nil))
-    }
-
-    func pair(fingerprint: String, code: String) async throws -> DeviceIdentity {
-        try await send("POST", "/sync/pair", body: PairRequest(fingerprint: fingerprint, code: code))
-    }
-
     func remove(_ fingerprint: String) async throws {
         let response = try await exchange("DELETE", "/sync/devices/\(fingerprint)")
         if response.status != 404 { try KuraClient.check(response.body, status: response.status) }
@@ -282,8 +282,7 @@ struct SyncControl: Sendable {
 
     private struct Rows: Decodable { let paired: [DeviceRow] }
     private struct PairRequest: Encodable {
-        var address: String?
-        var fingerprint: String?
+        let address: String
         let code: String?
     }
     private struct Found: Decodable { let nearby: [NearbyDevice] }

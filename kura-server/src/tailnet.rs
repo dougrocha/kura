@@ -39,6 +39,8 @@ pub struct Node {
     pub id: NodeId,
     pub user: UserId,
     pub name: String,
+    /// Its full MagicDNS name, such as `laptop.example.ts.net`.
+    pub dns_name: Option<String>,
     pub ips: Vec<IpAddr>,
     /// Tagged nodes belong to the tailnet, not to a person.
     pub tagged: bool,
@@ -346,17 +348,22 @@ struct StatusNode {
 impl StatusNode {
     fn into_node(self) -> Node {
         // The host name an iPhone reports is "localhost"; its MagicDNS name is the one people know.
-        let dns = self.dns.trim_end_matches('.').split('.').next().unwrap_or_default().to_owned();
-        let name = if dns.is_empty() { self.host } else { dns };
+        let dns_name = full_dns_name(&self.dns);
+        let name = dns_name.as_deref().and_then(|dns| dns.split('.').next()).map_or(self.host, str::to_owned);
         Node {
             id: NodeId(self.id),
             user: UserId(self.user),
             name,
+            dns_name,
             ips: self.ips,
             tagged: self.tags.is_some_and(|tags| !tags.is_empty()),
             online: self.online,
         }
     }
+}
+
+fn full_dns_name(dns: &str) -> Option<String> {
+    Some(dns.trim_end_matches('.')).filter(|dns| !dns.is_empty()).map(str::to_owned)
 }
 
 fn parse_status(json: &str) -> Tailnet {
@@ -403,14 +410,15 @@ struct WhoisNode {
 
 fn parse_whois(json: &str) -> Option<Node> {
     let node = serde_json::from_str::<WhoisJson>(json).ok()?.node;
-    let dns = node.dns.trim_end_matches('.').split('.').next().unwrap_or_default().to_owned();
-    let name = if dns.is_empty() { node.computed } else { dns };
+    let dns_name = full_dns_name(&node.dns);
+    let name = dns_name.as_deref().and_then(|dns| dns.split('.').next()).map_or(node.computed, str::to_owned);
     // Addresses come as `100.64.0.1/32`.
     let ips = node.addresses.iter().filter_map(|a| a.split('/').next()?.parse().ok()).collect();
     Some(Node {
         id: NodeId(node.id),
         user: UserId(node.user),
         name,
+        dns_name,
         ips,
         tagged: node.tags.is_some_and(|tags| !tags.is_empty()),
         online: node.online.unwrap_or(false),
@@ -568,6 +576,7 @@ mod tests {
                 id: NodeId(name.into()),
                 user: UserId(1),
                 name: name.into(),
+                dns_name: None,
                 ips: vec![Ipv4Addr::new(100, 64, 0, n).into()],
                 tagged: false,
                 online: true,
@@ -609,7 +618,7 @@ mod tests {
             let link = Link::new(backend, ConfigFile::at(tmp.path().join("config.toml")));
             link.set_enabled(self.setting).unwrap();
             for blocked in &self.blocked {
-                device.blocked.add(blocked.clone()).unwrap();
+                device.remove(blocked.fingerprint, blocked.node.clone(), &blocked.name).unwrap();
             }
             let address = SocketAddr::new(self.peer, 51000);
             let claim = link.claim(Arrival::new(SocketAddr::new(self.local, 7879), address)).await;

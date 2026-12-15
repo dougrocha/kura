@@ -28,14 +28,14 @@ struct SyncControlTests {
         #expect(loopback.endpoint == .hostPort(host: "127.0.0.1", port: 5123) && loopback.token == "c0ffee")
     }
 
-    @Test func aPairingQRCodeGivesTheAddressAndCodeAndNothingElseIsOne() throws {
+    @Test func aPairingQRCodeGivesItsAddressesInOrderAndTheCodeAndNothingElseIsOne() throws {
         let fixtureURL = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../../fixtures/pair-link.json").standardized
-        let fixture = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: fixtureURL))
-        let text = try #require(fixture["link"])
-        let link = try #require(PairLink(text))
-        #expect(link.address == fixture["address"])
-        #expect(link.code == fixture["code"])
+        struct Fixture: Decodable { let link: String, addresses: [String], code: String }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: fixtureURL))
+        let link = try #require(PairLink(fixture.link))
+        #expect([link.address] + link.fallbacks == fixture.addresses)
+        #expect(link.code == fixture.code)
         for other in [
             "https://pair?address=100.64.0.7:7879&code=007406", "kura://unpair?address=a:1&code=007406",
             "kura://pair?address=a:1&code=12345", "kura://pair?address=a:1&code=12345x", "kura://pair?code=007406",

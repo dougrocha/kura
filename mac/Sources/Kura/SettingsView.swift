@@ -3,17 +3,17 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
-    @State private var pane: Pane? = .kura
+    @State private var pane: Pane? = .general
     @State private var needingAction = 0
 
     enum Pane: CaseIterable, Identifiable {
-        case kura, devices, keyboard
+        case general, devices, keyboard
 
         var id: Self { self }
 
         var title: String {
             switch self {
-            case .kura: "Kura"
+            case .general: "General"
             case .devices: "Devices"
             case .keyboard: "Shortcuts"
             }
@@ -29,7 +29,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $pane) {
-                SidebarStatus().tag(Pane.kura)
+                SidebarStatus().tag(Pane.general)
                 Label {
                     Text("Devices")
                 } icon: {
@@ -48,10 +48,10 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            detail(for: pane ?? .kura)
+            detail(for: pane ?? .general)
                 .frame(maxWidth: Self.paneMaxWidth)
                 .frame(maxWidth: .infinity)
-                .navigationTitle((pane ?? .kura).title)
+                .navigationTitle((pane ?? .general).title)
         }
         .frame(
             minWidth: Self.minimum.width, idealWidth: Self.sidebarWidth + Self.paneWidth,
@@ -67,7 +67,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func detail(for pane: Pane) -> some View {
         switch pane {
-        case .kura: KuraDetail()
+        case .general: KuraDetail()
         case .devices: DevicesDetail()
         case .keyboard: KeyboardPane()
         }
@@ -91,13 +91,13 @@ private struct SidebarStatus: View {
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Kura")
+                Text("General")
                 if let problem = library.serverProblem {
                     Text(problem).font(.caption).foregroundStyle(.secondary)
                 }
             }
         } icon: {
-            AppIconImage(size: 28).frame(width: SettingsIcon.side, height: SettingsIcon.side)
+            SettingsIcon(symbol: "gearshape", color: .gray)
         }
     }
 }

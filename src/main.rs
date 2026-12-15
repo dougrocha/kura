@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use kura_server::{
     SYNC_PORT,
-    control::{Row, TailscaleState, ThisDevice, Trust},
+    control::{Row, TailscaleState, ThisDevice},
     device::{Device, Fingerprint, name_match},
     discover::{Nearby, nearby_devices},
     pair::TailnetPairing,
@@ -255,7 +255,7 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                 (Some(qr), Some(address)) => {
                     print!("{qr}");
                     println!("Scan with Kura on your iPhone: Settings › Devices › Add Device.");
-                    println!("Or enter {address} and code {}.", window.code);
+                    println!("Or on another computer, run `kura sync pair {address}` and enter code {}.", window.code);
                 }
                 _ => println!("Enter code {} on the other device.", window.code),
             }
@@ -384,7 +384,7 @@ async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile)
 }
 
 fn describe(row: &Row) -> String {
-    let trust = match (row.trust.contains(&Trust::Tailnet), row.trust.contains(&Trust::Code)) {
+    let trust = match (row.trust.tailnet, row.trust.code) {
         (true, true) => "Tailscale, code",
         (true, false) => "Tailscale",
         (false, true) => "code",

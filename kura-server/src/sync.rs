@@ -22,7 +22,7 @@ use axum::{
 };
 use futures::{StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
-use kura_core::{Hello, ImageHash, Library, Problem, PullReply, PullReport, PullRequest};
+use kura_core::{ImageHash, Library, Problem, PullReply, PullReport, PullRequest};
 use tokio::{
     net::{TcpListener, UnixListener},
     sync::{Notify, broadcast, broadcast::error::RecvError, watch},
@@ -37,7 +37,7 @@ use crate::{
     extract::{Json as JsonBody, Path},
     file,
     pair::{self, Pairing},
-    peer::{Bind, Peers},
+    peer::{Bind, Greeting, Peers},
     tailnet::{self, Link, Node, NodeId, Route, Tailnet},
     tls::{self, Caller},
 };
@@ -230,12 +230,18 @@ struct Tracked {
     stamped: Option<Timestamp>,
     backoff: Backoff,
     tailnet: Option<Seen>,
+    reported_name: Option<TailscaleName>,
 }
+
+/// A device's own full MagicDNS name, as it told us in its sync hello.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TailscaleName(pub(crate) String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Seen {
     pub(crate) node: NodeId,
     pub(crate) name: String,
+    pub(crate) dns_name: Option<String>,
     pub(crate) address: String,
 }
 
@@ -356,6 +362,14 @@ impl SyncStatus {
             None => Sighting::First,
             Some(_) => Sighting::Again,
         }
+    }
+
+    pub(crate) fn reported_name(&self, fingerprint: Fingerprint) -> Option<TailscaleName> {
+        self.devices().get(&fingerprint)?.reported_name.clone()
+    }
+
+    pub(crate) fn heard_name(&self, fingerprint: Fingerprint, name: Option<String>) {
+        self.devices().entry(fingerprint).or_default().reported_name = name.map(TailscaleName);
     }
 
     pub(crate) fn seen_over_tailnet(&self) -> Vec<(Fingerprint, Seen)> {
@@ -616,6 +630,7 @@ fn router(ctx: Arc<Context>) -> Router<Library> {
         .route("/sync/pull", post(pull))
         .route("/sync/poke", post(poke).with_state(ctx.clone()))
         .route("/sync/files/{hash}", get(file))
+        .route_layer(Extension(ctx.clone()))
         .route_layer(middleware::from_fn_with_state(ctx, require_trusted))
 }
 
@@ -653,8 +668,16 @@ async fn require_trusted(
     }
 }
 
-async fn hello(State(lib): State<Library>) -> ApiResult<Json<Hello>> {
-    Ok(Json(lib.sync_hello().await?))
+async fn hello(State(lib): State<Library>, Extension(ctx): Extension<Arc<Context>>) -> ApiResult<Json<Greeting>> {
+    let hello = lib.sync_hello().await?;
+    let tailscale_name = match ctx.link.enabled_off_thread().await {
+        true => match ctx.link.status().await {
+            Tailnet::Running { me, .. } => me.dns_name,
+            Tailnet::Off { .. } => None,
+        },
+        false => None,
+    };
+    Ok(Json(Greeting { hello, tailscale_name }))
 }
 
 async fn pull(State(lib): State<Library>, JsonBody(body): JsonBody<PullRequest>) -> ApiResult<Json<PullReply>> {
@@ -678,6 +701,7 @@ pub async fn pull_peer(library: &Library, peer: &HttpPeer, repair: bool) -> kura
 pub struct Pulled {
     pub report: PullReport,
     pub address: String,
+    pub(crate) tailscale_name: Option<String>,
 }
 
 pub async fn pull_device(
@@ -697,14 +721,14 @@ async fn pull_cached(
     them: &PairedDevice,
     address: &str,
     repair: bool,
-) -> kura_core::Result<PullReport> {
+) -> kura_core::Result<(PullReport, Option<String>)> {
     let whom = Some(them.fingerprint);
     let peer = peers.get(whom, address, || HttpPeer::connect_pinned(address, device, them.fingerprint))?;
     let pulled = pull_peer(library, &peer, repair).await;
     if pulled.is_err() {
         peers.forget(whom, address);
     }
-    pulled
+    Ok((pulled?, peer.tailscale_name()))
 }
 
 async fn pull_device_with(
@@ -718,7 +742,10 @@ async fn pull_device_with(
     let kept_error = match &them.address {
         Some(address) => match pull_cached(peers, library, device, them, address, repair).await {
             Err(e) if e.is_unreachable() => e,
-            pulled => return Ok(Pulled { report: pulled?, address: address.clone() }),
+            pulled => {
+                let (report, tailscale_name) = pulled?;
+                return Ok(Pulled { report, address: address.clone(), tailscale_name });
+            }
         },
         None => kura_core::Error::Sync(format!(
             "{} has no address kept and wasn't found nearby: pass its address",
@@ -728,10 +755,10 @@ async fn pull_device_with(
     match discover::find(discovery, them.fingerprint, FIND_TIMEOUT).await {
         Ok(Some(nearby)) if Some(nearby.address.to_string()) != them.address => {
             let address = nearby.address.to_string();
-            let report = pull_cached(peers, library, device, them, &address, repair).await?;
+            let (report, tailscale_name) = pull_cached(peers, library, device, them, &address, repair).await?;
             let (paired, fingerprint, kept) = (device.paired.clone(), them.fingerprint, address.clone());
             blocking(move || paired.set_address(fingerprint, &kept)).await?;
-            Ok(Pulled { report, address })
+            Ok(Pulled { report, address, tailscale_name })
         }
         _ => Err(kept_error),
     }
@@ -867,7 +894,10 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
             continue;
         }
         match pull_device_with(peers, library, device, discovery.as_ref(), them, false).await {
-            Ok(pulled) => report_pulled(status, &them.name, them.fingerprint, &pulled.report).await,
+            Ok(pulled) => {
+                status.heard_name(them.fingerprint, pulled.tailscale_name);
+                report_pulled(status, &them.name, them.fingerprint, &pulled.report).await;
+            }
             Err(e) => report_failed(status, &them.name, them.fingerprint, &e),
         }
     }
@@ -905,6 +935,7 @@ async fn pull_over_tailnet(
 struct Reached {
     report: PullReport,
     fingerprint: Fingerprint,
+    tailscale_name: Option<String>,
 }
 
 struct Failed {
@@ -925,7 +956,7 @@ async fn pull_node(library: &Library, device: &Device, peers: &Peers, route: Rou
     match pull_peer(library, &peer, false).await {
         Ok(report) => {
             let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
-            Ok(Reached { report, fingerprint })
+            Ok(Reached { report, fingerprint, tailscale_name: peer.tailscale_name() })
         }
         Err(error) => {
             peers.forget(None, &route.remote.to_string());
@@ -986,9 +1017,11 @@ async fn pull_over_tailnet_with<Fut: Future<Output = Result<Reached, Failed>>>(
         }
         let Some((node, address, pulled)) = pulls.next().await else { break };
         match pulled {
-            Ok(Reached { report, fingerprint }) => {
+            Ok(Reached { report, fingerprint, tailscale_name }) => {
                 status.node_reached(&node.id);
-                let seen = Seen { node: node.id.clone(), name: node.name.clone(), address };
+                status.heard_name(fingerprint, tailscale_name);
+                let seen =
+                    Seen { node: node.id.clone(), name: node.name.clone(), dns_name: node.dns_name.clone(), address };
                 let sighting = status.reached_over_tailnet(fingerprint, seen);
                 if sighting == Sighting::First && !paired.iter().any(|d| d.fingerprint == fingerprint) {
                     status.tell(SyncEvent::Joined { device: node.name.clone() });
@@ -1207,6 +1240,7 @@ mod tests {
             id: NodeId(format!("node{n}")),
             user: UserId(1),
             name: format!("device{n}"),
+            dns_name: None,
             ips: vec![Ipv4Addr::new(100, 64, 0, n).into()],
             tagged: false,
             online: true,
@@ -1260,7 +1294,7 @@ mod tests {
 
         let working = |route: Route| async move {
             let IpAddr::V4(ip) = route.remote.ip() else { unreachable!() };
-            Ok(Reached { report: PullReport::default(), fingerprint: fp(ip.octets()[3]) })
+            Ok(Reached { report: PullReport::default(), fingerprint: fp(ip.octets()[3]), tailscale_name: None })
         };
         let reached = pull_over_tailnet_with(&ctx, &[], &[], true, working).await;
         assert_eq!(reached, HashSet::from([fp(2), fp(3), fp(4)]));
@@ -1274,7 +1308,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = context_over(tmp.path(), tailnet_of(1));
         let mut events = ctx.status.events();
-        let pull = |_: Route| async { Ok(Reached { report: PullReport::default(), fingerprint: fp(7) }) };
+        let pull = |_: Route| async {
+            Ok(Reached { report: PullReport::default(), fingerprint: fp(7), tailscale_name: None })
+        };
 
         let reached = pull_over_tailnet_with(&ctx, &[], &[], true, pull).await;
         assert_eq!(reached, HashSet::from([fp(7)]));

@@ -32,9 +32,7 @@ struct AboutSection: View {
 
 enum AppVersion {
     static var text: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "dev"
-        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     }
 }
 

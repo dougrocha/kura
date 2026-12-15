@@ -6,27 +6,18 @@ struct PairingCodeSheet: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
     @State private var issue = 0
-    @State private var code: PairingCode?
     @State private var qr: QRCode?
-    @State private var remaining = 0
     @State private var failure: String?
     @State private var joined: String?
-    @State private var typing: Bool
-    private let device: DeviceRow?
+    @State private var typing = false
 
     private static let side: CGFloat = 200
 
-    init(model: DevicesModel, enterCodeFor device: DeviceRow? = nil) {
-        self.model = model
-        self.device = device
-        _typing = State(initialValue: device != nil)
-    }
-
     var body: some View {
         VStack(spacing: 16) {
-            Text(typing ? "Enter Code" : "Add Device").font(.headline)
+            Text(typing ? "Enter Address" : "Add Device").font(.headline)
             if typing {
-                CodeEntry(model: model, device: device, back: { typing = false }, paired: { dismiss() })
+                AddressEntry(model: model, back: { typing = false }, paired: { dismiss() })
             } else {
                 content
                 buttons
@@ -46,8 +37,8 @@ struct PairingCodeSheet: View {
     private var buttons: some View {
         HStack {
             if joined == nil {
-                Button("Enter a Code…") { typing = true }
-                    .help("Pair with a code shown on another device")
+                Button("Enter Address…") { typing = true }
+                    .help("Pair with one of your own devices on Tailscale")
             }
             Spacer()
             Button("Done") { dismiss() }
@@ -65,41 +56,13 @@ struct PairingCodeSheet: View {
                 Text("Paired with \(joined)")
             }
             .frame(height: Self.side)
-        } else if let code {
-            let expired = remaining == 0
+        } else if let qr {
             VStack(spacing: 12) {
-                if let qr {
-                    ZStack {
-                        qr
-                            .padding(8)
-                            .background(.white, in: .rect(cornerRadius: 12))
-                            .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                            .opacity(expired ? 0.15 : 1)
-                        if expired { renew }
-                    }
-                    Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
-                } else if expired {
-                    renew
-                }
-                if !expired {
-                    Text(code.code.chunked)
-                        .font(.largeTitle.weight(.semibold))
-                        .monospacedDigit()
-                        .textSelection(.enabled)
-                    if let host = host(code) {
-                        HStack(spacing: 8) {
-                            Text("Address").foregroundStyle(.secondary)
-                            Text(host).monospacedDigit().textSelection(.enabled)
-                        }
-                    }
-                }
-                Text(footer(code, expired: expired))
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                qr
+                    .padding(8)
+                    .background(.white, in: .rect(cornerRadius: 12))
+                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
             }
         } else if let failure {
             ErrorLabel(message: failure)
@@ -109,45 +72,32 @@ struct PairingCodeSheet: View {
         }
     }
 
-    private func host(_ code: PairingCode) -> String? {
-        guard let address = code.link?.address else { return nil }
-        return address.hasSuffix(":7879") ? String(address.dropLast(5)) : address
-    }
-
-    private func footer(_ code: PairingCode, expired: Bool) -> String {
-        if expired { return "Code expired" }
-        let left = Duration.seconds(remaining).formatted(.time(pattern: .minuteSecond))
-        return "Expires in \(left)"
-    }
-
-    private var renew: some View {
-        Button("New Code", systemImage: "arrow.clockwise") { issue += 1 }
-            .buttonStyle(.borderedProminent)
-    }
-
     private func start() async {
         failure = nil
-        let known = Set(model.devices.map(\.fingerprint))
+        let known = Set(model.devices.filter(\.pairedByCode).map(\.fingerprint))
         do {
             let issued = try await model.control.pairing()
-            code = issued
-            qr = issued.link.flatMap { QRCode($0.text, fitting: Self.side) }
+            guard let link = issued.link, let image = QRCode(link.text, fitting: Self.side) else {
+                throw KuraError(code: "bad_response", message: "The sync server didn't give a code to scan.")
+            }
+            qr = image
             let deadline = Date.now.addingTimeInterval(TimeInterval(issued.seconds))
             var tick = 0
             while !Task.isCancelled {
-                remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
-                if let new = model.devices.first(where: { !known.contains($0.fingerprint) && $0.viaCode }) {
+                if let new = model.devices.first(where: { $0.pairedByCode && !known.contains($0.fingerprint) }) {
                     joined = new.name
                     return
                 }
-                if remaining == 0 { return }
+                if deadline.timeIntervalSinceNow <= 0 {
+                    issue += 1
+                    return
+                }
                 try await Task.sleep(for: .seconds(1))
                 tick += 1
                 if tick.isMultiple(of: 2) { await model.refresh() }
             }
         } catch is CancellationError {
         } catch {
-            code = nil
             qr = nil
             failure = error.localizedDescription
         }
@@ -182,12 +132,6 @@ private struct QRCode: View {
     }
 }
 
-private extension String {
-    var chunked: String {
-        count == 6 ? "\(prefix(3)) \(suffix(3))" : self
-    }
-}
-
 private extension CIImage {
     func insettingQuietZone() -> CIImage {
         let quietZoneModules: CGFloat = 4
@@ -196,49 +140,25 @@ private extension CIImage {
     }
 }
 
-private struct CodeEntry: View {
+private struct AddressEntry: View {
     let model: DevicesModel
-    let device: DeviceRow?
     let back: () -> Void
     let paired: () -> Void
     @State private var address = ""
-    @State private var code = ""
     @State private var working = false
     @State private var failure: String?
-    @FocusState private var focus: Field?
-
-    private enum Field { case address, code }
+    @FocusState private var focused: Bool
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var digits: String { code.filter(\.isNumber) }
-    private var ready: Bool {
-        device == nil ? !target.isEmpty && (digits.isEmpty || digits.count == 6) : digits.count == 6
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let device {
-                Text("Pairing again with \(device.title)")
-            } else {
-                TextField("Address", text: $address, prompt: Text("Name or address"))
-                    .textFieldStyle(.roundedBorder)
-                    .focused($focus, equals: .address)
-                    .disabled(working)
-                    .onSubmit(pair)
-                    .onChange(of: address) {
-                        if let link = PairLink(target) {
-                            address = link.address
-                            code = link.code
-                        }
-                    }
-            }
-            TextField("Code", text: $code, prompt: Text(device == nil ? DeviceWords.codePrompt : DeviceWords.codeRequiredPrompt))
-                .font(.title3.monospaced())
+            TextField("Address", text: $address, prompt: Text("Name or address"))
                 .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .code)
+                .focused($focused)
                 .disabled(working)
                 .onSubmit(pair)
-            DeviceWords.pairHint
+            Text("For your own devices on Tailscale. Otherwise scan the QR code.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -248,35 +168,28 @@ private struct CodeEntry: View {
             HStack {
                 if working { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Show Code", action: back)
+                Button("Show QR Code", action: back)
                     .keyboardShortcut(.cancelAction)
                 Button("Pair", action: pair)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!ready || working)
+                    .disabled(target.isEmpty || working)
             }
         }
-        .onAppear { focus = device == nil ? .address : .code }
+        .onAppear { focused = true }
     }
 
     private func pair() {
-        guard ready, !working else { return }
+        guard !target.isEmpty, !working else { return }
         working = true
         failure = nil
         Task {
             defer { working = false }
             do {
-                if let device {
-                    try await model.pairAgain(device, code: digits)
-                } else if digits.isEmpty {
-                    try await model.pairOverTailscale(target)
-                } else {
-                    try await model.pair(target, code: digits)
-                }
+                try await model.pairOverTailscale(target)
                 paired()
-            } catch let error as KuraError where error.needsCode && digits.isEmpty {
-                failure = "\(target) needs a code."
-                focus = .code
+            } catch let error as KuraError where error.needsCode {
+                failure = "That device isn't one of yours on Tailscale. Scan the QR code instead."
             } catch {
                 failure = error.localizedDescription
             }

@@ -125,8 +125,7 @@ struct ContentView: View {
             Text("This removes the image and its tags from your library. This can't be undone.")
         }
         .overlay(alignment: .bottomTrailing) { UpdatePill() }
-        .navigationTitle("Kura")
-        .navigationSubtitle(subtitle)
+        .navigationTitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {

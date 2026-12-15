@@ -8,50 +8,28 @@ struct AddDeviceView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var access = AddDeviceView.cameraAccess
-    @State private var typing: Bool
+    @State private var typing = false
     @State private var address = ""
-    @State private var code = ""
     @State private var name = ""
     @State private var icon: DeviceIcon?
     @State private var pairing = false
     @State private var paired = false
     @State private var failure: String?
     @State private var scans = 0
-    @FocusState private var focus: Field?
+    @FocusState private var focused: Bool
     @ScaledMetric(relativeTo: .body) private var labelWidth: CGFloat = 76
-
-    private enum Field { case address, code }
-
-    private enum Mode {
-        case newDevice
-        case pairAgain(DeviceRow)
-    }
 
     private enum ScanAvailability {
         case noCamera, preview, withheld
     }
 
-    private let mode: Mode
-
-    init(model: DevicesModel, enterCodeFor device: DeviceRow? = nil) {
-        self.model = model
-        mode = device.map(Mode.pairAgain) ?? .newDevice
-        _typing = State(initialValue: device != nil)
-    }
-
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
 
     private var typedRequest: PairingRequest? {
-        switch mode {
-        case .newDevice: PairingRequest(address: target, code: code, label: DeviceLabel(name: name, icon: icon?.symbol))
-        case .pairAgain(let device): PairingRequest(again: device, code: code)
-        }
+        target.isEmpty ? nil : .typed(target, DeviceLabel(name: name, icon: icon?.symbol))
     }
 
-    private var navigationTitle: String {
-        if case .pairAgain = mode { return "Pair Again" }
-        return offersScan ? "" : "Add Device"
-    }
+    private var navigationTitle: String { offersScan ? "" : "Pair" }
 
     private static var cameraAccess: CodeScanner.Access { SampleDevices.cameraAccess ?? CodeScanner.access }
 
@@ -64,10 +42,7 @@ struct AddDeviceView: View {
         }
     }
 
-    private var offersScan: Bool {
-        guard case .newDevice = mode else { return false }
-        return scanAvailability != .noCamera
-    }
+    private var offersScan: Bool { scanAvailability != .noCamera }
     private var scanning: Bool { offersScan && !typing }
     private var statusOverCamera: Bool { !typeSize.isAccessibilitySize }
 
@@ -94,7 +69,7 @@ struct AddDeviceView: View {
         .sensoryFeedback(.error, trigger: failure) { _, new in new != nil }
         .onChange(of: typing) { _, typing in
             failure = nil
-            if !typing { focus = nil }
+            if !typing { focused = false }
         }
         .onChange(of: failure) { _, failure in
             if let failure { AccessibilityNotification.Announcement(failure).post() }
@@ -112,7 +87,7 @@ struct AddDeviceView: View {
             ToolbarItem(placement: .principal) {
                 Picker("Pairing Method", selection: $typing) {
                     Text("Scan").tag(false)
-                    Text("Enter Code").tag(true)
+                    Text("Enter Address").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .fixedSize()
@@ -159,7 +134,7 @@ struct AddDeviceView: View {
     }
 
     private var scanHint: some View {
-        Text("Scan the code from **Add Device** on your Mac, or from `kura sync pair` on a computer.")
+        Text("Scan the QR code from **Pair** in Kura on your Mac, or from `kura sync pair` on a computer.")
             .font(.footnote)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -172,7 +147,7 @@ struct AddDeviceView: View {
                 if access == .ready, failure == nil {
                     CodeScanner(region: Viewfinder.square(in: geometry.size)) { link in
                         guard !pairing, !typing else { return }
-                        pair(PairingRequest(scanned: link))
+                        pair(.scanned(link))
                     } failed: { failure = $0 }
                     .id(scans)
                 } else if SampleDevices.enabled, access == .none {
@@ -212,13 +187,13 @@ struct AddDeviceView: View {
             }
             .buttonStyle(.borderedProminent)
         } else if access == .blocked {
-            // Kura's settings can't lift a Screen Time or device management limit, so offer the code instead.
+            // Kura's settings can't lift a Screen Time or device management limit, so offer the address instead.
             VStack(spacing: 12) {
                 Text("The camera isn't available to Kura on this iPhone.")
                     .multilineTextAlignment(.center)
-                Button("Enter Code") { typing = true }
+                Button("Enter Address") { typing = true }
                     .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("Enter Code Instead")
+                    .accessibilityIdentifier("Enter Address Instead")
             }
             .padding(16)
             .background(.regularMaterial, in: .rect(cornerRadius: 16))
@@ -228,72 +203,38 @@ struct AddDeviceView: View {
     private var fields: some View {
         Form {
             Section {
-                if case .newDevice = mode {
-                    labelled("Address") {
-                        TextField("Address", text: $address, prompt: Text(""))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .textContentType(.URL)
-                            .focused($focus, equals: .address)
-                            .submitLabel(.next)
-                            .onSubmit { focus = .code }
-                            .accessibilityIdentifier("Address")
-                            .accessibilityHint("Enter the address shown on the other device.")
-                            .overlay(alignment: .leading) {
-                                if address.isEmpty { RotatingPlaceholder(examples: Self.addresses) }
-                            }
-                    }
-                }
-                labelled("Code") {
-                    TextField("Code", text: $code, prompt: Text("\(PairingRequest.codeLength) digits"))
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                        .monospacedDigit()
-                        .focused($focus, equals: .code)
-                        .accessibilityIdentifier("Code")
-                        .onChange(of: code) { _, typed in
-                            let digits = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(PairingRequest.codeLength))
-                            if digits != typed { code = digits }
+                labelled("Address") {
+                    TextField("Address", text: $address, prompt: Text(""))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { if let typedRequest { pair(typedRequest) } }
+                        .accessibilityIdentifier("Address")
+                        .accessibilityHint("Enter the address of one of your devices on Tailscale.")
+                        .overlay(alignment: .leading) {
+                            if address.isEmpty { RotatingPlaceholder(examples: Self.addresses) }
                         }
                 }
-            } header: {
-                if case .pairAgain(let device) = mode { Text("Pairing again with \(device.title)").textCase(nil) }
             } footer: {
                 if let failure {
                     ErrorLabel(message: failure)
-                } else if case .pairAgain = mode {
-                    Text("Find the code under **Add Device** in Kura on a Mac, or run `kura sync pair` on a computer.")
                 } else {
-                    Text("Find both under **Add Device** in Kura on your Mac, or run `kura sync pair` on a computer.")
+                    Text("For your own devices on Tailscale. Otherwise scan the QR code.")
                 }
             }
             .listRowBackground(Color(.secondarySystemGroupedBackground))
-            if case .newDevice = mode {
-                Section("Device Details") {
-                    DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: target),
-                                   placeholder: "Name (optional)")
-                }
-                .listRowBackground(Color(.secondarySystemGroupedBackground))
+            Section("Device Details") {
+                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: target),
+                               placeholder: "Name (optional)")
             }
+            .listRowBackground(Color(.secondarySystemGroupedBackground))
         }
         .contentMargins(.top, 4, for: .scrollContent)
         .scrollDismissesKeyboard(.immediately)
-        .toolbar {
-            // Only the number pad lacks a key to finish with.
-            ToolbarItemGroup(placement: .keyboard) {
-                if focus == .code {
-                    Spacer()
-                    Button("Done") { focus = nil }
-                }
-            }
-        }
-        .task {
-            switch mode {
-            case .pairAgain: focus = .code
-            case .newDevice: if !offersScan { focus = .address }
-            }
-        }
+        .task { if !offersScan { focused = true } }
     }
 
     @ViewBuilder private func labelled(_ title: String, @ViewBuilder field: () -> some View) -> some View {
@@ -311,22 +252,24 @@ struct AddDeviceView: View {
         }
     }
 
-    private static let addresses = ["192.168.1.20", "studio-mac.local", "studio-mac.tail1234.ts.net", "kura.example.com:7879"]
+    private static let addresses = ["studio-mac", "studio-mac.tail1234.ts.net", "100.101.102.103"]
 
     private func pair(_ request: PairingRequest) {
         guard !pairing else { return }
-        focus = nil
+        focused = false
         failure = nil
         pairing = true
         AccessibilityNotification.Announcement("Pairing").post()
         Task {
             do {
-                switch request.target {
-                case .address(let address, let label): try await model.pair(address, code: request.code, label: label)
-                case .known(let device): try await model.pairAgain(device, code: request.code)
+                switch request {
+                case .scanned(let link): try await model.pair(link)
+                case .typed(let address, let label): try await model.pairOverTailscale(address, label: label)
                 }
                 paired = true
                 dismiss()
+            } catch let error as KuraError where error.needsCode {
+                failure = "That device isn't one of yours on Tailscale. Scan the QR code instead."
             } catch {
                 failure = error.localizedDescription
             }
@@ -335,33 +278,9 @@ struct AddDeviceView: View {
     }
 }
 
-private struct PairingRequest {
-    static let codeLength = 6
-
-    enum Target {
-        case address(String, DeviceLabel)
-        case known(DeviceRow)
-    }
-
-    let target: Target
-    let code: String
-
-    init?(address: String, code: String, label: DeviceLabel) {
-        guard !address.isEmpty, code.count == Self.codeLength else { return nil }
-        target = .address(address, label)
-        self.code = code
-    }
-
-    init?(again device: DeviceRow, code: String) {
-        guard code.count == Self.codeLength else { return nil }
-        target = .known(device)
-        self.code = code
-    }
-
-    init(scanned link: PairLink) {
-        target = .address(link.address, DeviceLabel())
-        code = link.code
-    }
+private enum PairingRequest {
+    case scanned(PairLink)
+    case typed(String, DeviceLabel)
 }
 
 struct DeviceLabelRow: View {
