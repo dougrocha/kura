@@ -258,6 +258,14 @@ struct SyncControl: Sendable {
         try await send("POST", "/sync/pair", body: PairRequest(address: address, code: code))
     }
 
+    func pairOverTailscale(fingerprint: String) async throws -> DeviceIdentity {
+        try await send("POST", "/sync/pair", body: PairRequest(fingerprint: fingerprint, code: nil))
+    }
+
+    func pair(fingerprint: String, code: String) async throws -> DeviceIdentity {
+        try await send("POST", "/sync/pair", body: PairRequest(fingerprint: fingerprint, code: code))
+    }
+
     func remove(_ fingerprint: String) async throws {
         let response = try await exchange("DELETE", "/sync/devices/\(fingerprint)")
         if response.status != 404 { try KuraClient.check(response.body, status: response.status) }
@@ -274,7 +282,8 @@ struct SyncControl: Sendable {
 
     private struct Rows: Decodable { let paired: [DeviceRow] }
     private struct PairRequest: Encodable {
-        let address: String
+        var address: String?
+        var fingerprint: String?
         let code: String?
     }
     private struct Found: Decodable { let nearby: [NearbyDevice] }

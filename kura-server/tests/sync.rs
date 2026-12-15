@@ -6,7 +6,7 @@ use kura_core::{ConfigFile, Error, ImageFilter, ImageName, Library, LibraryPaths
 use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice},
-    pair::{Code, open_window, pair_with},
+    pair::{Code, open_window, pair_again, pair_with},
     sync::{ControlAddress, ControlOn, SyncEvent, Syncing, start},
     tailnet::{Link, Node as TsNode, Tailnet, Tailscale},
 };
@@ -465,4 +465,109 @@ async fn applying_pulled_edits_is_not_a_local_edit_so_it_pokes_nobody_back() {
     let head = server.lib.local_head().await.unwrap();
     mac.lib.pull_from(&mac.to(&server)).await.unwrap();
     assert_eq!(server.lib.local_head().await.unwrap(), head);
+}
+
+async fn pair_request(mac: &Syncing, body: serde_json::Value) -> (reqwest::StatusCode, serde_json::Value) {
+    let ControlAddress::Socket(socket) = &mac.control else { panic!("{}", mac.control) };
+    let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
+    let response = client.post("http://kura/sync/pair").json(&body).send().await.unwrap();
+    (response.status(), response.json().await.unwrap())
+}
+
+fn unused_address() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn pairing_again_by_fingerprint_reaches_the_right_one_of_two_devices_with_the_same_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_lib, mac) = start_syncing(&tmp.path().join("mac"), Duration::from_secs(3600)).await;
+    let first = Node::start(&tmp.path().join("first")).await;
+    let second = Node::start(&tmp.path().join("second")).await;
+    assert_eq!(first.device.key.name(), second.device.key.name());
+    for phone in [&first, &second] {
+        let (status, _) = pair_request(
+            &mac,
+            serde_json::json!({ "address": phone.address, "code": phone.window().await.to_string() }),
+        )
+        .await;
+        assert_eq!(status, 200);
+    }
+    let paired_at = |phone: &Node| {
+        mac.device()
+            .paired
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.fingerprint == phone.fingerprint())
+            .unwrap()
+            .paired_at
+    };
+    let second_paired_at = paired_at(&second);
+
+    let body = serde_json::json!({ "fingerprint": first.fingerprint(), "code": first.window().await.to_string() });
+    let (status, answer) = pair_request(&mac, body).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["fingerprint"], first.fingerprint().to_string());
+    assert!(first.device.paired.trusts(mac.device().key.fingerprint()).unwrap());
+    assert_eq!(paired_at(&second), second_paired_at);
+}
+
+#[tokio::test]
+async fn pairing_again_names_the_device_by_address_or_by_fingerprint_and_knows_who_is_paired() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_lib, mac) = start_syncing(&tmp.path().join("mac"), Duration::from_secs(3600)).await;
+    let stranger = Node::start(&tmp.path().join("stranger")).await;
+    let fingerprint = stranger.fingerprint().to_string();
+
+    let (status, answer) =
+        pair_request(&mac, serde_json::json!({ "fingerprint": fingerprint, "code": "123456" })).await;
+    assert_eq!((status.as_u16(), answer["code"].as_str()), (404, Some("not_found")));
+
+    for body in [
+        serde_json::json!({ "address": stranger.address, "fingerprint": fingerprint, "code": "123456" }),
+        serde_json::json!({ "code": "123456" }),
+    ] {
+        let (status, answer) = pair_request(&mac, body).await;
+        assert_eq!((status.as_u16(), answer["code"].as_str()), (400, Some("address_or_fingerprint")), "{answer}");
+    }
+    assert!(mac.device().paired.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn pairing_again_looks_for_a_device_that_moved_and_saves_where_it_was_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = device(tmp.path(), "mac");
+    let phone = Node::start(&tmp.path().join("phone")).await;
+    let moved = PairedDevice { address: Some(unused_address()), ..record(phone.fingerprint(), None) };
+    mac.paired.add(moved.clone()).unwrap();
+
+    let found_at = phone.address.parse().unwrap();
+    let asked = std::sync::Mutex::new(None);
+    let find = |fingerprint| {
+        *asked.lock().unwrap() = Some(fingerprint);
+        async move { Ok(Some(found_at)) }
+    };
+    pair_again(&moved, &mac, phone.window().await, None, find).await.unwrap();
+
+    assert_eq!(*asked.lock().unwrap(), Some(phone.fingerprint()));
+    let kept = mac.paired.list().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].address.as_deref(), Some(phone.address.as_str()));
+}
+
+#[tokio::test]
+async fn pairing_again_refuses_another_device_answering_at_the_kept_address_and_saves_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = device(tmp.path(), "mac");
+    let phone = device(tmp.path(), "phone");
+    let stranger = Node::start(&tmp.path().join("stranger")).await;
+    let reused = PairedDevice { address: Some(stranger.address.clone()), ..record(phone.key.fingerprint(), None) };
+    mac.paired.add(reused.clone()).unwrap();
+
+    let err = pair_again(&reused, &mac, stranger.window().await, None, |_| async { Ok(None) }).await.unwrap_err();
+
+    assert!(err.is_unreachable(), "{err:?}");
+    assert_eq!(mac.paired.list().unwrap(), [reused]);
+    assert!(stranger.device.paired.list().unwrap().is_empty());
 }

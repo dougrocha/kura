@@ -12,21 +12,21 @@ struct PairingCodeSheet: View {
     @State private var failure: String?
     @State private var joined: String?
     @State private var typing: Bool
-    private let name: String?
+    private let device: DeviceRow?
 
     private static let side: CGFloat = 200
 
-    init(model: DevicesModel, enterCodeFor name: String? = nil) {
+    init(model: DevicesModel, enterCodeFor device: DeviceRow? = nil) {
         self.model = model
-        self.name = name
-        _typing = State(initialValue: name != nil)
+        self.device = device
+        _typing = State(initialValue: device != nil)
     }
 
     var body: some View {
         VStack(spacing: 16) {
             Text(typing ? "Enter Code" : "Add Device").font(.headline)
             if typing {
-                CodeEntry(model: model, name: name ?? "", back: { typing = false }, paired: { dismiss() })
+                CodeEntry(model: model, device: device, back: { typing = false }, paired: { dismiss() })
             } else {
                 content
                 buttons
@@ -198,7 +198,7 @@ private extension CIImage {
 
 private struct CodeEntry: View {
     let model: DevicesModel
-    let name: String
+    let device: DeviceRow?
     let back: () -> Void
     let paired: () -> Void
     @State private var address = ""
@@ -211,22 +211,28 @@ private struct CodeEntry: View {
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
     private var digits: String { code.filter(\.isNumber) }
-    private var ready: Bool { !target.isEmpty && (digits.isEmpty || digits.count == 6) }
+    private var ready: Bool {
+        device == nil ? !target.isEmpty && (digits.isEmpty || digits.count == 6) : digits.count == 6
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Address", text: $address, prompt: Text("Name or address"))
-                .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: .address)
-                .disabled(working)
-                .onSubmit(pair)
-                .onChange(of: address) {
-                    if let link = PairLink(target) {
-                        address = link.address
-                        code = link.code
+            if let device {
+                Text("Pairing again with \(device.title)")
+            } else {
+                TextField("Address", text: $address, prompt: Text("Name or address"))
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focus, equals: .address)
+                    .disabled(working)
+                    .onSubmit(pair)
+                    .onChange(of: address) {
+                        if let link = PairLink(target) {
+                            address = link.address
+                            code = link.code
+                        }
                     }
-                }
-            TextField("Code", text: $code, prompt: Text(DeviceWords.codePrompt))
+            }
+            TextField("Code", text: $code, prompt: Text(device == nil ? DeviceWords.codePrompt : DeviceWords.codeRequiredPrompt))
                 .font(.title3.monospaced())
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: .code)
@@ -250,10 +256,7 @@ private struct CodeEntry: View {
                     .disabled(!ready || working)
             }
         }
-        .onAppear {
-            if address.isEmpty { address = name }
-            focus = name.isEmpty ? .address : .code
-        }
+        .onAppear { focus = device == nil ? .address : .code }
     }
 
     private func pair() {
@@ -263,7 +266,9 @@ private struct CodeEntry: View {
         Task {
             defer { working = false }
             do {
-                if digits.isEmpty {
+                if let device {
+                    try await model.pairAgain(device, code: digits)
+                } else if digits.isEmpty {
                     try await model.pairOverTailscale(target)
                 } else {
                     try await model.pair(target, code: digits)

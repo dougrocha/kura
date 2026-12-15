@@ -188,7 +188,8 @@ final class ScreenshotTests: XCTestCase {
         let code = app.textFields["Code"]
         XCTAssertTrue(code.waitForExistence(timeout: 10), "pairing again didn't ask for the code")
         settle(1)
-        XCTAssertEqual(app.textFields["Address"].value as? String, "alexs-ipad", "the address isn't the device's name")
+        XCTAssertTrue(app.staticTexts["Pairing again with alexs-ipad"].exists, "the sheet doesn't name the device")
+        XCTAssertFalse(app.textFields["Address"].exists, "pairing again asks for an address")
         XCTAssertEqual(nameFields.count, names, "pairing again shows a Name field")
         XCTAssertEqual(iconButtons.count, icons, "pairing again shows an icon button")
         XCTAssertEqual(code.value(forKey: "hasKeyboardFocus") as? Bool, true, "the code field isn't focused")

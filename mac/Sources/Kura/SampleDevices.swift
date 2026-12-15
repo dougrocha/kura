@@ -32,7 +32,8 @@ enum SampleDevices {
         let short = stride(from: 0, to: 12, by: 4).map { String(hex.dropFirst($0).prefix(4)) }.joined(separator: " ")
         let when = Date(timeIntervalSinceNow: -synced).formatted(.iso8601)
         let issue = problem.map { #", "problem": "\#($0)""# } ?? ""
-        return decode(DeviceRow.self, #"{"name": "\#(name)", "fingerprint": "\#(hex)", "short": "\#(short)", "address": "\#(address)", "last_synced": "\#(when)", "trust": \#(trust)\#(issue)}"#)
+        let fingerprint = hex + String(repeating: "0", count: 64 - hex.count)
+        return decode(DeviceRow.self, #"{"name": "\#(name)", "fingerprint": "\#(fingerprint)", "short": "\#(short)", "address": "\#(address)", "last_synced": "\#(when)", "trust": \#(trust)\#(issue)}"#)
     }
 
     private static func decode<T: Decodable>(_ type: T.Type, _ json: String) -> T {
