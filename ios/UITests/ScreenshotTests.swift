@@ -14,6 +14,8 @@ final class ScreenshotTests: XCTestCase {
         let library = name.contains("testEmptyLibrary") ? environment["KURA_EMPTY_LIBRARY"] : environment["KURA_SAMPLE_LIBRARY"]
         if let library { app.launchEnvironment["KURA_LIBRARY"] = library }
         if name.contains("testEditor") { app.launchEnvironment["KURA_OPEN_IMAGE"] = "This is fine" }
+        if name.contains("testCameraOff") { app.launchEnvironment["KURA_SAMPLE_CAMERA"] = "off" }
+        if name.contains("testCameraBlocked") { app.launchEnvironment["KURA_SAMPLE_CAMERA"] = "blocked" }
         app.launchArguments = ["-libraryLayout", name.contains("testSmallGrid") ? "small" : "large"]
         XCUIDevice.shared.appearance = .light
         app.launch()
@@ -171,6 +173,61 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertEqual(icon.value as? String, "Server", "the icon didn't stay saved")
         chooseIcon("Automatic", on: icon)
         back(from: "Studio Mac")
+    }
+
+    func testPairAgain() {
+        tap("Settings")
+        let device = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "alexs-ipad")).firstMatch
+        XCTAssertTrue(device.waitForExistence(timeout: 10), "the sample devices have none to pair again")
+        device.tap()
+        let nameFields = app.textFields.matching(identifier: "Name")
+        let iconButtons = app.buttons.matching(identifier: "Choose Device Icon")
+        XCTAssertTrue(nameFields.firstMatch.waitForExistence(timeout: 5), "the device page has no name field")
+        let (names, icons) = (nameFields.count, iconButtons.count)
+        tap("Pair")
+        let code = app.textFields["Code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10), "pairing again didn't ask for the code")
+        settle(1)
+        XCTAssertEqual(app.textFields["Address"].value as? String, "alexs-ipad", "the address isn't the device's name")
+        XCTAssertEqual(nameFields.count, names, "pairing again shows a Name field")
+        XCTAssertEqual(iconButtons.count, icons, "pairing again shows an icon button")
+        XCTAssertEqual(code.value(forKey: "hasKeyboardFocus") as? Bool, true, "the code field isn't focused")
+        guard let pair = app.buttons.matching(identifier: "Pair").allElementsBoundByIndex.first(where: \.isHittable) else {
+            return XCTFail("no Pair button to reach")
+        }
+        XCTAssertFalse(pair.isEnabled, "Pair is on with no code")
+        code.typeText("12345")
+        XCTAssertFalse(pair.isEnabled, "Pair is on with five digits")
+        code.typeText("6")
+        XCTAssertTrue(pair.isEnabled, "Pair is off with six digits")
+    }
+
+    func testCameraOffHelp() {
+        checkWithheldCamera { [self.app.buttons["Allow Camera"]] }
+    }
+
+    func testCameraBlockedHelp() {
+        checkWithheldCamera { [self.app.staticTexts["The camera isn't available to Kura on this iPhone."], self.app.buttons["Enter Code Instead"]] }
+    }
+
+    /// The camera is dropped at accessibility sizes, and the status and hint scroll below where it was.
+    private func checkWithheldCamera(help: () -> [XCUIElement]) {
+        for large in [false, true] {
+            if large {
+                app.terminate()
+                app.launchArguments += ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+                app.launch()
+            }
+            let size = large ? "at an accessibility text size" : "at the normal text size"
+            tap("Settings")
+            tap("Add Device")
+            for element in help() {
+                XCTAssertTrue(element.waitForExistence(timeout: 10), "no camera help \(size): \(element)")
+                XCTAssertTrue(element.isHittable, "the camera help is out of reach \(size): \(element)")
+            }
+            let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Scan the code from")).firstMatch
+            XCTAssertTrue(hint.exists, "no hint under the camera help \(size)")
+        }
     }
 
     private func chooseIcon(_ title: String, on icon: XCUIElement) {

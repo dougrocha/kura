@@ -26,18 +26,7 @@ struct LibraryView: View {
         let masonry = masonry(layout)
         return NavigationStack {
             ScrollView {
-                ZStack(alignment: .topLeading) {
-                    ForEach(masonry.tiles(in: window), id: \.image.hash) { tile in
-                        GridCell(image: tile.image, ratio: ratio(tile.image), compact: layout == .small) { editing = tile.image.hash } delete: {
-                            deleting = tile.image
-                        } measured: { ratio in
-                            if ratios[tile.image.hash] != ratio { ratios[tile.image.hash] = ratio }
-                        }
-                        .equatable()
-                        .frame(width: tile.frame.width, height: tile.frame.height)
-                        .offset(x: tile.frame.minX, y: tile.frame.minY)
-                    }
-                }
+                tiles(of: masonry)
                 .followingParentWidth(height: masonry.height)
                 .animation(.snappy(duration: 0.3), value: library.visibleImages.map(\.hash))
                 .padding(.horizontal, Self.margin)
@@ -72,29 +61,17 @@ struct LibraryView: View {
             }
             .navigationTitle("Kura")
             .navigationSubtitle(subtitle)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
-                        Label("Add Images", systemImage: "plus")
-                    }
-                    .disabled(library.client == nil)
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
-                }
-                ToolbarSpacer(.fixed, placement: .bottomBar)
-                DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            }
+            .toolbar { toolbar }
             .searchable(text: $library.searchText, prompt: "Search")
             .searchFocused($searchFocused)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .sheet(item: Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })) { edited in
+            .sheet(item: editedImage) { edited in
                 ImageEditor(hash: edited.id)
             }
             .confirmationDialog(
                 "Delete \(deleting?.name ?? "")?",
-                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                isPresented: confirmingDelete,
                 titleVisibility: .visible, presenting: deleting
             ) { image in
                 Button("Delete", role: .destructive) { Task { await library.delete(image) } }
@@ -103,6 +80,43 @@ struct LibraryView: View {
             .onChange(of: library.images.count, initial: true) { openLaunchImage() }
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
+    }
+
+    private func tiles(of masonry: Masonry) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(masonry.tiles(in: window), id: \.image.hash) { tile in
+                GridCell(image: tile.image, ratio: ratio(tile.image), compact: layout == .small) { editing = tile.image.hash } delete: {
+                    deleting = tile.image
+                } measured: { ratio in
+                    if ratios[tile.image.hash] != ratio { ratios[tile.image.hash] = ratio }
+                }
+                .equatable()
+                .frame(width: tile.frame.width, height: tile.frame.height)
+                .offset(x: tile.frame.minX, y: tile.frame.minY)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
+                Label("Add Images", systemImage: "plus")
+            }
+            .disabled(library.client == nil)
+        }
+        ToolbarItem(placement: .bottomBar) {
+            Button("Settings", systemImage: "gearshape") { showingSettings = true }
+        }
+        ToolbarSpacer(.fixed, placement: .bottomBar)
+        DefaultToolbarItem(kind: .search, placement: .bottomBar)
+    }
+
+    private var editedImage: Binding<EditedImage?> {
+        Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })
+    }
+
+    private var confirmingDelete: Binding<Bool> {
+        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
 
     private func openLaunchImage() {
