@@ -147,7 +147,7 @@ fn parse(service: &ResolvedService) -> Option<Nearby> {
 }
 
 fn is_link_local_v6(address: &IpAddr) -> bool {
-    matches!(address, IpAddr::V6(v6) if v6.segments()[0] & 0xffc0 == 0xfe80)
+    matches!(address, IpAddr::V6(v6) if v6.is_unicast_link_local())
 }
 
 fn why(e: mdns_sd::Error) -> Error {
@@ -174,5 +174,10 @@ mod tests {
         assert_eq!(device.name, "server");
         assert_eq!(device.fingerprint, FP.parse().unwrap());
         assert_eq!(device.address, "192.168.0.59:7879".parse().unwrap());
+    }
+
+    #[test]
+    fn a_device_with_only_a_link_local_address_is_not_offered() {
+        assert!(parse(&service(&[("fp", FP)], "fe80::1")).is_none());
     }
 }
