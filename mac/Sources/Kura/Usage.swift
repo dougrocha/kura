@@ -31,9 +31,19 @@ final class Usage {
     }
 
     nonisolated static func ordered(_ images: [KuraImage], by entries: [String: Entry], now: Date = .now) -> [KuraImage] {
-        images.enumerated()
-            .map { (offset: $0.offset, image: $0.element, score: score(entries[$0.element.hash], now: now)) }
-            .sorted { $0.score != $1.score ? $0.score > $1.score : $0.offset < $1.offset }
-            .map(\.image)
+        let ranked = images.enumerated().map { offset, image in
+            Ranked(offset: offset, image: image, score: score(entries[image.hash], now: now))
+        }
+        return ranked.sorted { $0.precedes($1) }.map(\.image)
+    }
+
+    private struct Ranked {
+        let offset: Int
+        let image: KuraImage
+        let score: Double
+
+        func precedes(_ other: Ranked) -> Bool {
+            score != other.score ? score > other.score : offset < other.offset
+        }
     }
 }

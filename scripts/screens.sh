@@ -101,7 +101,8 @@ if [[ $only != mac ]]; then
         xcodebuild -project ios/Kura.xcodeproj -scheme KuraScreens -destination "id=$device" -derivedDataPath "$derived" KURA_APP_ID=$app_id \
         -only-testing KuraUITests/ScreenshotTests/testEmptyLibrary -only-testing KuraUITests/ScreenshotTests/testSmallGrid \
         -only-testing KuraUITests/ScreenshotTests/testScreens -only-testing KuraUITests/ScreenshotTests/testEditor \
-        -only-testing KuraUITests/ScreenshotTests/testRenameDevice \
+        -only-testing KuraUITests/ScreenshotTests/testRenameDevice -only-testing KuraUITests/ScreenshotTests/testPairAgain \
+        -only-testing KuraUITests/ScreenshotTests/testCameraOffHelp -only-testing KuraUITests/ScreenshotTests/testCameraBlockedHelp \
         -resultBundlePath "$result" test-without-building >"$out/ios/tests.log" 2>&1 || failed=1
     xcrun xcresulttool export attachments --path "$result" --output-path "$work/export" >>"$out/ios/tests.log" 2>&1 ||
         { echo "error: couldn't export the attachments from $result" >&2; failed=1; }

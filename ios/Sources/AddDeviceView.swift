@@ -7,7 +7,7 @@ struct AddDeviceView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var access = CodeScanner.access
+    @State private var access = AddDeviceView.cameraAccess
     @State private var typing: Bool
     @State private var address: String
     @State private var code = ""
@@ -50,13 +50,14 @@ struct AddDeviceView: View {
         }
     }
 
+    private static var cameraAccess: CodeScanner.Access { SampleDevices.cameraAccess ?? CodeScanner.access }
+
     // The simulator has no camera; sample mode shows a stand-in so the layout can be seen.
     private var scanAvailability: ScanAvailability {
-        if SampleDevices.enabled { return .preview }
         switch access {
-        case .ready, .ask: return .preview
-        case .off, .blocked: return .withheld
-        case .none: return .noCamera
+        case .ready, .ask: .preview
+        case .off, .blocked: .withheld
+        case .none: SampleDevices.enabled ? .preview : .noCamera
         }
     }
 
@@ -96,7 +97,7 @@ struct AddDeviceView: View {
             if access == .ask { access = await CodeScanner.requestAccess() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { access = CodeScanner.access }
+            if phase == .active { access = Self.cameraAccess }
         }
     }
 
@@ -211,6 +212,7 @@ struct AddDeviceView: View {
                     .multilineTextAlignment(.center)
                 Button("Enter Code") { typing = true }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("Enter Code Instead")
             }
             .padding(16)
             .background(.regularMaterial, in: .rect(cornerRadius: 16))
