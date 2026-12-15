@@ -9,7 +9,7 @@ struct AddDeviceView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var access = AddDeviceView.cameraAccess
     @State private var typing: Bool
-    @State private var address: String
+    @State private var address = ""
     @State private var code = ""
     @State private var name = ""
     @State private var icon: DeviceIcon?
@@ -24,7 +24,7 @@ struct AddDeviceView: View {
 
     private enum Mode {
         case newDevice
-        case pairAgain
+        case pairAgain(DeviceRow)
     }
 
     private enum ScanAvailability {
@@ -33,21 +33,24 @@ struct AddDeviceView: View {
 
     private let mode: Mode
 
-    init(model: DevicesModel, enterCodeFor name: String? = nil) {
+    init(model: DevicesModel, enterCodeFor device: DeviceRow? = nil) {
         self.model = model
-        mode = name == nil ? .newDevice : .pairAgain
-        _typing = State(initialValue: name != nil)
-        _address = State(initialValue: name ?? "")
+        mode = device.map(Mode.pairAgain) ?? .newDevice
+        _typing = State(initialValue: device != nil)
     }
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
-    private var typedRequest: PairingRequest? { PairingRequest(address: target, code: code, label: label) }
 
-    private var label: DeviceLabel {
+    private var typedRequest: PairingRequest? {
         switch mode {
-        case .newDevice: DeviceLabel(name: name, icon: icon?.symbol)
-        case .pairAgain: DeviceLabel()
+        case .newDevice: PairingRequest(address: target, code: code, label: DeviceLabel(name: name, icon: icon?.symbol))
+        case .pairAgain(let device): PairingRequest(again: device, code: code)
         }
+    }
+
+    private var navigationTitle: String {
+        if case .pairAgain = mode { return "Pair Again" }
+        return offersScan ? "" : "Add Device"
     }
 
     private static var cameraAccess: CodeScanner.Access { SampleDevices.cameraAccess ?? CodeScanner.access }
@@ -61,7 +64,10 @@ struct AddDeviceView: View {
         }
     }
 
-    private var offersScan: Bool { scanAvailability != .noCamera }
+    private var offersScan: Bool {
+        guard case .newDevice = mode else { return false }
+        return scanAvailability != .noCamera
+    }
     private var scanning: Bool { offersScan && !typing }
     private var statusOverCamera: Bool { !typeSize.isAccessibilitySize }
 
@@ -70,7 +76,7 @@ struct AddDeviceView: View {
             Group {
                 if scanning { scanner } else { fields }
             }
-            .navigationTitle(offersScan ? "" : "Add Device")
+            .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) {
@@ -222,20 +228,22 @@ struct AddDeviceView: View {
     private var fields: some View {
         Form {
             Section {
-                labelled("Address") {
-                    TextField("Address", text: $address, prompt: Text(""))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .focused($focus, equals: .address)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .code }
-                        .accessibilityIdentifier("Address")
-                        .accessibilityHint("Enter the address shown on the other device.")
-                        .overlay(alignment: .leading) {
-                            if address.isEmpty { RotatingPlaceholder(examples: Self.addresses) }
-                        }
+                if case .newDevice = mode {
+                    labelled("Address") {
+                        TextField("Address", text: $address, prompt: Text(""))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .textContentType(.URL)
+                            .focused($focus, equals: .address)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .code }
+                            .accessibilityIdentifier("Address")
+                            .accessibilityHint("Enter the address shown on the other device.")
+                            .overlay(alignment: .leading) {
+                                if address.isEmpty { RotatingPlaceholder(examples: Self.addresses) }
+                            }
+                    }
                 }
                 labelled("Code") {
                     TextField("Code", text: $code, prompt: Text("\(PairingRequest.codeLength) digits"))
@@ -249,9 +257,13 @@ struct AddDeviceView: View {
                             if digits != typed { code = digits }
                         }
                 }
+            } header: {
+                if case .pairAgain(let device) = mode { Text("Pairing again with \(device.title)").textCase(nil) }
             } footer: {
                 if let failure {
                     ErrorLabel(message: failure)
+                } else if case .pairAgain = mode {
+                    Text("Find the code under **Add Device** in Kura on a Mac, or run `kura sync pair` on a computer.")
                 } else {
                     Text("Find both under **Add Device** in Kura on your Mac, or run `kura sync pair` on a computer.")
                 }
@@ -309,7 +321,10 @@ struct AddDeviceView: View {
         AccessibilityNotification.Announcement("Pairing").post()
         Task {
             do {
-                try await model.pair(request.address, code: request.code, label: request.label)
+                switch request.target {
+                case .address(let address, let label): try await model.pair(address, code: request.code, label: label)
+                case .known(let device): try await model.pairAgain(device, code: request.code)
+                }
                 paired = true
                 dismiss()
             } catch {
@@ -323,21 +338,29 @@ struct AddDeviceView: View {
 private struct PairingRequest {
     static let codeLength = 6
 
-    let address: String
+    enum Target {
+        case address(String, DeviceLabel)
+        case known(DeviceRow)
+    }
+
+    let target: Target
     let code: String
-    let label: DeviceLabel
 
     init?(address: String, code: String, label: DeviceLabel) {
         guard !address.isEmpty, code.count == Self.codeLength else { return nil }
-        self.address = address
+        target = .address(address, label)
         self.code = code
-        self.label = label
+    }
+
+    init?(again device: DeviceRow, code: String) {
+        guard code.count == Self.codeLength else { return nil }
+        target = .known(device)
+        self.code = code
     }
 
     init(scanned link: PairLink) {
-        address = link.address
+        target = .address(link.address, DeviceLabel())
         code = link.code
-        label = DeviceLabel()
     }
 }
 

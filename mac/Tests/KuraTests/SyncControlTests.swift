@@ -1,12 +1,13 @@
 import Foundation
 import Network
+import Synchronization
 import Testing
 
 @testable import Kura
 
 struct SyncControlTests {
     private func answer(_ status: String, _ body: String) -> String {
-        "HTTP/1.1 \(status)\r\ncontent-type: application/json\r\ncontent-length: \(body.utf8.count)\r\n\r\n\(body)"
+        UnixServer.answer(status, body)
     }
 
     @Test func readsTheServersReadyLine() throws {
@@ -66,10 +67,21 @@ struct SyncControlTests {
     }
 }
 
-private final class UnixServer: Sendable {
+final class UnixServer: Sendable {
     private let descriptor: Int32
+    private let received = Mutex<[String]>([])
 
-    init(path: String, reply: String) throws {
+    var requests: [String] { received.withLock { $0 } }
+
+    static func answer(_ status: String, _ body: String) -> String {
+        "HTTP/1.1 \(status)\r\ncontent-type: application/json\r\ncontent-length: \(body.utf8.count)\r\n\r\n\(body)"
+    }
+
+    convenience init(path: String, reply: String) throws {
+        try self.init(path: path) { _ in reply }
+    }
+
+    init(path: String, reply: @escaping @Sendable (String) -> String) throws {
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -84,8 +96,10 @@ private final class UnixServer: Sendable {
                 let client = accept(listener, nil, nil)
                 if client < 0 { return }
                 var buffer = [UInt8](repeating: 0, count: 4096)
-                _ = read(client, &buffer, buffer.count)
-                _ = Array(reply.utf8).withUnsafeBytes { write(client, $0.baseAddress, $0.count) }
+                let count = read(client, &buffer, buffer.count)
+                let request = String(decoding: buffer.prefix(max(count, 0)), as: UTF8.self)
+                self.received.withLock { $0.append(request) }
+                _ = Array(reply(request).utf8).withUnsafeBytes { write(client, $0.baseAddress, $0.count) }
                 Foundation.close(client)
             }
         }

@@ -49,11 +49,11 @@ struct SettingsList: View {
         .listSectionSpacing(16)
         .modifier(Polling(model: model, removing: $removing))
         .sheet(item: $adding) { request in
-            if let model { AddDeviceView(model: model, enterCodeFor: request.name) }
+            if let model { AddDeviceView(model: model, enterCodeFor: request.device) }
         }
         .navigationDestination(for: String.self) { id in
             if let model, let device = model.devices.first(where: { $0.id == id }) {
-                DeviceDetail(model: model, initial: device) { adding = AddRequest(name: $0) }
+                DeviceDetail(model: model, initial: device) { adding = AddRequest(device: $0) }
             }
         }
     }
@@ -115,12 +115,12 @@ private struct Polling: ViewModifier {
 private struct DeviceDetail: View {
     let model: DevicesModel
     let initial: DeviceRow
-    let pairWithCode: (String) -> Void
+    let pairWithCode: (DeviceRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var removing: DeviceRow?
     @State private var name: String
 
-    init(model: DevicesModel, initial: DeviceRow, pairWithCode: @escaping (String) -> Void) {
+    init(model: DevicesModel, initial: DeviceRow, pairWithCode: @escaping (DeviceRow) -> Void) {
         self.model = model
         self.initial = initial
         self.pairWithCode = pairWithCode
@@ -152,7 +152,7 @@ private struct DeviceDetail: View {
                 Section {
                     DeviceProblem(
                         device: device,
-                        pair: { Task { if await model.pairKnown(device.name) { pairWithCode(device.name) } } },
+                        pair: { Task { if await model.pairKnown(device) { pairWithCode(device) } } },
                         tryAgain: { Task { await model.syncNow() } })
                 }
                 .buttonStyle(.borderedProminent)

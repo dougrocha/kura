@@ -26,6 +26,51 @@ struct DevicesTests {
         #expect(off.tailscale.state == .off("Tailscale is turned off") && off.tailscale.account == nil)
     }
 
+    @Test func pairingAgainSendsTheFingerprintAndNoAddressEvenWithASameNamedDeviceNearby() async throws {
+        let path = "/tmp/kura-pair-again-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
+        defer { unlink(path) }
+        let server = try UnixServer(path: path) { request in
+            if request.hasPrefix("POST /sync/pair") {
+                if request.contains("ffff") {
+                    return UnixServer.answer("404 Not Found", #"{"code":"not_found","message":"unknown"}"#)
+                }
+                return request.contains(#""code""#)
+                    ? UnixServer.answer("200 OK", #"{"name":"iPhone","fingerprint":"71c0","short":"71c0"}"#)
+                    : UnixServer.answer("409 Conflict", #"{"code":"code_needed","message":"needs a code"}"#)
+            }
+            return UnixServer.answer(
+                "200 OK",
+                request.hasPrefix("GET /sync/devices")
+                    ? #"{"paired":[]}"#
+                    : #"{"name":"mac","fingerprint":"ab","short":"ab","port":7879,"tailscale":{"enabled":false,"off":"off"}}"#)
+        }
+        defer { server.close() }
+        let defaults = try #require(UserDefaults(suiteName: "DevicesTests.pairAgain"))
+        defaults.removePersistentDomain(forName: "DevicesTests.pairAgain")
+        let row = try decode(
+            DeviceRow.self,
+            #"{"name":"iPhone","fingerprint":"71c0","short":"71c0","address":"100.64.0.44:7890","last_synced":null,"last_error":"refused","problem":"refused","trust":["code"]}"#)
+        let sameName = try decode(
+            NearbyDevice.self, #"{"name":"iPhone","fingerprint":"f2a8","short":"f2a8","address":"192.168.1.9:7879","paired":false}"#)
+        let model = DevicesModel(
+            control: SyncControl(address: path), devices: [row], nearby: [sameName], refreshes: false,
+            labels: DeviceLabels(defaults: defaults))
+
+        #expect(await model.pairKnown(row))
+        let unknown = try decode(
+            DeviceRow.self,
+            #"{"name":"iPhone","fingerprint":"ffff","short":"ffff","address":null,"last_synced":null,"trust":[]}"#)
+        #expect(await model.pairKnown(unknown) == false, "a device the server doesn't know can't be paired again")
+        #expect(model.error != nil)
+        try await model.pairAgain(row, code: "482 913")
+
+        let bodies = try server.requests.filter { $0.hasPrefix("POST /sync/pair") }.map { request in
+            let body = try #require(request.components(separatedBy: "\r\n\r\n").last)
+            return try JSONDecoder().decode([String: String].self, from: Data(body.utf8))
+        }
+        #expect(bodies == [["fingerprint": "71c0"], ["fingerprint": "ffff"], ["fingerprint": "71c0", "code": "482913"]])
+    }
+
     @Test func readsHowEachDeviceIsTrusted() throws {
         let rows = try decode(
             [DeviceRow].self,

@@ -139,9 +139,11 @@ final class DevicesModel {
         await paired(address, at: target)
     }
 
-    func pairKnown(_ name: String) async -> Bool {
+    func pairKnown(_ device: DeviceRow) async -> Bool {
+        if SampleDevices.enabled { return true }
         do {
-            try await pairOverTailscale(name)
+            _ = try await control.pairOverTailscale(fingerprint: device.fingerprint)
+            await refresh()
             return false
         } catch let error as KuraError where error.needsCode {
             return true
@@ -149,6 +151,11 @@ final class DevicesModel {
             self.error = error.localizedDescription
             return false
         }
+    }
+
+    func pairAgain(_ device: DeviceRow, code: String) async throws {
+        _ = try await control.pair(fingerprint: device.fingerprint, code: code.filter(\.isNumber))
+        await refresh()
     }
 
     private func paired(_ name: String, at target: String) async {
@@ -294,6 +301,7 @@ enum DeviceWords {
         return stops + " It can still sync over Tailscale until you remove it there too."
     }
     static let codePrompt = "6-digit code, optional"
+    static let codeRequiredPrompt = "6-digit code"
     static let phoneNote = "Syncs while Kura is open on it."
     static var pairHint: Text {
         Text("Code: Add Device on a Mac, or `kura sync pair`.")
@@ -482,9 +490,9 @@ extension View {
     }
 }
 
-struct AddRequest: Identifiable, Hashable {
+struct AddRequest: Identifiable {
     let id = UUID()
-    var name: String?
+    var device: DeviceRow?
 }
 
 #if os(macOS)
@@ -557,7 +565,7 @@ struct DevicesPane: View {
                     ForEach(model.devices) { device in
                         DeviceRowView(
                             model: model, device: device, remove: { removing = device },
-                            askForCode: { adding = AddRequest(name: $0) })
+                            askForCode: { adding = AddRequest(device: $0) })
                     }
                 }
                 if let message = model.error {
@@ -583,7 +591,7 @@ struct DevicesPane: View {
         .buttonStyle(.bordered)
         .joinedNotice(model)
         .task { await model.keepRefreshing() }
-        .sheet(item: $adding) { PairingCodeSheet(model: model, enterCodeFor: $0.name) }
+        .sheet(item: $adding) { PairingCodeSheet(model: model, enterCodeFor: $0.device) }
         .removeConfirmation($removing, model: model)
     }
 }
@@ -592,7 +600,7 @@ private struct DeviceRowView: View {
     let model: DevicesModel
     let device: DeviceRow
     let remove: () -> Void
-    let askForCode: (String) -> Void
+    let askForCode: (DeviceRow) -> Void
     @State private var showingInfo = false
     @State private var working = false
 
@@ -638,7 +646,7 @@ private struct DeviceRowView: View {
         Task {
             defer { working = false }
             switch action {
-            case .pair: if await model.pairKnown(device.name) { askForCode(device.name) }
+            case .pair: if await model.pairKnown(device) { askForCode(device) }
             case .tryAgain: await model.syncNow()
             }
         }

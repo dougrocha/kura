@@ -20,6 +20,7 @@ use crate::{
     device::{self, Device, Fingerprint, PairedDevice, clean_name},
     error::{ApiError, ApiResult, blocking},
     peer::{Bind, host_and_port},
+    sync::Seen,
     tailnet::{self, Link, NodeId, Route, Tailnet},
     tls::{Caller, Pin},
 };
@@ -280,7 +281,33 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
 }
 
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
-    let server = HttpPeer::build(address, device, Pin::FirstSeen, Bind::Any)?;
+    pair_pinned(address, device, code, port, Pin::FirstSeen).await
+}
+
+pub async fn pair_again<Nearby: Future<Output = Result<Option<SocketAddr>>> + Send>(
+    them: &PairedDevice,
+    device: &Device,
+    code: Code,
+    port: Option<u16>,
+    find: impl FnOnce(Fingerprint) -> Nearby,
+) -> Result<PairedDevice> {
+    let kept_error = match &them.address {
+        Some(address) => match pair_pinned(address, device, code, port, Pin::Exactly(them.fingerprint)).await {
+            Err(e) if e.is_unreachable() => e,
+            paired => return paired,
+        },
+        None => Error::Sync(format!("{} has no address kept and wasn't found nearby", them.name)),
+    };
+    match find(them.fingerprint).await {
+        Ok(Some(found)) if Some(found.to_string()) != them.address => {
+            pair_pinned(&found.to_string(), device, code, port, Pin::Exactly(them.fingerprint)).await
+        }
+        _ => Err(kept_error),
+    }
+}
+
+async fn pair_pinned(address: &str, device: &Device, code: Code, port: Option<u16>, pin: Pin) -> Result<PairedDevice> {
+    let server = HttpPeer::build(address, device, pin, Bind::Any)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
@@ -326,19 +353,33 @@ pub enum TailnetPairing {
 
 pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<TailnetPairing> {
     let (host, named_port) = host_and_port(address)?;
+    over_tailnet(&host, named_port.unwrap_or(port), device, link, Pin::FirstSeen).await
+}
+
+pub(crate) async fn pair_again_over_tailnet(
+    seen: &Seen,
+    fingerprint: Fingerprint,
+    device: &Device,
+    link: &Link,
+    port: u16,
+) -> Result<TailnetPairing> {
+    let (host, named_port) = host_and_port(&seen.address)?;
+    over_tailnet(&host, named_port.unwrap_or(port), device, link, Pin::Exactly(fingerprint)).await
+}
+
+async fn over_tailnet(host: &str, port: u16, device: &Device, link: &Link, pin: Pin) -> Result<TailnetPairing> {
     if !link.enabled_off_thread().await {
         return Ok(TailnetPairing::NeedsCode);
     }
     let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(TailnetPairing::NeedsCode) };
-    let Some((node, Route { remote, local })) = tailnet::own_device(&me, &peers, &host, named_port.unwrap_or(port))
-    else {
+    let Some((node, Route { remote, local })) = tailnet::own_device(&me, &peers, host, port) else {
         return Ok(TailnetPairing::NeedsCode);
     };
 
     let (blocked, id) = (device.blocked.clone(), node.id.clone());
     blocking(move || blocked.lift_node(&id)).await?;
     let remote = remote.to_string();
-    let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Bind::Tailnet(local))?;
+    let peer = HttpPeer::build(&remote, device, pin, Bind::Tailnet(local))?;
     kura_core::Peer::hello(&peer).await?;
     let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
     let blocked = device.blocked.clone();

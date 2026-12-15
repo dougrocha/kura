@@ -45,7 +45,7 @@ use crate::{
 pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), SYNC_PORT);
 pub const DEFAULT_PULL_INTERVAL: Duration = Duration::from_secs(60);
 
-const FIND_TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const FIND_TIMEOUT: Duration = Duration::from_secs(3);
 const PULLS_AT_ONCE: usize = 8;
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
 const MAX_ROUND_WAIT: Duration = Duration::from_secs(30);
