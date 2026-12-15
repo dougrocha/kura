@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-#   scripts/screens.sh <out-folder> [mac|ios]      writes <out>/mac/*.png and <out>/ios/*.png, and lists them
+#   scripts/screens.sh <out-folder> [mac|ios] [iPhone test...]      writes <out>/mac/*.png and <out>/ios/*.png, and lists them
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 [[ $# -ge 1 && ${2:-all} =~ ^(all|mac|ios)$ ]] || { echo "usage: scripts/screens.sh <out-folder> [mac|ios]" >&2; exit 2; }
 only=${2:-all}
+ios_tests=("${@:3}")
+every_ios_test=$((${#ios_tests[@]} == 0))
+[[ $every_ios_test == 0 ]] ||
+    ios_tests=(testEmptyLibrary testSmallGrid testScreens testEditor testRenameDevice testCameraOffHelp testCameraBlockedHelp)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 # /tmp, not $TMPDIR: the sync socket lives under here, and a Unix socket path must stay under 104 bytes.
@@ -99,10 +103,7 @@ if [[ $only != mac ]]; then
     result="$work/ios.xcresult"
     TEST_RUNNER_KURA_SAMPLE_LIBRARY="$work/ios-library" TEST_RUNNER_KURA_EMPTY_LIBRARY="$work/ios-empty" \
         xcodebuild -project ios/Kura.xcodeproj -scheme KuraScreens -destination "id=$device" -derivedDataPath "$derived" KURA_APP_ID=$app_id \
-        -only-testing KuraUITests/ScreenshotTests/testEmptyLibrary -only-testing KuraUITests/ScreenshotTests/testSmallGrid \
-        -only-testing KuraUITests/ScreenshotTests/testScreens -only-testing KuraUITests/ScreenshotTests/testEditor \
-        -only-testing KuraUITests/ScreenshotTests/testRenameDevice -only-testing KuraUITests/ScreenshotTests/testPairAgain \
-        -only-testing KuraUITests/ScreenshotTests/testCameraOffHelp -only-testing KuraUITests/ScreenshotTests/testCameraBlockedHelp \
+        "${ios_tests[@]/#/-only-testing:KuraUITests/ScreenshotTests/}" \
         -resultBundlePath "$result" test-without-building >"$out/ios/tests.log" 2>&1 || failed=1
     xcrun xcresulttool export attachments --path "$result" --output-path "$work/export" >>"$out/ios/tests.log" 2>&1 ||
         { echo "error: couldn't export the attachments from $result" >&2; failed=1; }
@@ -116,9 +117,9 @@ for test in json.load(open(manifest)) if os.path.exists(manifest) else []:
         if item["exportedFileName"].endswith(".png"):
             shutil.copy(os.path.join(src, item["exportedFileName"]), os.path.join(dst, f"{name}.png"))
 PY
-    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device add-device-code device-page; do
+    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device add-device-address device-page; do
         for look in light dark; do
-            [[ -f "$out/ios/ios-$shot-$look.png" ]] || { echo "error: ios-$shot-$look.png is missing" >&2; failed=1; }
+            [[ $every_ios_test == 0 || -f "$out/ios/ios-$shot-$look.png" ]] || { echo "error: ios-$shot-$look.png is missing" >&2; failed=1; }
         done
     done
     if [[ ${failed:-0} == 1 ]]; then
