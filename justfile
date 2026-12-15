@@ -95,6 +95,10 @@ mac-test:
 screens out only="all":
     scripts/screens.sh '{{out}}' {{only}}
 
+# Model-check the sync re-send rule (TLA+): the current rule holds and the old ones still break
+spec:
+    kura-core/spec/check.sh
+
 # Formatting and clippy
 lint:
     cargo fmt --all --check >/dev/null || echo "fmt: some files are unformatted; run: just fmt"
