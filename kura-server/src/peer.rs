@@ -284,6 +284,13 @@ impl Peer for HttpPeer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_address_with_an_ipv6_zone_is_refused_so_discovery_passes_link_local_addresses_over() {
+        assert!(sync_url("[fe80::1%en0]:7879").is_err());
+        assert!(sync_url("[fe80::1%254]:7879").is_err());
+        assert_eq!(sync_url("[2001:db8::7]:7879").unwrap().as_str(), "https://[2001:db8::7]:7879/");
+    }
+
     fn reply_of(len: usize) -> reqwest::Response {
         reqwest::Response::from(axum::http::Response::new(vec![0u8; len]))
     }
