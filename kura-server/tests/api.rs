@@ -136,3 +136,155 @@ async fn the_change_feed_sends_bytes_as_soon_as_it_opens() {
         "the first bytes should be the opening comment, not a keep-alive 15 s later: {first:?}"
     );
 }
+
+#[tokio::test]
+async fn search_answers_name_tag_miss_and_caption_in_the_shape_the_verify_kura_recipe_expects() {
+    let (app, _tmp) = app().await;
+    let alpha = add_image(&app, "name=alpha&tags=cat", png(1)).await;
+    let beta = add_image(&app, "name=beta&tags=dog", png(2)).await;
+
+    let reply = send(&app, Method::GET, "/search?q=alph", Body::empty()).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let body = reply.json();
+    let seq = body["seq"].as_u64().expect("seq is a number");
+    assert_eq!(body, json!({"seq": seq, "hits": [{"hash": alpha}], "images": 2, "unread": 2}));
+
+    let reply = send(&app, Method::GET, "/search?q=%23dog", Body::empty()).await;
+    assert_eq!(reply.json()["hits"], json!([{"hash": beta}]));
+
+    let reply = send(&app, Method::GET, "/search?q=volcano", Body::empty()).await;
+    assert_eq!(reply.json()["hits"], json!([]));
+
+    let reply = send(&app, Method::PUT, "/images/alpha/captions/manual", r#"{"text":"volcano"}"#).await;
+    assert_eq!(reply.status, StatusCode::OK);
+
+    let reply = send(&app, Method::GET, "/search?q=volcano", Body::empty()).await;
+    let body = reply.json();
+    assert_eq!(
+        body["hits"],
+        json!([{
+            "hash": alpha,
+            "snippet": {
+                "leading_cut": false,
+                "segments": [{"text": "volcano", "matched": true}],
+                "trailing_cut": false,
+            },
+        }])
+    );
+    assert_eq!((body["images"].clone(), body["unread"].clone()), (json!(2), json!(1)));
+}
+
+async fn json_request(app: &Router, method: Method, uri: &str, body: Value) -> Reply {
+    send(app, method, uri, body.to_string()).await
+}
+
+#[tokio::test]
+async fn health_upload_list_edit_error_and_delete_answer_as_documented() {
+    let (app, _tmp) = app().await;
+
+    let reply = get_with(&app, "/health", &[]).await;
+    assert_eq!((reply.status, reply.body.as_slice()), (StatusCode::OK, b"ok".as_slice()));
+
+    let query = "name=alpha&tags=cat&file_name=one.png";
+    let created = send(&app, Method::POST, &format!("/images?{query}"), png(1)).await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let image = created.json();
+    let hash = image["hash"].as_str().unwrap().to_owned();
+    assert_eq!(image["name"], "alpha");
+    assert_eq!(image["tags"], json!(["cat"]));
+    assert_eq!(image["file_url"], format!("/images/{hash}/file"));
+
+    let again = send(&app, Method::POST, &format!("/images?{query}"), png(1)).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json()["hash"], hash);
+
+    let listed = get_with(&app, "/images", &[]).await.json();
+    let names: Vec<_> = listed.as_array().unwrap().iter().map(|i| (i["name"].clone(), i["tags"].clone())).collect();
+    assert_eq!(names, [(json!("alpha"), json!(["cat"]))]);
+    let none = get_with(&app, "/images?tag=dog", &[]).await;
+    assert_eq!((none.status, none.json()), (StatusCode::OK, json!([])));
+
+    let renamed = json_request(&app, Method::PATCH, &format!("/images/{hash}"), json!({"name": "gamma"})).await;
+    assert_eq!(renamed.status, StatusCode::OK);
+    assert_eq!(renamed.json()["name"], "gamma");
+    let tagged = json_request(&app, Method::POST, &format!("/images/{hash}/tags"), json!({"tag": "bird"})).await;
+    assert_eq!(tagged.status, StatusCode::OK);
+    assert_eq!(tagged.json()["tags"], json!(["bird", "cat"]));
+    let after = get_with(&app, &format!("/images/{hash}"), &[]).await.json();
+    assert_eq!((&after["name"], &after["tags"]), (&json!("gamma"), &json!(["bird", "cat"])));
+
+    let missing = get_with(&app, "/images/nope", &[]).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.json(), json!({"code": "not_found", "message": "no image matches 'nope'"}));
+
+    let deleted = send(&app, Method::DELETE, &format!("/images/{hash}"), Body::empty()).await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    assert_eq!(get_with(&app, "/images", &[]).await.json(), json!([]));
+}
+
+#[tokio::test]
+async fn a_file_carries_its_etag_cache_policy_and_png_header_bytes() {
+    let (app, _tmp) = app().await;
+    let hash = add_image(&app, "name=cat", png(1)).await;
+    let url = format!("/images/{hash}/file");
+
+    let whole = get_with(&app, &url, &[]).await;
+    assert_eq!(whole.status, StatusCode::OK);
+    assert_eq!(whole.headers[header::ETAG], format!("\"{hash}\""));
+    assert_eq!(whole.headers[header::CACHE_CONTROL], "public, max-age=31536000, immutable");
+
+    let head = get_with(&app, &url, &[(header::RANGE, "bytes=0-7")]).await;
+    assert_eq!(head.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(head.body, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+}
+
+async fn feed_events(app: &Router, last_event_id: Option<&str>, count: usize) -> Vec<String> {
+    let mut request = Request::builder().uri("/events");
+    if let Some(id) = last_event_id {
+        request = request.header("last-event-id", id);
+    }
+    let mut body = app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap().into_body();
+    let mut text = String::new();
+    let read = async {
+        while text.matches("\n\n").count() < count + 1 {
+            let frame = body.frame().await.unwrap().unwrap();
+            text.push_str(std::str::from_utf8(&frame.into_data().unwrap()).unwrap());
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), read).await.expect("the feed sent its events");
+    text.split("\n\n").skip(1).take(count).map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn the_change_feed_names_each_kind_and_replays_after_last_event_id() {
+    let (app, _tmp) = app().await;
+    let hash = add_image(&app, "name=beta&tags=dog", png(2)).await;
+    let reply = json_request(&app, Method::POST, &format!("/images/{hash}/tags"), json!({"tag": "bird"})).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let uri = format!("/images/{hash}/captions/manual");
+    let caption = json_request(&app, Method::PUT, &uri, json!({"text": "hi"})).await;
+    assert_eq!(caption.status, StatusCode::OK);
+
+    let frames = feed_events(&app, Some("0"), 3).await;
+    let parsed: Vec<(String, String, Value)> = frames
+        .iter()
+        .map(|frame| {
+            let line = |prefix: &str| frame.lines().find_map(|l| l.strip_prefix(prefix)).unwrap().to_owned();
+            (line("id: "), line("event: "), serde_json::from_str(&line("data: ")).unwrap())
+        })
+        .collect();
+    let kinds: Vec<_> = parsed.iter().map(|(_, kind, _)| kind.as_str()).collect();
+    assert_eq!(kinds, ["added", "tagged", "captioned"]);
+    for (id, kind, data) in &parsed {
+        assert_eq!(data["seq"].to_string(), *id);
+        assert_eq!(data["kind"], kind.as_str());
+        assert_eq!(data["hash"], hash);
+        assert!(data["at"].is_string());
+    }
+    assert_eq!(parsed[0].2["detail"], "beta");
+    assert_eq!(parsed[1].2["detail"], "bird");
+    assert_eq!(parsed[2].2["detail"], "manual");
+
+    let later = feed_events(&app, Some(&parsed[1].0), 1).await;
+    assert!(later[0].contains("event: captioned"), "{later:?}");
+}

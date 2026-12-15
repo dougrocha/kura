@@ -739,4 +739,102 @@ mod tests {
         assert_eq!(app.selected_hash(), Some(office), "a refresh keeps the image selected as rows move");
         assert_eq!(app.scroll_list.selected(), Some(1));
     }
+
+    use crossterm::event::{KeyCode as Key, KeyEvent, KeyModifiers};
+
+    async fn two_image_app() -> (tempfile::TempDir, KuraApp) {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_with(
+            LibraryPaths::under(tmp.path()),
+            kura_core::Limits { flush_pictures: false, ..kura_core::Limits::default() },
+        )
+        .await
+        .unwrap();
+        add(&lib, 1, "alpha").await;
+        add(&lib, 2, "beta").await;
+        let app = KuraApp::new(lib, Mode::Browse, false).await.unwrap();
+        (tmp, app)
+    }
+
+    async fn press(app: &mut KuraApp, code: Key) {
+        let event = Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        if let Some(action) = app.handle_event(&event) {
+            app.on_action(action).await;
+        }
+    }
+
+    async fn type_text(app: &mut KuraApp, text: &str) {
+        for c in text.chars() {
+            press(app, Key::Char(c)).await;
+        }
+    }
+
+    /// The list pane as the screen shows it: each line with the border and padding trimmed.
+    fn list_pane(app: &mut KuraApp) -> Vec<String> {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 12)).unwrap();
+        terminal.draw(|frame| app.render(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let pane_width = 200 * 30 / 100;
+        (0..buffer.area.height)
+            .map(|y| {
+                let line: String = (0..pane_width).map(|x| buffer[(x, y)].symbol().to_string()).collect();
+                line.trim_matches(|c: char| c.is_whitespace() || "│┌┐└┘─".contains(c)).to_string()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_list_shows_its_title_and_one_row_per_image_newest_first_with_the_marker_on_the_first() {
+        let (_tmp, mut app) = two_image_app().await;
+        let pane = list_pane(&mut app);
+        assert_eq!(pane[0], "Images  [/] search  [r] rename");
+        assert_eq!(pane[1], "> beta");
+        assert_eq!(pane[2], "alpha");
+        assert_eq!(pane[3], "");
+
+        press(&mut app, Key::Down).await;
+        let pane = list_pane(&mut app);
+        assert_eq!((pane[1].as_str(), pane[2].as_str()), ("beta", "> alpha"));
+    }
+
+    #[tokio::test]
+    async fn searching_titles_the_list_with_the_match_count_keeps_only_matches_and_esc_clears_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::open_with(
+            LibraryPaths::under(tmp.path()),
+            kura_core::Limits { flush_pictures: false, ..kura_core::Limits::default() },
+        )
+        .await
+        .unwrap();
+        let alpha = add(&lib, 1, "alpha").await;
+        let beta = add(&lib, 2, "beta").await;
+        let _ = lib.tag(&alpha, &[Tag::parse("cat").unwrap()]).await.unwrap();
+        let _ = lib.tag(&beta, &[Tag::parse("dog").unwrap()]).await.unwrap();
+        let mut app = KuraApp::new(lib, Mode::Browse, false).await.unwrap();
+
+        press(&mut app, Key::Char('/')).await;
+        type_text(&mut app, "cat").await;
+        let pane = list_pane(&mut app);
+        assert_eq!(pane[0], "Images 1/2  /cat  [Esc] clear");
+        assert_eq!(pane[1], "> alpha");
+        assert_eq!(pane[2], "");
+
+        press(&mut app, Key::Enter).await;
+        press(&mut app, Key::Esc).await;
+        let pane = list_pane(&mut app);
+        assert_eq!(pane[0], "Images  [/] search  [r] rename");
+        assert_eq!(
+            (pane[1].as_str(), pane[2].as_str()),
+            ("beta", "> alpha"),
+            "both images are back, the marker stays on alpha"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_footer_on_the_bottom_edge_counts_unread_images_after_any_sync_note() {
+        let (_tmp, mut app) = two_image_app().await;
+        assert_eq!(list_pane(&mut app).last().unwrap(), "2 not read yet");
+        app.footer_note = Some(FooterNote { text: "syncing with the phone".into(), device: None });
+        assert_eq!(list_pane(&mut app).last().unwrap(), "syncing with the phone  2 not read yet");
+    }
 }
