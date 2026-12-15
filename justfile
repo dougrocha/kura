@@ -54,6 +54,14 @@ ios:
 ios-phone:
     ios/build.sh --phone
 
+# Build the iPhone app for the plugged-in phone without installing it
+ios-phone-build:
+    ios/build.sh --phone-build
+
+# Install and open the last `just ios-phone-build` on the plugged-in phone
+ios-phone-install:
+    ios/build.sh --phone-install
+
 # Make a local signing certificate once, so macOS keeps Kura's firewall and Local Network permissions across builds
 signing-identity:
     mac/signing-identity.sh
@@ -91,9 +99,9 @@ test *args:
 mac-test:
     swift test --package-path mac
 
-# Screenshots of the real Mac and iPhone apps, light and dark, on sample data, e.g. `just screens /tmp/shots mac`
-screens out only="all":
-    scripts/screens.sh '{{out}}' {{only}}
+# Screenshots of the real Mac and iPhone apps, light and dark, on sample data, e.g. `just screens /tmp/shots mac`, or `just screens /tmp/shots ios testScreens` for named iPhone tests
+screens out only="all" *tests:
+    scripts/screens.sh '{{out}}' {{only}} {{tests}}
 
 # Model-check the sync re-send rule (TLA+): the current rule holds and the old ones still break
 spec:
