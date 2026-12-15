@@ -59,8 +59,8 @@ struct LibraryView: View {
                 step = 0
                 position.scrollTo(y: 0)
             }
-            .navigationTitle("Kura")
-            .navigationSubtitle(subtitle)
+            .navigationTitle(subtitle)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .searchable(text: $library.searchText, prompt: "Search")
             .searchFocused($searchFocused)

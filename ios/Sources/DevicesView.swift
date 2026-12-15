@@ -48,12 +48,12 @@ struct SettingsList: View {
         }
         .listSectionSpacing(16)
         .modifier(Polling(model: model, removing: $removing))
-        .sheet(item: $adding) { request in
-            if let model { AddDeviceView(model: model, enterCodeFor: request.device) }
+        .sheet(item: $adding) { _ in
+            if let model { AddDeviceView(model: model) }
         }
         .navigationDestination(for: String.self) { id in
             if let model, let device = model.devices.first(where: { $0.id == id }) {
-                DeviceDetail(model: model, initial: device) { adding = AddRequest(device: $0) }
+                DeviceDetail(model: model, initial: device)
             }
         }
     }
@@ -72,8 +72,8 @@ struct SettingsList: View {
                 adding = AddRequest()
             } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "plus").frame(width: RowIcon.side).accessibilityHidden(true)
-                    Text("Add Device")
+                    Image(systemName: "qrcode.viewfinder").frame(width: RowIcon.side).accessibilityHidden(true)
+                    Text("Pair")
                 }
             }
             if let error = model.error {
@@ -85,9 +85,6 @@ struct SettingsList: View {
     private var thisPhone: some View {
         Section("This iPhone") {
             LabeledContent("Name", value: model?.thisDevice?.name ?? UIDevice.current.name)
-            if let short = model?.thisDevice?.short {
-                LabeledContent("Fingerprint") { FingerprintText(short) }
-            }
             LabeledContent("Images", value: library.images.count.formatted())
         }
     }
@@ -115,36 +112,42 @@ private struct Polling: ViewModifier {
 private struct DeviceDetail: View {
     let model: DevicesModel
     let initial: DeviceRow
-    let pairWithCode: (DeviceRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var removing: DeviceRow?
     @State private var name: String
 
-    init(model: DevicesModel, initial: DeviceRow, pairWithCode: @escaping (DeviceRow) -> Void) {
+    init(model: DevicesModel, initial: DeviceRow) {
         self.model = model
         self.initial = initial
-        self.pairWithCode = pairWithCode
         _name = State(initialValue: initial.label.name ?? "")
     }
 
     var body: some View {
         let device = model.devices.first { $0.id == initial.id } ?? initial
         List {
+            if let url = device.url {
+                Section("URL") {
+                    Text(url)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = url }
+                        }
+                }
+            }
             Section {
                 DeviceLabelRow(name: editingName, icon: editingIcon, automatic: DeviceRow.symbol(for: device.name),
                                placeholder: device.name)
+            } header: {
+                Text("Name")
             } footer: {
                 Text("Only this iPhone uses this name and icon.")
             }
             Section {
-                LabeledContent("Status") { DeviceStatus(device: device) }
-                DisclosureGroup("Details") {
-                    ForEach(device.details) { fact in
-                        LabeledContent(fact.label) {
-                            if fact.monospaced { FingerprintText(fact.value) } else { Text(fact.value).textSelection(.enabled) }
-                        }
-                    }
-                }
+                DeviceStatus(device: device)
+            } header: {
+                Text("Status")
             } footer: {
                 if device.isPhone { Text(DeviceWords.phoneNote) }
             }
@@ -152,7 +155,6 @@ private struct DeviceDetail: View {
                 Section {
                     DeviceProblem(
                         device: device,
-                        pair: { Task { if await model.pairKnown(device) { pairWithCode(device) } } },
                         tryAgain: { Task { await model.syncNow() } })
                 }
                 .buttonStyle(.borderedProminent)

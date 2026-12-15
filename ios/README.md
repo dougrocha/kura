@@ -21,8 +21,7 @@ time it opens.
 With the Tailscale app connected on the phone, a Linux machine signed in as
 you already reaches the phone's Kura and trusts it. The phone has to trust it once:
 
-1. On the Linux machine, run `kura sync pair`. It prints a QR code, an address and a code.
-2. On the phone, Settings › Devices › Add Device, and scan the QR code. Or
-   enter the address and code.
+1. On the Linux machine, run `kura sync pair`.
+2. On the phone, Settings › Devices › Add Device, and scan the QR code it prints.
 
 The phone syncs while Kura is open.

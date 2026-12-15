@@ -11,7 +11,7 @@ use kura_core::{
     Error, Hello, ImageHash, InvalidInput, Peer, PullReply, PullRequest, Result, SnapshotCursor, Source, VersionVector,
 };
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     device::{Device, Fingerprint},
@@ -35,6 +35,17 @@ pub struct HttpPeer {
     base: Url,
     client: Client,
     last_accepted: Arc<Mutex<Option<Fingerprint>>>,
+    tailscale_name: Mutex<Option<String>>,
+}
+
+/// What `GET /sync/hello` carries: the sync hello kura-core defines, plus the sender's own full
+/// Tailscale name, which only the server knows.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Greeting {
+    #[serde(flatten)]
+    pub(crate) hello: Hello,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tailscale_name: Option<String>,
 }
 
 #[derive(Default)]
@@ -88,12 +99,17 @@ impl HttpPeer {
             .redirect(Policy::none())
             .build()
             .map_err(|e| failed(&e))?;
-        Ok(Self { base, client, last_accepted })
+        Ok(Self { base, client, last_accepted, tailscale_name: Mutex::new(None) })
     }
 
     /// The device the last accepted TLS handshake showed, once a request got that far.
     pub fn last_accepted_fingerprint(&self) -> Option<Fingerprint> {
         *self.last_accepted.lock().expect("no panics while held")
+    }
+
+    /// The full Tailscale name the peer gave in its last hello.
+    pub(crate) fn tailscale_name(&self) -> Option<String> {
+        self.tailscale_name.lock().expect("no panics while held").clone()
     }
 
     pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
@@ -262,7 +278,9 @@ fn failed(err: &reqwest::Error) -> Error {
 
 impl Peer for HttpPeer {
     async fn hello(&self) -> Result<Hello> {
-        self.json(self.client.get(self.url("sync/hello")?)).await
+        let Greeting { hello, tailscale_name } = self.json(self.client.get(self.url("sync/hello")?)).await?;
+        *self.tailscale_name.lock().expect("no panics while held") = tailscale_name;
+        Ok(hello)
     }
 
     async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {

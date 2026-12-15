@@ -20,7 +20,6 @@ use crate::{
     device::{self, Device, Fingerprint, PairedDevice, clean_name},
     error::{ApiError, ApiResult, blocking},
     peer::{Bind, host_and_port},
-    sync::Seen,
     tailnet::{self, Link, NodeId, Route, Tailnet},
     tls::{Caller, Pin},
 };
@@ -235,18 +234,16 @@ pub struct OpenedWindow {
 }
 
 impl Pairing {
-    pub(crate) fn open_window(&self, reachable_at: Option<SocketAddr>) -> OpenedWindow {
+    pub(crate) fn open_window(&self, reachable_at: &[SocketAddr]) -> OpenedWindow {
         let code = self.open();
-        OpenedWindow {
-            code: code.to_string(),
-            seconds: WINDOW.as_secs(),
-            link: reachable_at.map(|address| pair_link(address, code)),
-        }
+        OpenedWindow { code: code.to_string(), seconds: WINDOW.as_secs(), link: pair_link(reachable_at, code) }
     }
 }
 
-fn pair_link(address: SocketAddr, code: Code) -> String {
-    format!("kura://pair?address={address}&code={:06}", code.0)
+fn pair_link(reachable_at: &[SocketAddr], code: Code) -> Option<String> {
+    let (first, rest) = reachable_at.split_first()?;
+    let addresses: String = rest.iter().map(|address| format!("&address={address}")).collect();
+    Some(format!("kura://pair?address={first}{addresses}&code={:06}", code.0))
 }
 
 pub(crate) fn router<S: Clone + Send + Sync + 'static>(pairing: Pairing) -> Router<S> {
@@ -281,33 +278,7 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
 }
 
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
-    pair_pinned(address, device, code, port, Pin::FirstSeen).await
-}
-
-pub async fn pair_again<Nearby: Future<Output = Result<Option<SocketAddr>>> + Send>(
-    them: &PairedDevice,
-    device: &Device,
-    code: Code,
-    port: Option<u16>,
-    find: impl FnOnce(Fingerprint) -> Nearby,
-) -> Result<PairedDevice> {
-    let kept_error = match &them.address {
-        Some(address) => match pair_pinned(address, device, code, port, Pin::Exactly(them.fingerprint)).await {
-            Err(e) if e.is_unreachable() => e,
-            paired => return paired,
-        },
-        None => Error::Sync(format!("{} has no address kept and wasn't found nearby", them.name)),
-    };
-    match find(them.fingerprint).await {
-        Ok(Some(found)) if Some(found.to_string()) != them.address => {
-            pair_pinned(&found.to_string(), device, code, port, Pin::Exactly(them.fingerprint)).await
-        }
-        _ => Err(kept_error),
-    }
-}
-
-async fn pair_pinned(address: &str, device: &Device, code: Code, port: Option<u16>, pin: Pin) -> Result<PairedDevice> {
-    let server = HttpPeer::build(address, device, pin, Bind::Any)?;
+    let server = HttpPeer::build(address, device, Pin::FirstSeen, Bind::Any)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
     let garbled = || Error::Sync("the other device's reply is garbled".into());
@@ -337,6 +308,7 @@ async fn pair_pinned(address: &str, device: &Device, code: Code, port: Option<u1
 #[derive(Debug, Clone)]
 pub struct Found {
     pub name: String,
+    pub dns_name: Option<String>,
     pub fingerprint: Fingerprint,
     pub node: NodeId,
     pub address: String,
@@ -346,28 +318,17 @@ pub struct Found {
 #[derive(Debug, Clone)]
 pub enum TailnetPairing {
     Paired(Found),
-    /// Tailscale can't vouch for the device (it is off, not one of yours, or has no route), so
-    /// the other device has to show a code.
+    /// Tailscale can't vouch for the device (it is off, not one of yours, or has no route), or the
+    /// other device removed this one, so the other device has to show a code.
     NeedsCode,
 }
 
 pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<TailnetPairing> {
     let (host, named_port) = host_and_port(address)?;
-    over_tailnet(&host, named_port.unwrap_or(port), device, link, Pin::FirstSeen).await
+    over_tailnet(&host, named_port.unwrap_or(port), device, link).await
 }
 
-pub(crate) async fn pair_again_over_tailnet(
-    seen: &Seen,
-    fingerprint: Fingerprint,
-    device: &Device,
-    link: &Link,
-    port: u16,
-) -> Result<TailnetPairing> {
-    let (host, named_port) = host_and_port(&seen.address)?;
-    over_tailnet(&host, named_port.unwrap_or(port), device, link, Pin::Exactly(fingerprint)).await
-}
-
-async fn over_tailnet(host: &str, port: u16, device: &Device, link: &Link, pin: Pin) -> Result<TailnetPairing> {
+async fn over_tailnet(host: &str, port: u16, device: &Device, link: &Link) -> Result<TailnetPairing> {
     if !link.enabled_off_thread().await {
         return Ok(TailnetPairing::NeedsCode);
     }
@@ -379,12 +340,21 @@ async fn over_tailnet(host: &str, port: u16, device: &Device, link: &Link, pin: 
     let (blocked, id) = (device.blocked.clone(), node.id.clone());
     blocking(move || blocked.lift_node(&id)).await?;
     let remote = remote.to_string();
-    let peer = HttpPeer::build(&remote, device, pin, Bind::Tailnet(local))?;
-    kura_core::Peer::hello(&peer).await?;
+    let peer = HttpPeer::build(&remote, device, Pin::FirstSeen, Bind::Tailnet(local))?;
+    match kura_core::Peer::hello(&peer).await {
+        Err(Error::Refused { .. }) => return Ok(TailnetPairing::NeedsCode),
+        result => result?,
+    };
     let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
     let blocked = device.blocked.clone();
     blocking(move || blocked.lift_certificate(fingerprint)).await?;
-    Ok(TailnetPairing::Paired(Found { name: node.name.clone(), fingerprint, node: node.id.clone(), address: remote }))
+    Ok(TailnetPairing::Paired(Found {
+        name: node.name.clone(),
+        dns_name: node.dns_name.clone(),
+        fingerprint,
+        node: node.id.clone(),
+        address: remote,
+    }))
 }
 
 #[cfg(test)]
@@ -396,11 +366,12 @@ mod tests {
     }
 
     #[test]
-    fn the_link_carries_the_address_and_the_code_with_its_leading_zeros() {
+    fn the_link_carries_every_address_in_order_and_the_code_with_its_leading_zeros() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/pair-link.json")).unwrap();
-        let field = |name: &str| fixture[name].as_str().unwrap().to_owned();
-        let link = pair_link(field("address").parse().unwrap(), field("code").parse().unwrap());
-        assert_eq!(link, field("link"));
+        let addresses: Vec<SocketAddr> =
+            fixture["addresses"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().parse().unwrap()).collect();
+        let link = pair_link(&addresses, fixture["code"].as_str().unwrap().parse().unwrap());
+        assert_eq!(link.as_deref(), fixture["link"].as_str());
     }
 
     #[test]

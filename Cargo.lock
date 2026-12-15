@@ -2074,6 +2074,7 @@ dependencies = [
  "futures",
  "http-body-util",
  "hyper-util",
+ "if-addrs",
  "image",
  "jiff",
  "kura-core",

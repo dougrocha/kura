@@ -16,6 +16,7 @@ hyper-util = { workspace = true }
 jiff = { workspace = true }
 kura-core = { workspace = true }
 libc = "0.2.186"
+if-addrs = "0.15"
 mdns-sd = { workspace = true }
 rcgen = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }

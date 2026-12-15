@@ -5,15 +5,16 @@
 //! | DELETE | /sync/devices/{fingerprint}   | remove a device, and keep it out               |
 //! | GET    | /sync/nearby                  | devices on the network, for 1.5 s              |
 //! | POST   | /sync/pairing                 | open a pairing window: `{"code","seconds"}`    |
-//! | POST   | /sync/pair                    | pair with `{"address"|"fingerprint","code"?}`  |
+//! | POST   | /sync/pair                    | pair with `{"address","code"?}`                |
 //! | POST   | /sync/now                     | run a pull round, then answer as /sync/devices |
 //! | PUT    | /sync/settings                | `{"tailscale": bool}`, answers as /sync/device |
 //!
 //! Every body is JSON, and an error is the usual `{"code", "message"}`, with
 //! `message` for a person: 400 for bad input, 404 for an unknown device, 409 for
 //! a pairing refused or for one that needs a code (`code_needed`), 502 for a
-//! device that can't be reached, 504 for a pull round still running after 30 s,
-//! 503 when sync isn't running, and 500 when this device's own files fail.
+//! device that can't be reached (`unreachable`), 504 for a pull round still
+//! running after 30 s, 503 when sync isn't running, and 500 when this device's
+//! own files fail.
 
 use std::{collections::HashSet, path::Path as FsPath, sync::Arc};
 
@@ -33,7 +34,7 @@ use crate::{
     error::{ApiError, ApiResult, blocking},
     extract::{self, BadRequestJson, Path},
     pair::{self, Code, OpenedWindow},
-    sync::{Context, FIND_TIMEOUT, RoundNotDone, Seen, SyncStatus},
+    sync::{Context, RoundNotDone, Seen, SyncStatus},
     tailnet::Tailnet,
 };
 
@@ -115,22 +116,48 @@ pub struct Row {
     #[serde(flatten)]
     pub who: Identity,
     pub address: Option<String>,
+    /// Its MagicDNS name, from Tailscale or as the device itself reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_name: Option<String>,
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
     /// What `last_error` means. Absent from older servers.
     #[serde(default)]
     pub problem: Option<Problem>,
-    pub trust: Vec<Trust>,
+    pub trust: Trust,
 }
 
-/// Why this device syncs with another one.
+/// Why this device syncs with another one. On the wire it is the list of `"code"` and `"tailnet"`
+/// that hold, in that order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(into = "Vec<TrustedBy>", from = "Vec<TrustedBy>")]
+pub struct Trust {
+    /// It was paired with a code.
+    pub code: bool,
+    /// It is one of this account's devices on Tailscale, and Tailscale sync is on.
+    pub tailnet: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Trust {
-    /// It was paired with a code.
+enum TrustedBy {
     Code,
-    /// It is one of this account's devices on Tailscale.
     Tailnet,
+}
+
+impl From<Trust> for Vec<TrustedBy> {
+    fn from(trust: Trust) -> Self {
+        [(trust.code, TrustedBy::Code), (trust.tailnet, TrustedBy::Tailnet)]
+            .into_iter()
+            .filter_map(|(holds, by)| holds.then_some(by))
+            .collect()
+    }
+}
+
+impl From<Vec<TrustedBy>> for Trust {
+    fn from(list: Vec<TrustedBy>) -> Self {
+        Self { code: list.contains(&TrustedBy::Code), tailnet: list.contains(&TrustedBy::Tailnet) }
+    }
 }
 
 /// Every device this one knows: those paired with a code and those only seen on Tailscale.
@@ -152,11 +179,15 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     let removed = |fingerprint: Fingerprint, seen: Option<&Seen>| {
         blocked.iter().any(|b| b.fingerprint == fingerprint || seen.is_some_and(|s| b.node.as_ref() == Some(&s.node)))
     };
-    let row = |who, address, fingerprint: Fingerprint, trust: Vec<Trust>| {
+    let row = |who, address, tailnet: Option<&Seen>, fingerprint: Fingerprint, trust: Trust| {
+        let reported = status.reported_name(fingerprint);
         let status = status.of(fingerprint);
         Row {
             who,
             address,
+            tailscale_name: tailnet
+                .map(|s| s.dns_name.clone().unwrap_or_else(|| s.name.clone()))
+                .or(reported.map(|name| name.0)),
             last_synced: status.last_synced,
             last_error: status.last_error,
             problem: status.problem,
@@ -167,19 +198,16 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     let mut rows = Vec::new();
     for d in paired {
         let tailnet = seen.iter().find(|(fingerprint, _)| *fingerprint == d.fingerprint).map(|(_, s)| s);
-        let mut trust = vec![Trust::Code];
-        if tailnet.is_some() && tailscale {
-            trust.push(Trust::Tailnet);
-        }
+        let trust = Trust { code: true, tailnet: tailnet.is_some() && tailscale };
         let address = tailnet.map_or(d.address.clone(), |s| Some(s.address.clone()));
-        rows.push(row(Identity::new(&d.name, d.fingerprint), address, d.fingerprint, trust));
+        rows.push(row(Identity::new(&d.name, d.fingerprint), address, tailnet, d.fingerprint, trust));
     }
     for (fingerprint, s) in &seen {
         if paired.iter().any(|d| d.fingerprint == *fingerprint) || removed(*fingerprint, Some(s)) {
             continue;
         }
-        let trust = if tailscale { vec![Trust::Tailnet] } else { Vec::new() };
-        rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), *fingerprint, trust));
+        let trust = Trust { code: false, tailnet: tailscale };
+        rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), Some(s), *fingerprint, trust));
     }
     rows
 }
@@ -241,16 +269,15 @@ async fn open_window(State(ctx): State<Arc<Context>>) -> Json<OpenedWindow> {
         Tailnet::Running { me, .. } => me.ips.into_iter().find(std::net::IpAddr::is_ipv4),
         Tailnet::Off { .. } => None,
     };
-    let reachable_at = on_tailnet.map(|ip| std::net::SocketAddr::new(ip, ctx.status.port()));
-    Json(ctx.pairing.open_window(reachable_at))
+    let port = ctx.status.port();
+    let reachable_at: Vec<_> =
+        on_tailnet.into_iter().chain(discover::lan_addresses()).map(|ip| std::net::SocketAddr::new(ip, port)).collect();
+    Json(ctx.pairing.open_window(&reachable_at))
 }
 
 #[derive(Deserialize)]
 struct PairRequest {
-    #[serde(default)]
-    address: Option<String>,
-    #[serde(default)]
-    fingerprint: Option<Fingerprint>,
+    address: String,
     #[serde(default)]
     code: Option<String>,
 }
@@ -259,66 +286,13 @@ async fn pair_with(
     State(ctx): State<Arc<Context>>,
     BadRequestJson(body): BadRequestJson<PairRequest>,
 ) -> ApiResult<Json<Identity>> {
-    let code = body.code.as_deref().filter(|code| !code.trim().is_empty());
-    match (body.address.as_deref().map(str::trim), body.fingerprint) {
-        (Some(address), None) => pair_at(&ctx, address, code).await,
-        (None, Some(fingerprint)) => pair_again(&ctx, fingerprint, code).await,
-        _ => Err(ApiError::request(
-            StatusCode::BAD_REQUEST,
-            "address_or_fingerprint",
-            "name the device to pair with by its address or by its fingerprint, not both and not neither",
-        )),
-    }
-}
-
-async fn pair_at(ctx: &Context, address: &str, code: Option<&str>) -> ApiResult<Json<Identity>> {
-    if let Some(code) = code {
+    let address = body.address.trim();
+    if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
         let them = pair::pair_with(address, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port())).await?;
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
     let found = pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?;
-    tailnet_paired(ctx, found, address)
-}
-
-async fn pair_again(ctx: &Context, fingerprint: Fingerprint, code: Option<&str>) -> ApiResult<Json<Identity>> {
-    let paired = ctx.device.paired.clone();
-    let paired = blocking(move || paired.list()).await?;
-    let seen = ctx.status.seen_over_tailnet();
-    let them = known(&paired, &seen, fingerprint).ok_or_else(|| {
-        ApiError::request(
-            StatusCode::NOT_FOUND,
-            "not_found",
-            "that fingerprint is neither a paired device nor one seen on your tailnet",
-        )
-    })?;
-    if let Some(code) = code {
-        let find = |fingerprint| async move {
-            let found = discover::find(ctx.discovery.as_ref(), fingerprint, FIND_TIMEOUT).await?;
-            Ok(found.map(|nearby| nearby.address))
-        };
-        let them = pair::pair_again(&them, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port()), find).await?;
-        return Ok(Json(Identity::new(&them.name, them.fingerprint)));
-    }
-    let found = match seen.into_iter().find(|(seen, _)| *seen == fingerprint) {
-        Some((_, seen)) => {
-            pair::pair_again_over_tailnet(&seen, fingerprint, &ctx.device, &ctx.link, ctx.status.port()).await?
-        }
-        None => pair::TailnetPairing::NeedsCode,
-    };
-    tailnet_paired(ctx, found, &them.name)
-}
-
-fn known(paired: &[PairedDevice], seen: &[(Fingerprint, Seen)], fingerprint: Fingerprint) -> Option<PairedDevice> {
-    let on_tailnet = || {
-        let (_, seen) = seen.iter().find(|(seen, _)| *seen == fingerprint)?;
-        Some(PairedDevice {
-            fingerprint,
-            name: seen.name.clone(),
-            paired_at: Timestamp::now(),
-            address: Some(seen.address.clone()),
-        })
-    };
-    paired.iter().find(|d| d.fingerprint == fingerprint).cloned().or_else(on_tailnet)
+    tailnet_paired(&ctx, found, address)
 }
 
 fn tailnet_paired(ctx: &Context, pairing: pair::TailnetPairing, whom: &str) -> ApiResult<Json<Identity>> {
@@ -329,7 +303,7 @@ fn tailnet_paired(ctx: &Context, pairing: pair::TailnetPairing, whom: &str) -> A
             format!("{whom} isn't one of your devices on Tailscale: pair it with the code it shows"),
         ));
     };
-    let seen = Seen { node: found.node, name: found.name.clone(), address: found.address };
+    let seen = Seen { node: found.node, name: found.name.clone(), dns_name: found.dns_name, address: found.address };
     ctx.status.reached_over_tailnet(found.fingerprint, seen);
     Ok(Json(Identity::new(&found.name, found.fingerprint)))
 }
@@ -418,6 +392,7 @@ mod tests {
         let seen = |n: u8| Seen {
             node: NodeId(format!("node{n}")),
             name: format!("tailnet{n}"),
+            dns_name: None,
             address: format!("100.64.0.{n}:7879"),
         };
         for n in 1..=3 {
@@ -439,33 +414,15 @@ mod tests {
             let rows = rows(&paired, std::slice::from_ref(&removed_node), &status, tailscale);
             rows.into_iter().map(|row| (row.who.name, row.trust)).collect::<Vec<_>>()
         };
+        let trust = |code, tailnet| Trust { code, tailnet };
         assert_eq!(
             listed(true),
-            [("paired".to_owned(), vec![Trust::Code, Trust::Tailnet]), ("tailnet2".to_owned(), vec![Trust::Tailnet])]
+            [("paired".to_owned(), trust(true, true)), ("tailnet2".to_owned(), trust(false, true))]
         );
-        assert_eq!(listed(false), [("paired".to_owned(), vec![Trust::Code]), ("tailnet2".to_owned(), vec![])]);
-    }
-
-    #[test]
-    fn a_device_to_pair_again_is_a_paired_one_or_one_seen_on_the_tailnet_and_no_other() {
-        let seen = |n: u8| Seen {
-            node: NodeId(format!("node{n}")),
-            name: format!("tailnet{n}"),
-            address: format!("100.64.0.{n}:7879"),
-        };
-        let paired = [PairedDevice {
-            fingerprint: fp(1),
-            name: "paired".into(),
-            paired_at: Timestamp::UNIX_EPOCH,
-            address: Some("192.168.0.7:7879".into()),
-        }];
-        let on_tailnet = [(fp(1), seen(1)), (fp(2), seen(2))];
-
-        let again = known(&paired, &on_tailnet, fp(1)).unwrap();
-        assert_eq!((again.name.as_str(), again.address.as_deref()), ("paired", Some("192.168.0.7:7879")));
-        let only_seen = known(&paired, &on_tailnet, fp(2)).unwrap();
-        assert_eq!((only_seen.name.as_str(), only_seen.address.as_deref()), ("tailnet2", Some("100.64.0.2:7879")));
-        assert_eq!(known(&paired, &on_tailnet, fp(3)), None);
+        assert_eq!(
+            listed(false),
+            [("paired".to_owned(), trust(true, false)), ("tailnet2".to_owned(), trust(false, false))]
+        );
     }
 
     #[test]
@@ -483,7 +440,7 @@ mod tests {
             }]
         });
         let rows: Rows = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(rows.devices[0].trust, [Trust::Code, Trust::Tailnet]);
+        assert_eq!(rows.devices[0].trust, Trust { code: true, tailnet: true });
         assert_eq!(rows.devices[0].problem, Some(Problem::Offline));
         assert_eq!(serde_json::to_value(&rows).unwrap(), json);
     }

@@ -9,6 +9,18 @@ use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo}
 
 use crate::device::{Device, Fingerprint, clean_name};
 
+pub(crate) fn lan_addresses() -> Vec<IpAddr> {
+    let mut lan: Vec<IpAddr> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|interface| interface.ip())
+        .filter(|ip| matches!(ip, IpAddr::V4(v4) if v4.is_private()))
+        .collect();
+    lan.sort();
+    lan.dedup();
+    lan
+}
+
 const SERVICE: &str = "_kura._tcp.local.";
 const VERSION: &str = "1";
 const MAX_DNS_LABEL: usize = 63;
