@@ -377,6 +377,7 @@ struct DeviceLine<Accessory: View>: View {
     private func titles(_ status: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(device.title).font(.headline).lineLimit(1)
+            #if os(macOS)
             if let url = device.url {
                 Text(url)
                     .font(.subheadline)
@@ -384,7 +385,7 @@ struct DeviceLine<Accessory: View>: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
-            #if os(iOS)
+            #else
             Text(status)
                 .font(.subheadline)
                 .foregroundStyle(device.state.tone.text)

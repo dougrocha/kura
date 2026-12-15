@@ -177,7 +177,7 @@ struct KuraPane: View {
             Section {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     SettingRow("Sync Server", running(now: context.date)) {
-                        Button("Restart…") { restarting = true }.buttonStyle(.borderless)
+                        Button("Restart") { restarting = true }.buttonStyle(.bordered)
                     }
                 }
                 if let error = library.error {
