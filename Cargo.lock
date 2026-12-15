@@ -2016,12 +2016,14 @@ name = "kura"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "crossterm",
  "hako",
  "image",
  "jiff",
  "kura-core",
  "kura-server",
  "qrcode",
+ "ratatui",
  "tempfile",
  "tokio",
  "tokio-util",

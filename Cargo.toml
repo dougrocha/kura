@@ -67,4 +67,6 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 
 [dev-dependencies]
+crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false }
 tempfile = { workspace = true }
