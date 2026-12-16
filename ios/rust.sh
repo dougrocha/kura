@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/.cargo/bin:$PATH"
+# Xcode puts its own cc first, which fails to find stdio.h without SDKROOT; /usr/bin/cc finds it.
+export PATH="$HOME/.cargo/bin:/usr/bin:$PATH"
 
 case "${PLATFORM_NAME:-iphonesimulator}" in
     iphoneos) target=aarch64-apple-ios ;;
