@@ -6,12 +6,24 @@
       {
         "name": "image!",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_reassert",
+            "name": "image_hash"
+          }
+        }
       },
       {
         "name": "stamp!",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_reassert",
+            "name": "stamp"
+          }
+        }
       }
     ],
     "parameters": {

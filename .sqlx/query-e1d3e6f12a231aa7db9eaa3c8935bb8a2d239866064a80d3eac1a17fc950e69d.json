@@ -6,12 +6,24 @@
       {
         "name": "hash!",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "hash"
+          }
+        }
       },
       {
         "name": "extension!",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "images",
+            "name": "extension"
+          }
+        }
       }
     ],
     "parameters": {

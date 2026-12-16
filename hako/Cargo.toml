@@ -25,7 +25,7 @@ ratatui = { version = "0.30.0", optional = true }
 # (and glib, libintl), so a binary built with it is not portable and cannot be
 # signed with the hardened runtime. Without chafa, halfblocks use a built-in
 # renderer; kitty, iTerm2 and sixel output are unaffected.
-ratatui-image = { version = "11.0.2", default-features = false, features = ["crossterm", "image-defaults", "tokio"], optional = true }
+ratatui-image = { version = "12", default-features = false, features = ["crossterm", "image-defaults", "tokio"], optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
