@@ -1426,7 +1426,7 @@ dependencies = [
 [[package]]
 name = "hako"
 version = "0.1.0"
-source = "git+ssh://git@github.com/dougrocha/hako.git?rev=b6ea976#b6ea976083d6a024502016adf2573cfc02df79b2"
+source = "git+https://github.com/dougrocha/hako?rev=b6ea976#b6ea976083d6a024502016adf2573cfc02df79b2"
 dependencies = [
  "crossterm",
  "futures",

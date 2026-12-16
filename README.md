@@ -131,7 +131,7 @@ To change one of them and Kura together, point Kura at your checkout in
 URLs only affects projects that depend on them:
 
 ```toml
-[patch."ssh://git@github.com/dougrocha/hako.git"]
+[patch."https://github.com/dougrocha/hako"]
 hako = { path = "/home/you/dev/hako" }
 
 [patch."https://github.com/dougrocha/scuttle-db"]
