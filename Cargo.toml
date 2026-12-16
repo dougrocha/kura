@@ -1,12 +1,12 @@
 [workspace]
-members = [".", "kura-core", "kura-ios", "kura-server"]
+members = [".", "hako", "kura-core", "kura-ios", "kura-server"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-hako = { git = "https://github.com/dougrocha/hako", rev = "b6ea976", default-features = false }
+hako = { path = "hako", default-features = false }
 kura-core = { path = "kura-core" }
 kura-server = { path = "kura-server" }
 mdns-sd = "0.22.1"

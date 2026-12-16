@@ -118,25 +118,18 @@ hl.bind("SUPER + I", hl.dsp.exec_cmd("ghostty --class=org.arsene.kura-pick -e ku
 
 ## Hako and scuttle-sync
 
-Two of Kura's dependencies live in their own repos, and Cargo fetches each at
-a pinned commit:
+[`hako/`](hako) (箱, "box") is my terminal UI kit, plus the clipboard and image
+type detection. It is a crate in this workspace.
 
-- [hako](https://github.com/dougrocha/hako) (箱, "box"): my library of common
-  utilities.
-- `scuttle-sync`, from [scuttle-db](https://github.com/dougrocha/scuttle-db):
-  the replication core behind sync.
-
-To change one of them and Kura together, point Kura at your checkout in
-`~/.cargo/config.toml` instead of editing `Cargo.toml`. A `[patch]` for these
-URLs only affects projects that depend on them:
+`scuttle-sync`, the replication core behind sync, comes from
+[scuttle-db](https://github.com/dougrocha/scuttle-db), and Cargo fetches it at
+a pinned commit. To change it and Kura together, point Kura at your checkout in
+`~/.cargo/config.toml` instead of editing `Cargo.toml`:
 
 ```toml
-[patch."https://github.com/dougrocha/hako"]
-hako = { path = "/home/you/dev/hako" }
-
 [patch."https://github.com/dougrocha/scuttle-db"]
 scuttle-sync = { path = "/home/you/dev/scuttle-db/scuttle-sync" }
 ```
 
-Delete it to go back to the pinned commits, then bump `rev` in `Cargo.toml`
+Delete it to go back to the pinned commit, then bump `rev` in `Cargo.toml`
 once the change is pushed.
