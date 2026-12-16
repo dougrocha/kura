@@ -8,9 +8,9 @@ backend = "cargo:cargo-nextest"
 specifiers = ["0.9.145"]
 
 [[tools."cargo:sqlx-cli"]]
-version = "0.8.6"
+version = "0.9.1"
 backend = "cargo:sqlx-cli"
-specifiers = ["0.8.6"]
+specifiers = ["0.9.1"]
 
 [[tools."http:tla2tools"]]
 version = "1.7.4"

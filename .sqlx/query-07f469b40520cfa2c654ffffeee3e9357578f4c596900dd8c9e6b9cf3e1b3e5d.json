@@ -6,12 +6,24 @@
       {
         "name": "hash!",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_docs",
+            "name": "image_hash"
+          }
+        }
       },
       {
         "name": "doc!",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sync_docs",
+            "name": "doc"
+          }
+        }
       }
     ],
     "parameters": {
