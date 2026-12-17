@@ -3,7 +3,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-jar="$(mise where http:tla2tools)/tla2tools.jar"
+jar="$(mise where github:tlaplus/tlaplus)/tla2tools.jar"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failed=0
