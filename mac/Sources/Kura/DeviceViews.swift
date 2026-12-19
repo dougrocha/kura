@@ -1,13 +1,5 @@
 import SwiftUI
 
-struct ErrorLabel: View {
-    let message: String
-
-    var body: some View {
-        Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-    }
-}
-
 struct ProblemView<Actions: View>: View {
     let problem: Problem
     var compact = false

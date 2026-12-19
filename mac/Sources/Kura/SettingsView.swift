@@ -167,8 +167,8 @@ struct KuraPane: View {
                         Button("Restart") { restarting = true }.buttonStyle(.bordered)
                     }
                 }
-                if let error = library.error {
-                    Text(error).foregroundStyle(.red).textSelection(.enabled)
+                if library.error != nil {
+                    ProblemView(problem: .serverStopped, compact: true)
                 }
             } header: {
                 SectionTitle("Server")
@@ -286,8 +286,8 @@ private struct ConfigErrorSection: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
-        if let message = library.configError {
-            Section { ErrorLabel(message: message) }
+        if library.configError != nil {
+            Section { ProblemView(problem: .settings, compact: true) }
         }
     }
 }

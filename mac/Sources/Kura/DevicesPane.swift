@@ -245,7 +245,7 @@ private struct DeviceRowView: View {
             if model.devices.first?.id == device.id { showingInfo = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: ScreenTour.closeSheets)) { _ in showingInfo = false }
-        .help(device.lastError ?? "Click for details")
+        .help(device.state.explanation ?? "Click for details")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Details") { showingInfo = true }
     }
