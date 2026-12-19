@@ -178,8 +178,9 @@ private struct DevicesPage: View {
                         Button("Remove") { removing = device }.tint(.red)
                     }
                 }
-                if let error = model.error {
-                    ErrorLabel(message: error).font(.footnote)
+            } footer: {
+                if let problem = model.error {
+                    ProblemView(problem: problem, compact: true).padding(.top, 4)
                 }
             }
         }
@@ -246,18 +247,14 @@ private struct DeviceDetail: View {
             }
             Section {
                 DeviceStatus(device: device)
+                if let action = device.state.action {
+                    Button(action.title) { Task { await model.syncNow() } }
+                        .disabled(model.isSyncing)
+                }
             } header: {
                 Text("Status")
             } footer: {
-                if device.isPhone { Text(DeviceWords.phoneNote) }
-            }
-            if device.state.action != nil {
-                Section {
-                    DeviceProblem(
-                        device: device,
-                        tryAgain: { Task { await model.syncNow() } })
-                }
-                .buttonStyle(.borderedProminent)
+                if let note = device.state.explanation ?? (device.isPhone ? DeviceWords.phoneNote : nil) { Text(note) }
             }
             Section {
                 Button(DeviceWords.removeButton, role: .destructive) { removing = device }

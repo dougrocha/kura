@@ -158,11 +158,11 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var status: some View {
-        if library.cantOpen, let error = library.error {
+        if library.cantOpen, library.error != nil {
             ContentUnavailableView {
-                Label("Can't Open Library", systemImage: "exclamationmark.triangle")
+                Label(Problem.library.title, systemImage: Problem.library.symbol)
             } description: {
-                Text(error)
+                Text(Problem.library.detail)
             } actions: {
                 Button("Try Again") { Task { await library.retry() } }
             }

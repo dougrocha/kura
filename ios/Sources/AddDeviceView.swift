@@ -10,7 +10,7 @@ struct AddDeviceView: View {
     @State private var access = AddDeviceView.cameraAccess
     @State private var pairing = false
     @State private var paired = false
-    @State private var failure: String?
+    @State private var failure: Problem?
     @State private var scans = 0
 
     private static var cameraAccess: CodeScanner.Access { SampleDevices.cameraAccess ?? CodeScanner.access }
@@ -60,7 +60,7 @@ struct AddDeviceView: View {
         .sensoryFeedback(.success, trigger: paired)
         .sensoryFeedback(.error, trigger: failure) { _, new in new != nil }
         .onChange(of: failure) { _, failure in
-            if let failure { AccessibilityNotification.Announcement(failure).post() }
+            if let failure { AccessibilityNotification.Announcement("\(failure.title). \(failure.detail)").post() }
         }
         .task {
             if access == .ask { access = await CodeScanner.requestAccess() }
@@ -86,7 +86,7 @@ struct AddDeviceView: View {
                     CodeScanner(region: Viewfinder.square(in: geometry.size)) { link in
                         guard !pairing else { return }
                         pair(link)
-                    } failed: { failure = $0 }
+                    } failed: { _ in failure = .camera }
                     .id(scans)
                 } else if SampleDevices.enabled, access == .none {
                     SampleCamera()
@@ -109,16 +109,16 @@ struct AddDeviceView: View {
                 .padding(16)
                 .background(.regularMaterial, in: .rect(cornerRadius: 16))
         } else if let failure {
-            VStack(spacing: 12) {
-                ErrorLabel(message: failure)
-                Button("Scan Again") {
+            ProblemView(problem: failure) {
+                Button("Try Again") {
                     self.failure = nil
                     scans += 1
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
             }
-            .padding(16)
-            .background(.regularMaterial, in: .rect(cornerRadius: 16))
+            .padding(20)
+            .frame(maxWidth: 320)
+            .background(.regularMaterial, in: .rect(cornerRadius: 20))
         } else if access == .off {
             VStack(spacing: 12) {
                 Text("Kura needs the camera to scan the QR code.")
@@ -153,10 +153,8 @@ struct AddDeviceView: View {
                 try await model.pair(link)
                 paired = true
                 dismiss()
-            } catch let error as KuraError where error.isUnreachable {
-                failure = "Couldn't reach that device. Check that Kura is open on it and that it's on the same network as this iPhone."
             } catch {
-                failure = error.localizedDescription
+                failure = .pairing(error)
             }
             pairing = false
         }

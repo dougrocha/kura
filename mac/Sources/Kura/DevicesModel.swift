@@ -10,7 +10,7 @@ final class DevicesModel {
     private(set) var thisDevice: ThisDevice?
     private(set) var devices: [DeviceRow] = []
     private(set) var isSyncing = false
-    private(set) var error: String?
+    private(set) var error: Problem?
     private(set) var joined: Joined?
     #if os(iOS)
     private(set) var tailnet = TailnetStatus(state: .checking)
@@ -86,7 +86,7 @@ final class DevicesModel {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = error.localizedDescription
+            self.error = .devices
         }
     }
 
@@ -98,7 +98,7 @@ final class DevicesModel {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = error.localizedDescription
+            self.error = .devices
         }
     }
 
@@ -108,7 +108,7 @@ final class DevicesModel {
             error = nil
         } catch is CancellationError {
         } catch {
-            self.error = error.localizedDescription
+            self.error = .devices
         }
         await refresh()
     }
@@ -118,7 +118,7 @@ final class DevicesModel {
             try await control.remove(device.fingerprint)
             labels.remove(device.fingerprint)
         } catch {
-            self.error = error.localizedDescription
+            self.error = .devices
         }
         await refresh()
     }
@@ -238,8 +238,7 @@ enum DeviceState: Equatable {
         switch self {
         case .refused(let name): "\(name) removed \(DeviceWords.thisDevice), so syncing stopped. Pair again from \(name) to resume."
         case .diverged: "Both devices changed the same images. Kura paused syncing with this device. Run kura sync repair on a computer, then try again."
-        case .failed(let message): [message.map { $0.hasSuffix(".") ? $0 : $0 + "." }, "Kura keeps trying."]
-            .compactMap(\.self).joined(separator: " ")
+        case .failed: "Open Kura on that device. Kura keeps trying."
         case .offline: "Kura syncs again when it can reach it."
         case .synced, .neverSynced, .unpaired: nil
         }
@@ -268,4 +267,41 @@ enum DeviceWords {
     static func removeTitle(_ device: DeviceRow?) -> String {
         "Remove \(device?.title ?? "Device")?"
     }
+}
+
+/// What went wrong, in words for people: a short title and one sentence about what to do.
+struct Problem: Equatable {
+    let symbol: String
+    let title: String
+    let detail: String
+    var needsYou = false
+
+    static let unreachable = Problem(
+        symbol: "wifi.exclamationmark", title: "Can't Reach That Device",
+        detail: "Open Kura on it, and keep both devices on the same Wi-Fi or on Tailscale.")
+
+    static func pairing(_ error: Error) -> Problem {
+        switch (error as? KuraError)?.code {
+        case "unreachable": .unreachable
+        case "refused":
+            Problem(
+                symbol: "qrcode", title: "Couldn't Confirm That Device",
+                detail: "Scan the QR code in Kura on the device you want to pair. Nothing was saved.", needsYou: true)
+        case "invalid_input":
+            Problem(symbol: "qrcode", title: "Couldn't Use That Code", detail: "Scan the QR code from Pair in Kura on your other device.")
+        default:
+            Problem(
+                symbol: "exclamationmark.circle", title: "Couldn't Pair",
+                detail: "Try again. If it keeps happening, open Kura again on both devices.")
+        }
+    }
+
+    static let camera = Problem(
+        symbol: "camera", title: "Camera Isn't Available", detail: "Close other apps using the camera, then try again.")
+
+    static let devices = Problem(
+        symbol: "arrow.triangle.2.circlepath", title: "Couldn't Update Devices", detail: "Kura keeps trying.")
+
+    static let library = Problem(
+        symbol: "exclamationmark.circle", title: "Can't Open Library", detail: "Close Kura and open it again.")
 }

@@ -8,6 +8,48 @@ struct ErrorLabel: View {
     }
 }
 
+struct ProblemView<Actions: View>: View {
+    let problem: Problem
+    var compact = false
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        Group {
+            if compact {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label { Text(problem.title) } icon: { symbol }
+                        .font(.footnote.weight(.semibold))
+                    Text(problem.detail).font(.footnote).foregroundStyle(.secondary)
+                    actions
+                }
+            } else {
+                VStack(spacing: 8) {
+                    symbol.font(.title2)
+                    Text(problem.title).font(.headline)
+                    Text(problem.detail).font(.subheadline).foregroundStyle(.secondary)
+                    actions.padding(.top, 4)
+                }
+                .multilineTextAlignment(.center)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var symbol: some View {
+        Image(systemName: problem.symbol)
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(problem.needsYou ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            .accessibilityHidden(true)
+    }
+}
+
+extension ProblemView where Actions == EmptyView {
+    init(problem: Problem, compact: Bool = false) {
+        self.init(problem: problem, compact: compact) { EmptyView() }
+    }
+}
+
 struct DeviceProblem: View {
     let device: DeviceRow
     let tryAgain: () -> Void

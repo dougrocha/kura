@@ -171,8 +171,8 @@ struct DevicesPane: View {
                             model: model, device: device, remove: { removing = device })
                     }
                 }
-                if let message = model.error {
-                    ErrorLabel(message: message).font(.footnote)
+                if let problem = model.error {
+                    ProblemView(problem: problem, compact: true)
                 }
             } header: {
                 SectionTitle("Other Devices")
