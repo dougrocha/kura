@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 #   scripts/screens.sh <out-folder> [mac|ios] [iPhone test...]      writes <out>/mac/*.png and <out>/ios/*.png, and lists them
+#   KURA_SCREENS_LIBRARY=<folder> scripts/screens.sh <out-folder> mac   uses a copy of that library instead of sample images
+#   KURA_SIGN_IDENTITY=<identity> signs the Mac app with it, so macOS keeps its Local Network answer between runs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -47,15 +49,24 @@ if [[ $only != ios ]]; then
         --minimum-deployment-target 26.0 --output-partial-info-plist /dev/null --output-format human-readable-text >/dev/null
     version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
     sed -e "s/__VERSION__/$version/; s/__BUILD__/1/; s/>com.kura.mac</>com.kura.mac.screens</" mac/Info.plist >"$app/Contents/Info.plist"
-    codesign --force --sign - "$app" 2>/dev/null
+    codesign --force --deep --sign "${KURA_SIGN_IDENTITY:--}" "$app" 2>/dev/null
     cleanups+=("defaults delete com.kura.mac.screens >/dev/null 2>&1; rm -rf ~/Library/Caches/com.kura.mac.screens")
-    seed "$work/mac-library"
+    if [[ -n ${KURA_SCREENS_LIBRARY:-} ]]; then
+        cp -Rc "$KURA_SCREENS_LIBRARY" "$work/mac-library"
+        cp "$KURA_CONFIG" "$work/mac-library/config.toml"
+    else
+        seed "$work/mac-library"
+    fi
 
+    swiftc -o "$work/window-image" scripts/window-image.swift
+    # No window can be captured while the display sleeps.
+    caffeinate -du -w $$ &
     mkfifo "$work/said" "$work/answer"
-    env -u KURA_URL -u KURA_BIN KURA_SCREEN_TOUR=1 KURA_SAMPLE_DEVICES=1 KURA_LIBRARY="$work/mac-library" KURA_SYNC_BIND=127.0.0.1:0 \
-        "$app/Contents/MacOS/Kura" <"$work/answer" >"$work/said" 2>&1 &
+    open -g -n -W --stdin "$work/answer" --stdout "$work/said" --stderr "$work/mac.err" \
+        --env KURA_SCREEN_TOUR=1 --env KURA_SAMPLE_DEVICES=1 --env KURA_LIBRARY="$work/mac-library" --env KURA_SYNC_BIND=127.0.0.1:0 \
+        --env KURA_CONFIG="$KURA_CONFIG" --env KURA_STATE="$KURA_STATE" "$app" &
     pid=$!
-    cleanups+=("kill $pid 2>/dev/null")
+    cleanups+=("pkill -f '$app/Contents/MacOS/' 2>/dev/null")
     exec 3>"$work/answer" 4<"$work/said"
     result=""
     while IFS= read -r -t 60 line <&4; do
@@ -63,7 +74,7 @@ if [[ $only != ios ]]; then
         case $line in
         "kura-tour shot "*)
             read -r _ _ window name <<<"$line"
-            screencapture -x -o -l "$window" "$out/mac/$name.png"
+            "$work/window-image" "$window" "$out/mac/$name.png" || { result="couldn't capture $name"; break; }
             echo >&3
             ;;
         "kura-tour done" | "kura-tour failed"*) result=$line; break ;;
@@ -72,6 +83,7 @@ if [[ $only != ios ]]; then
     exec 3>&- 4<&-
     if [[ $result != "kura-tour done" ]]; then
         cp "$work/mac.log" "$out/mac/tour.log"
+        [[ ! -s $work/mac.err ]] || { echo "-- the app's errors:"; cat "$work/mac.err"; } >>"$out/mac/tour.log"
         echo "error: the Mac tour stopped (${result:-no answer for 60 s}); log: $out/mac/tour.log" >&2
         exit 1
     fi
@@ -117,7 +129,7 @@ for test in json.load(open(manifest)) if os.path.exists(manifest) else []:
         if item["exportedFileName"].endswith(".png"):
             shutil.copy(os.path.join(src, item["exportedFileName"]), os.path.join(dst, f"{name}.png"))
 PY
-    for shot in library library-empty library-small image-editor image-editor-scrolled settings settings-scrolled add-device add-device-address device-page; do
+    for shot in library library-empty library-small image-editor image-editor-scrolled settings devices add-device device-page; do
         for look in light dark; do
             [[ $every_ios_test == 0 || -f "$out/ios/ios-$shot-$look.png" ]] || { echo "error: ios-$shot-$look.png is missing" >&2; failed=1; }
         done

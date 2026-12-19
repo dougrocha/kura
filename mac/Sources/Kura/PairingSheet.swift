@@ -2,29 +2,34 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-struct PairingCodeSheet: View {
+struct PairingSheet: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
     @State private var issue = 0
-    @State private var qr: QRCode?
+    @State private var offer: Offer?
     @State private var failure: String?
     @State private var joined: String?
     @State private var typing = false
+
+    private struct Offer {
+        let qr: QRCode
+        let address: String?
+    }
 
     private static let side: CGFloat = 200
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(typing ? "Enter Address" : "Add Device").font(.headline)
             if typing {
+                Text("Enter Address").font(.headline)
                 AddressEntry(model: model, back: { typing = false }, paired: { dismiss() })
             } else {
                 content
                 buttons
             }
         }
-        .padding(20)
-        .frame(width: 320)
+        .padding(28)
+        .frame(width: typing ? 320 : 340)
         .task(id: issue) { await start() }
         .task(id: joined) {
             guard joined != nil else { return }
@@ -36,9 +41,9 @@ struct PairingCodeSheet: View {
 
     private var buttons: some View {
         HStack {
-            if joined == nil {
+            if joined == nil, onTailscale {
                 Button("Enter Address…") { typing = true }
-                    .help("Pair with one of your own devices on Tailscale")
+                    .help("Pair with another device by its address")
             }
             Spacer()
             Button("Done") { dismiss() }
@@ -56,14 +61,21 @@ struct PairingCodeSheet: View {
                 Text("Paired with \(joined)")
             }
             .frame(height: Self.side)
-        } else if let qr {
-            VStack(spacing: 12) {
-                qr
-                    .padding(8)
-                    .background(.white, in: .rect(cornerRadius: 12))
-                    .glassEffect(.regular, in: .rect(cornerRadius: 12))
-                Text("Scan with Kura on iPhone").foregroundStyle(.secondary)
+        } else if let offer {
+            VStack(spacing: 20) {
+                offer.qr
+                    .padding(12)
+                    .background(.white, in: .rect(cornerRadius: 16))
+                    .accessibilityLabel("Pairing QR code")
+                VStack(spacing: 4) {
+                    Text("Scan with Kura on your other device")
+                    if let address = offer.address {
+                        Text(address).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+                .multilineTextAlignment(.center)
             }
+            .padding(.top, 12)
         } else if let failure {
             ErrorLabel(message: failure)
             Button("Try Again") { issue += 1 }
@@ -72,20 +84,25 @@ struct PairingCodeSheet: View {
         }
     }
 
+    private var onTailscale: Bool {
+        if case .syncing = model.tailnet.state { true } else { false }
+    }
+
     private func start() async {
         failure = nil
-        let known = Set(model.devices.filter(\.pairedByCode).map(\.fingerprint))
+        let before = model.joined
         do {
             let issued = try await model.control.pairing()
             guard let link = issued.link, let image = QRCode(link.text, fitting: Self.side) else {
                 throw KuraError(code: "bad_response", message: "The sync server didn't give a code to scan.")
             }
-            qr = image
+            offer = Offer(qr: image, address: model.tailnet.name)
             let deadline = Date.now.addingTimeInterval(TimeInterval(issued.seconds))
             var tick = 0
             while !Task.isCancelled {
-                if let new = model.devices.first(where: { $0.pairedByCode && !known.contains($0.fingerprint) }) {
-                    joined = new.name
+                if let new = model.joined, new != before {
+                    joined = new.device.title
+                    model.dismissJoined()
                     return
                 }
                 if deadline.timeIntervalSinceNow <= 0 {
@@ -98,7 +115,7 @@ struct PairingCodeSheet: View {
             }
         } catch is CancellationError {
         } catch {
-            qr = nil
+            offer = nil
             failure = error.localizedDescription
         }
     }
@@ -158,10 +175,10 @@ private struct AddressEntry: View {
                 .focused($focused)
                 .disabled(working)
                 .onSubmit(pair)
-            Text("For your own devices on Tailscale. Otherwise scan the QR code.")
+                .onChange(of: address) { failure = nil }
+            Text("Enter the Tailscale name or address of your other device.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if let failure {
                 ErrorLabel(message: failure)
             }
@@ -189,7 +206,9 @@ private struct AddressEntry: View {
                 try await model.pairOverTailscale(target)
                 paired()
             } catch let error as KuraError where error.needsCode {
-                failure = "That device isn't one of yours on Tailscale. Scan the QR code instead."
+                failure = "\(target) isn't one of your devices on Tailscale. Pair it with the QR code instead."
+            } catch let error as KuraError where error.isUnreachable {
+                failure = "Couldn't reach \(target). Check the address, and that Kura is open on that device."
             } catch {
                 failure = error.localizedDescription
             }

@@ -531,3 +531,58 @@ async fn a_device_shows_the_tailscale_name_its_peer_reports_when_tailscale_tells
     let names: Vec<_> = rows.iter().map(|row| row.tailscale_name.as_deref()).collect();
     assert_eq!(names, [Some("arsene.tail828c71.ts.net")]);
 }
+
+fn problems(syncing: &Syncing) -> Vec<Option<kura_core::Problem>> {
+    let device = syncing.device();
+    let rows = kura_server::control::rows(
+        &device.paired.list().unwrap(),
+        &device.blocked.list().unwrap(),
+        syncing.status(),
+        false,
+    );
+    rows.iter().map(|row| row.problem).collect()
+}
+
+async fn pair_over_control(phone: &Syncing, mac: &Syncing) {
+    let ControlAddress::Socket(socket) = &phone.control else { panic!("{}", phone.control) };
+    let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
+    let code = open_window(&mac.device().dir).await.unwrap().code;
+    let body = serde_json::json!({ "address": mac.address.to_string(), "code": code });
+    let response = client.post("http://kura/sync/pair").json(&body).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+}
+
+async fn until_recovered(syncing: &mut Syncing) {
+    let recovered = async {
+        loop {
+            if let Some(SyncEvent::Recovered { .. }) = syncing.next_event().await {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), recovered).await.expect("no pull after pairing again");
+}
+
+#[tokio::test]
+async fn pairing_again_clears_a_refusal_on_either_device_at_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hour = Duration::from_secs(3600);
+    let (_phone_lib, mut phone) = start_syncing(&tmp.path().join("phone"), hour).await;
+    let (_mac_lib, mut mac) = start_syncing(&tmp.path().join("mac"), hour).await;
+    let (phone_fp, mac_fp) = (phone.device().key.fingerprint(), mac.device().key.fingerprint());
+    pair_both_ways(&phone, &mac);
+
+    mac.device().remove(phone_fp, None, "phone").unwrap();
+    phone.status().sync_now().await.unwrap();
+    assert_eq!(problems(&phone), [Some(kura_core::Problem::Refused)]);
+    pair_over_control(&phone, &mac).await;
+    until_recovered(&mut phone).await;
+    assert_eq!(problems(&phone), [None]);
+
+    phone.device().remove(mac_fp, None, "mac").unwrap();
+    mac.status().sync_now().await.unwrap();
+    assert_eq!(problems(&mac), [Some(kura_core::Problem::Refused)]);
+    pair_over_control(&phone, &mac).await;
+    until_recovered(&mut mac).await;
+    assert_eq!(problems(&mac), [None]);
+}

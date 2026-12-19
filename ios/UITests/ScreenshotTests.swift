@@ -43,8 +43,13 @@ final class ScreenshotTests: XCTestCase {
 
     private func tap(_ label: String, in query: XCUIElementQuery? = nil, timeout: TimeInterval = 10) {
         let element = (query ?? app.buttons).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        scrollIntoView(element)
         XCTAssertTrue(element.waitForExistence(timeout: timeout), "no \(label)")
         element.tap()
+    }
+
+    private func scrollIntoView(_ element: XCUIElement) {
+        for _ in 0..<6 where !(element.waitForExistence(timeout: 1) && element.isHittable) { app.swipeUp() }
     }
 
     private func tile(_ name: String) -> XCUIElement {
@@ -114,20 +119,21 @@ final class ScreenshotTests: XCTestCase {
         tap("Settings")
         settle(1)
         shot("ios-settings")
-        app.swipeUp()
-        settle()
-        shot("ios-settings-scrolled")
-        app.swipeDown()
+        XCTAssertTrue(app.staticTexts["About"].exists, "Settings has no version line at the bottom")
+        app.buttons["Devices"].tap()
+        settle(1)
+        shot("ios-devices")
+        XCTAssertFalse(app.textFields["Address"].exists, "the Devices page asks for an address")
+        back(from: "Devices")
         tap("Pair")
         settle(1)
         shot("ios-add-device")
-        tap("Enter Address")
-        settle(1)
-        shot("ios-add-device-address")
+        XCTAssertFalse(app.textFields.firstMatch.exists, "pairing asks for typing instead of only scanning")
     }
 
     func testRenameDevice() {
         tap("Settings")
+        app.buttons["Devices"].tap()
         let studio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Studio Mac")).firstMatch
         XCTAssertTrue(studio.waitForExistence(timeout: 10), "the sample devices didn't show")
         studio.tap()
@@ -169,7 +175,9 @@ final class ScreenshotTests: XCTestCase {
     }
 
     func testCameraBlockedHelp() {
-        checkWithheldCamera { [self.app.staticTexts["The camera isn't available to Kura on this iPhone."], self.app.buttons["Enter Address Instead"]] }
+        checkWithheldCamera {
+            [self.app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "The camera isn't available to Kura")).firstMatch]
+        }
     }
 
     /// The camera is dropped at accessibility sizes, and the status and hint scroll below where it was.

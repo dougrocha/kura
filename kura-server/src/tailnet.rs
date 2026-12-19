@@ -86,12 +86,13 @@ pub(crate) fn route(me: &Node, node: &Node, port: u16) -> Option<Route> {
     })
 }
 
-pub(crate) fn find_peer<'a>(peers: &'a [Node], host: &str) -> Option<&'a Node> {
+pub(crate) fn find_peer<'a>(peers: impl IntoIterator<Item = &'a Node>, host: &str) -> Option<&'a Node> {
     let host = host.trim_matches(['[', ']']).trim_end_matches('.');
     let ip: Option<IpAddr> = host.parse().ok();
-    peers.iter().find(|node| match ip {
+    peers.into_iter().find(|node| match ip {
         Some(ip) => node.ips.contains(&ip),
-        None => node.name.eq_ignore_ascii_case(host.split('.').next().unwrap_or_default()),
+        None if host.contains('.') => node.dns_name.as_deref().is_some_and(|dns| dns.eq_ignore_ascii_case(host)),
+        None => node.name.eq_ignore_ascii_case(host),
     })
 }
 
@@ -158,7 +159,7 @@ impl Arrival {
 }
 
 pub(crate) fn own_device<'a>(me: &Node, peers: &'a [Node], host: &str, port: u16) -> Option<(&'a Node, Route)> {
-    let node = find_peer(peers, host).filter(|node| is_mine(me, node))?;
+    let node = find_peer(peers.iter().filter(|node| is_mine(me, node)), host)?;
     Some((node, route(me, node, port)?))
 }
 
@@ -495,7 +496,7 @@ mod tests {
         for host in ["laptop", "Laptop", "laptop.example.ts.net.", "100.64.0.1", "[fd7a:115c:a1e0::1]"] {
             assert_eq!(found(host), Some("laptop"), "{host}");
         }
-        for host in ["lap", "100.64.0.9", "192.168.0.59", ""] {
+        for host in ["lap", "laptop.other.ts.net", "100.64.0.9", "192.168.0.59", ""] {
             assert_eq!(found(host), None, "{host}");
         }
         let laptop = find_peer(&peers, "laptop").unwrap();
@@ -526,6 +527,7 @@ mod tests {
         let other_user = Node { user: UserId(2), ..laptop.clone() };
         let tagged = Node { tagged: true, ..laptop.clone() };
         let no_address = Node { ips: vec![], ..laptop.clone() };
+        assert_eq!(found(&[other_user.clone(), laptop.clone()], "laptop"), own("laptop", "100.64.0.1:7879"));
         for peer in [other_user, tagged, no_address] {
             assert_eq!(found(&[peer], "laptop"), None);
         }

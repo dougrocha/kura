@@ -10,6 +10,8 @@ enum SampleDevices {
     default: nil
     }
 
+    static let tailnetName = "alexs-iphone.tail1234.ts.net"
+
     static let thisDevice = decode(ThisDevice.self, #"{"name": "Alex's iPhone", "fingerprint": "e2c67626ac98d1f04b3a", "short": "e2c6 7626 ac98", "port": 7890, "tailscale": {"enabled": false, "off": "Tailscale isn't running."}}"#)
 
     static let rows: [DeviceRow] = [

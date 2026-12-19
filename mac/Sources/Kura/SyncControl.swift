@@ -158,16 +158,6 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
-struct NearbyDevice: Decodable, Equatable, Identifiable, Sendable {
-    let name: String
-    let fingerprint: String
-    let short: String
-    let address: String
-    let paired: Bool
-
-    var id: String { fingerprint }
-}
-
 struct PairingCode: Decodable, Equatable, Sendable {
     let code: String
     let seconds: Int
@@ -246,10 +236,6 @@ struct SyncControl: Sendable {
         try await send("GET", "/sync/devices", as: Rows.self).paired
     }
 
-    func nearby() async throws -> [NearbyDevice] {
-        try await send("GET", "/sync/nearby", as: Found.self).nearby
-    }
-
     func pairing() async throws -> PairingCode {
         try await send("POST", "/sync/pairing")
     }
@@ -285,7 +271,6 @@ struct SyncControl: Sendable {
         let address: String
         let code: String?
     }
-    private struct Found: Decodable { let nearby: [NearbyDevice] }
 
     private func send<T: Decodable>(
         _ method: String, _ path: String, as type: T.Type = T.self, body: (any Encodable)? = nil
@@ -373,7 +358,7 @@ private final class Exchange: Sendable {
             receive()
         case .waiting(let error), .failed(let error):
             // A socket nobody listens on waits for someone to, and the app wants an answer now.
-            finish(.failure(KuraError(code: "unreachable", message: "Can't reach the sync server (\(error.localizedDescription)).")))
+            finish(.failure(KuraError(code: "unreachable", message: "Kura's sync server isn't answering. \(error.localizedDescription)")))
         default:
             break
         }

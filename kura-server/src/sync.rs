@@ -1304,6 +1304,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_paired_by_its_magicdns_name_is_pulled_over_its_tailscale_address_not_the_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ctx = context_over(tmp.path(), tailnet_of(1));
+        let by_name = PairedDevice {
+            fingerprint: fp(2),
+            name: "device2".into(),
+            paired_at: Timestamp::now(),
+            address: Some("device2.example.invalid".into()),
+        };
+        let dialed = Mutex::new(Vec::new());
+        let pull = |route: Route| {
+            dialed.lock().unwrap().push(route.remote.to_string());
+            async { Ok(Reached { report: PullReport::default(), fingerprint: fp(2), tailscale_name: None }) }
+        };
+        let reached = pull_over_tailnet_with(&ctx, std::slice::from_ref(&by_name), &[], true, pull).await;
+        assert_eq!(reached, HashSet::from([fp(2)]), "so the round doesn't dial the name");
+        assert_eq!(*dialed.lock().unwrap(), ["100.64.0.2:7879"]);
+    }
+
+    #[tokio::test]
     async fn a_device_only_tailscale_vouches_for_is_announced_the_first_time_it_is_reached() {
         let tmp = tempfile::tempdir().unwrap();
         let ctx = context_over(tmp.path(), tailnet_of(1));

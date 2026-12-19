@@ -7,6 +7,11 @@ struct ContentView: View {
     @State private var dropTargeted = false
     @State private var deleting: KuraImage?
 
+    static let sidebarWidth: CGFloat = 260
+    static let detailMinimumWidth: CGFloat = 440
+    static let sidebarRange: ClosedRange<CGFloat> = 220...(minimum.width - detailMinimumWidth)
+    static let minimum = CGSize(width: 760, height: 480)
+
     var body: some View {
         @Bindable var library = library
         NavigationSplitView {
@@ -70,7 +75,7 @@ struct ContentView: View {
             .onSubmit(of: .search) { Task { await library.pickBestMatch() } }
             .onChange(of: library.searchRequests) { searchFocused = true }
             .onChange(of: searchFocused) { library.isSearching = searchFocused }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 320)
+            .sidebarStaysOpen(width: Self.sidebarWidth, in: Self.sidebarRange)
         } detail: {
             ZStack {
                 if let image = library.selected {

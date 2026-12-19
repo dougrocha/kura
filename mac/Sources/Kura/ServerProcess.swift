@@ -70,7 +70,7 @@ final class ServerProcess {
         guard finished === process else { return }
         process = nil
         stdin = nil
-        onUnexpectedExit?("The kura server stopped (exit status \(status)).")
+        onUnexpectedExit?("Kura's server stopped with exit status \(status).")
     }
 
     private static func lines(of handle: FileHandle) -> AsyncStream<String> {

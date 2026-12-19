@@ -1,0 +1,271 @@
+import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
+
+@MainActor
+@Observable
+final class DevicesModel {
+    let control: SyncControl
+    private(set) var thisDevice: ThisDevice?
+    private(set) var devices: [DeviceRow] = []
+    private(set) var isSyncing = false
+    private(set) var error: String?
+    private(set) var joined: Joined?
+    #if os(iOS)
+    private(set) var tailnet = TailnetStatus(state: .checking)
+    #endif
+    @ObservationIgnored private var known: Set<String>?
+    @ObservationIgnored private var rows: [DeviceRow] = []
+    private let refreshes: Bool
+    private let labels: DeviceLabels
+
+    struct Joined: Equatable {
+        let device: DeviceRow
+        var notice: String { device.viaCode ? "Paired with \(device.title)" : "Now syncing with \(device.title)" }
+    }
+
+    init(control: SyncControl, thisDevice: ThisDevice? = nil, devices: [DeviceRow] = [],
+         refreshes: Bool = true, labels: DeviceLabels = DeviceLabels()) {
+        self.control = control
+        self.refreshes = refreshes
+        self.labels = labels
+        self.thisDevice = thisDevice
+        rows = devices
+        self.devices = labelled(devices)
+    }
+
+    #if os(macOS)
+    var tailnet: TailnetStatus {
+        switch thisDevice?.tailscale.state {
+        case .signedIn(let account):
+            TailnetStatus(
+                state: thisDevice?.tailscale.enabled == true ? .syncing(login: account.login) : .syncOff(login: account.login),
+                name: account.address)
+        case .off(let why): TailnetStatus(state: why.contains("isn't installed") ? .notInstalled : .off)
+        case nil: TailnetStatus(state: .checking)
+        }
+    }
+    #else
+    func refreshTailnet() async {
+        guard let address = Tailnet.current() else {
+            tailnet = TailnetStatus(state: UIApplication.shared.canOpenURL(TailnetStatus.app) ? .off : .notInstalled)
+            return
+        }
+        var name = tailnet.name
+        if name == nil { name = await Tailnet.name(of: address) }
+        tailnet = TailnetStatus(state: .syncing(login: nil), name: name)
+    }
+    #endif
+
+    func setLabel(_ label: DeviceLabel, for fingerprint: String) {
+        labels.set(label, for: fingerprint)
+        devices = labelled(rows)
+    }
+
+    private func labelled(_ rows: [DeviceRow]) -> [DeviceRow] {
+        let all = labels.all
+        return rows.map { row in
+            var row = row
+            row.label = all[row.fingerprint] ?? DeviceLabel()
+            return row
+        }
+    }
+
+    func keepRefreshing() async {
+        while !Task.isCancelled, refreshes {
+            await refresh()
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    func refresh() async {
+        do {
+            thisDevice = try await control.device()
+            apply(try await control.devices())
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func syncNow() async {
+        isSyncing = true
+        defer { isSyncing = false }
+        do {
+            apply(try await control.syncNow())
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func setTailscale(_ enabled: Bool) async {
+        do {
+            thisDevice = try await control.setTailscale(enabled)
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            self.error = error.localizedDescription
+        }
+        await refresh()
+    }
+
+    func remove(_ device: DeviceRow) async {
+        do {
+            try await control.remove(device.fingerprint)
+            labels.remove(device.fingerprint)
+        } catch {
+            self.error = error.localizedDescription
+        }
+        await refresh()
+    }
+
+    func pairOverTailscale(_ address: String) async throws {
+        _ = try await control.pairOverTailscale(address: address)
+        await refresh()
+    }
+
+    func pair(_ link: PairLink) async throws {
+        for (index, address) in ([link.address] + link.fallbacks).enumerated() {
+            do {
+                _ = try await control.pair(address: address, code: link.code)
+                return await refresh()
+            } catch let error as KuraError where error.isUnreachable && index < link.fallbacks.count {
+                continue
+            }
+        }
+    }
+
+    func dismissJoined() {
+        joined = nil
+    }
+
+    private func apply(_ rows: [DeviceRow]) {
+        if let known, let new = rows.last(where: { !known.contains($0.fingerprint) }) {
+            joined = Joined(device: labelled([new])[0])
+        }
+        known = Set(rows.map(\.fingerprint))
+        self.rows = rows
+        devices = labelled(rows)
+    }
+}
+
+struct TailnetStatus: Equatable {
+    enum State: Equatable {
+        case syncing(login: String?)
+        case syncOff(login: String)
+        case off
+        case notInstalled
+        case checking
+    }
+
+    var state: State
+    var name: String?
+
+    static let app = URL(string: "tailscale://")!
+}
+
+extension DeviceRow {
+    var symbol: String { label.icon ?? Self.symbol(for: name) }
+
+    static func symbol(for name: String) -> String {
+        let name = name.lowercased()
+        if name.contains("iphone") { return "iphone" }
+        if name.contains("ipad") { return "ipad" }
+        if name.contains("mac") { return "laptopcomputer" }
+        return "desktopcomputer"
+    }
+
+    var isPhone: Bool { Self.symbol(for: name) == "iphone" }
+
+    var state: DeviceState {
+        guard isSyncing else { return .unpaired }
+        switch issue {
+        case .refused: return .refused(by: name)
+        case .diverged: return .diverged
+        case .other: return .failed(lastError)
+        case .offline: return .offline(since: lastSynced)
+        case nil: return lastSynced.map(DeviceState.synced) ?? .neverSynced
+        }
+    }
+}
+
+enum DeviceState: Equatable {
+    case synced(Date)
+    case neverSynced
+    case offline(since: Date?)
+    case unpaired
+    case refused(by: String)
+    case diverged
+    case failed(String?)
+
+    enum Action {
+        case tryAgain
+
+        var title: String { "Try Again" }
+    }
+
+    func words(now: Date = .now) -> String {
+        switch self {
+        case .synced(let date): DeviceRow.synced(date, now: now)
+        case .neverSynced: "Not synced yet"
+        case .offline(let date): date.map { "Offline, \(DeviceRow.synced($0, now: now).lowercased())" } ?? "Offline"
+        case .unpaired: "Not paired"
+        case .refused: "Unpaired. Pair again to sync."
+        case .diverged, .failed: "Sync failed"
+        }
+    }
+
+    var tone: StatusDot.Tone {
+        switch self {
+        case .synced: .green
+        case .diverged, .failed: .red
+        case .neverSynced, .offline, .unpaired, .refused: .grey
+        }
+    }
+
+    var action: Action? {
+        switch self {
+        case .diverged, .failed: .tryAgain
+        case .synced, .neverSynced, .offline, .unpaired, .refused: nil
+        }
+    }
+
+    var explanation: String? {
+        switch self {
+        case .refused(let name): "\(name) removed \(DeviceWords.thisDevice), so syncing stopped. Pair again from \(name) to resume."
+        case .diverged: "Both devices changed the same images. Kura paused syncing with this device. Run kura sync repair on a computer, then try again."
+        case .failed(let message): [message.map { $0.hasSuffix(".") ? $0 : $0 + "." }, "Kura keeps trying."]
+            .compactMap(\.self).joined(separator: " ")
+        case .offline: "Kura syncs again when it can reach it."
+        case .synced, .neverSynced, .unpaired: nil
+        }
+    }
+}
+
+enum DeviceWords {
+    #if os(macOS)
+    static let thisDevice = "this Mac"
+    #else
+    static let thisDevice = "this iPhone"
+    #endif
+    #if os(macOS)
+    static let removeButton = "Remove Device…"
+    #else
+    static let removeButton = "Remove Device"
+    #endif
+    static let adminURL = URL(string: "https://login.tailscale.com/admin/machines")!
+    static func removeMessage(_ device: DeviceRow) -> String {
+        let stops = "It stops syncing until you pair again."
+        guard device.viaTailscale else { return stops }
+        return stops + " It can still sync over Tailscale until you remove it there too."
+    }
+    static let phoneNote = "Syncs while Kura is open on it."
+
+    static func removeTitle(_ device: DeviceRow?) -> String {
+        "Remove \(device?.title ?? "Device")?"
+    }
+}

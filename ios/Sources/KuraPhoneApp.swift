@@ -20,7 +20,8 @@ struct KuraPhoneApp: App {
         WindowGroup {
             LibraryView(launch: LaunchConfiguration(environment: ProcessInfo.processInfo.environment))
                 .environment(library)
-                .preferredColorScheme(appearance.colorScheme)
+                .onChange(of: appearance, initial: true) { _, new in new.applyToWindows() }
+                .onChange(of: phase) { _, now in if now == .active { appearance.applyToWindows() } }
                 .task { await library.run() }
                 .onChange(of: phase) { _, now in
                     if now == .active {
@@ -53,5 +54,14 @@ extension LibraryModel {
 
     private nonisolated static func answers(_ request: URLRequest) async -> Bool {
         (try? await URLSession.shared.data(for: request)) != nil
+    }
+}
+
+extension Appearance {
+    /// Sheets follow their window's style, but not a color scheme set on the view underneath them.
+    @MainActor func applyToWindows() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows { window.overrideUserInterfaceStyle = interfaceStyle }
+        }
     }
 }
