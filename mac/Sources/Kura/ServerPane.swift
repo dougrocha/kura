@@ -8,12 +8,10 @@ struct LibraryErrorSection: View {
     @Environment(LibraryModel.self) private var library
 
     var body: some View {
-        if let error = library.error {
+        if library.error != nil {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    ErrorLabel(message: "Can't open library")
-                    Text(error).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-                    Button("Try Again") { Task { await library.retry() } }
+                ProblemView(problem: .library, compact: true) {
+                    Button("Try Again") { Task { await library.retry() } }.padding(.top, 4)
                 }
                 .padding(.vertical, 2)
             }
