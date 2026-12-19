@@ -10,7 +10,7 @@ struct KuraApp: App {
             ContentView()
                 .environment(appDelegate.library)
                 .environment(appDelegate.updater)
-                .frame(minWidth: 760, minHeight: 480)
+                .frame(minWidth: ContentView.minimum.width, minHeight: ContentView.minimum.height)
         }
         .windowToolbarStyle(.unified)
         .commands {
@@ -28,7 +28,6 @@ struct KuraApp: App {
                 Button("Find") { appDelegate.library.focusSearch() }
                     .keyboardShortcut(keys.shortcut(for: .find))
             }
-            SidebarCommands()
             ImageCommands(library: appDelegate.library, keys: keys)
             CommandGroup(after: .toolbar) {
                 Button("Reload") { Task { await appDelegate.library.load() } }
@@ -86,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Under `swift run` there's no app bundle, so macOS treats the process
         // as a background tool.
         NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        if !ScreenTour.enabled { NSApp.activate() }
         Appearance.applySaved()
         Task { [library] in await library.run() }
         updater.relaunchWhenHidden = { [library] in library.config?.relaunchWhenHidden ?? true }

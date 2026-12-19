@@ -278,6 +278,7 @@ pub async fn open_window(dir: &Path) -> Result<OpenedWindow> {
 }
 
 pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<u16>) -> Result<PairedDevice> {
+    let address = &address_to_keep(address).await?;
     let server = HttpPeer::build(address, device, Pin::FirstSeen, Bind::Any)?;
     let (spake, message) =
         Spake2::<Ed25519Group>::start_b(&code.password(), &Identity::new(SERVER_ID), &Identity::new(CLIENT_ID));
@@ -303,6 +304,32 @@ pub async fn pair_with(address: &str, device: &Device, code: Code, port: Option<
     let (paired, blocked, saved) = (device.paired.clone(), device.blocked.clone(), found.clone());
     blocking(move || device::pair_by_code(&paired, &blocked, saved)).await?;
     Ok(found)
+}
+
+async fn address_to_keep(address: &str) -> Result<String> {
+    let (host, port) = host_and_port(address)?;
+    if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok() {
+        return Ok(address.to_owned());
+    }
+    let found: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port.unwrap_or(SYNC_PORT)))
+        .await
+        .map_err(|e| Error::Unreachable(format!("couldn't find {host}: {e}")))?
+        .collect();
+    if found.is_empty() {
+        return Err(Error::Unreachable(format!("couldn't find {host}")));
+    }
+    Ok(tailnet_address_or_typed(address, &found))
+}
+
+fn tailnet_address_or_typed(typed: &str, found: &[SocketAddr]) -> String {
+    found.iter().find(|a| on_tailnet(a.ip())).map_or_else(|| typed.to_owned(), SocketAddr::to_string)
+}
+
+fn on_tailnet(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.octets()[0] == 100 && v4.octets()[1] & 0xC0 == 64,
+        std::net::IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -363,6 +390,117 @@ mod tests {
 
     fn ok<T>(result: ApiResult<T>) -> T {
         result.unwrap_or_else(|_| panic!("the pairing step was refused"))
+    }
+
+    struct Fixed(Tailnet);
+
+    impl tailnet::Tailscale for Fixed {
+        fn status(&self) -> futures::future::BoxFuture<'_, Tailnet> {
+            Box::pin(async { self.0.clone() })
+        }
+
+        fn whois(&self, _: std::net::IpAddr) -> futures::future::BoxFuture<'_, Option<tailnet::Node>> {
+            Box::pin(async { None })
+        }
+    }
+
+    fn ts_node(n: u8, name: &str, domain: &str, user: u64) -> tailnet::Node {
+        tailnet::Node {
+            id: NodeId(format!("n{n}")),
+            user: tailnet::UserId(user),
+            name: name.into(),
+            dns_name: Some(format!("{name}.{domain}")),
+            ips: vec![std::net::Ipv4Addr::new(100, 64, 0, n).into()],
+            tagged: false,
+            online: true,
+        }
+    }
+
+    fn my_tailnet() -> (tailnet::Node, Vec<tailnet::Node>) {
+        let me = ts_node(1, "mac", "example.ts.net", 1);
+        let laptop = ts_node(2, "laptop", "example.ts.net", 1);
+        let shared_in = ts_node(3, "laptop", "other.ts.net", 2);
+        let tagged = tailnet::Node { tagged: true, ..ts_node(4, "server", "example.ts.net", 1) };
+        (me, vec![shared_in, laptop, tagged])
+    }
+
+    #[test]
+    fn a_typed_name_finds_my_device_by_its_full_magicdns_name_or_first_label_whatever_its_case_or_port() {
+        let (me, peers) = my_tailnet();
+        let found = |typed: &str| {
+            let (host, port) = host_and_port(typed).unwrap();
+            tailnet::own_device(&me, &peers, &host, port.unwrap_or(SYNC_PORT))
+                .map(|(_, route)| route.remote.to_string())
+        };
+        for typed in [
+            "laptop",
+            "LAPTOP",
+            "laptop.",
+            "laptop.example.ts.net",
+            "Laptop.Example.TS.net",
+            "laptop.example.ts.net.",
+            "100.64.0.2",
+        ] {
+            assert_eq!(found(typed).as_deref(), Some("100.64.0.2:7879"), "{typed}");
+        }
+        assert_eq!(found("laptop.example.ts.net:17879").as_deref(), Some("100.64.0.2:17879"));
+        assert_eq!(found("LAPTOP.:17879").as_deref(), Some("100.64.0.2:17879"));
+        for typed in [
+            "laptop.other.ts.net",
+            "100.64.0.3",
+            "laptop.example",
+            "laptop.example.ts.net.evil.com",
+            "lap",
+            "server",
+            "server.example.ts.net",
+            "mac",
+            "mac.example.ts.net",
+            "192.168.0.2",
+        ] {
+            assert_eq!(found(typed), None, "{typed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_that_is_not_my_own_device_on_tailscale_needs_a_code_without_dialing_anyone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = Device::open(&tmp.path().join("device")).unwrap();
+        let (me, peers) = my_tailnet();
+        let running = Tailnet::Running { me, login: "me@example.com".into(), peers };
+        let link = Link::new(Fixed(running), kura_core::ConfigFile::at(tmp.path().join("config.toml")));
+        for typed in ["laptop.other.ts.net", "server", "nosuch.invalid:7879", "192.0.2.1", "[::1]:7879", "mac"] {
+            let pairing = pair_over_tailnet(typed, &device, &link, SYNC_PORT).await.unwrap();
+            assert!(matches!(pairing, TailnetPairing::NeedsCode), "{typed}");
+        }
+        for typed in ["", "https://laptop", "laptop/x", "::1"] {
+            let err = pair_over_tailnet(typed, &device, &link, SYNC_PORT).await.unwrap_err();
+            assert_eq!(err.code(), "invalid_input", "{typed}");
+        }
+        link.set_enabled(false).unwrap();
+        let pairing = pair_over_tailnet("laptop", &device, &link, SYNC_PORT).await.unwrap();
+        assert!(matches!(pairing, TailnetPairing::NeedsCode), "Tailscale sync is off");
+    }
+
+    #[tokio::test]
+    async fn a_name_off_the_tailnet_and_an_ip_are_kept_as_typed() {
+        assert_eq!(address_to_keep("localhost:4000").await.unwrap(), "localhost:4000");
+        for typed in ["192.168.1.20", "10.0.0.2:17879", "[::1]:4000"] {
+            assert_eq!(address_to_keep(typed).await.unwrap(), typed);
+        }
+        assert!(address_to_keep("no-such-host.invalid").await.unwrap_err().is_unreachable());
+    }
+
+    #[test]
+    fn a_name_that_reaches_a_tailscale_address_is_kept_as_that_address() {
+        let found = |ips: &[&str]| ips.iter().map(|ip| ip.parse().unwrap()).collect::<Vec<SocketAddr>>();
+        assert_eq!(
+            tailnet_address_or_typed("mac.tail1.ts.net", &found(&["192.168.1.4:7879", "100.101.0.2:7879"])),
+            "100.101.0.2:7879"
+        );
+        assert_eq!(tailnet_address_or_typed("mac", &found(&["[fd7a:115c:a1e0::2]:7879"])), "[fd7a:115c:a1e0::2]:7879");
+        for elsewhere in [&["203.0.113.9:7879"][..], &["100.128.0.1:7879"], &["[fe80::1%4]:7879"]] {
+            assert_eq!(tailnet_address_or_typed("home.example.com", &found(elsewhere)), "home.example.com");
+        }
     }
 
     #[test]

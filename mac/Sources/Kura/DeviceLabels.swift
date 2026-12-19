@@ -12,12 +12,6 @@ struct DeviceLabel: Codable, Equatable, Sendable {
         self.icon = icon
     }
 
-    func applying(_ partial: DeviceLabel) -> DeviceLabel {
-        var result = self
-        if let name = partial.name { result.name = name }
-        if let icon = partial.icon { result.icon = icon }
-        return result
-    }
 }
 
 struct DeviceLabels {
@@ -35,10 +29,6 @@ struct DeviceLabels {
         var labels = all
         labels[fingerprint] = label.isEmpty ? nil : label
         defaults.set(try? JSONEncoder().encode(labels), forKey: Self.key)
-    }
-
-    func applyPartial(_ partial: DeviceLabel, for fingerprint: String) {
-        set((all[fingerprint] ?? DeviceLabel()).applying(partial), for: fingerprint)
     }
 
     func remove(_ fingerprint: String) {

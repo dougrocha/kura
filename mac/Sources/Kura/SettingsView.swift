@@ -22,6 +22,7 @@ struct SettingsView: View {
 
     static let windowID = "settings"
     static let sidebarWidth: CGFloat = 215
+    static let sidebarRange: ClosedRange<CGFloat> = 190...260
     static let paneWidth: CGFloat = 560
     static let paneMaxWidth: CGFloat = 680
     static let minimum = CGSize(width: 680, height: 460)
@@ -44,9 +45,7 @@ struct SettingsView: View {
                 }
                 .tag(Pane.keyboard)
             }
-            .frame(minWidth: Self.sidebarWidth)
-            .navigationSplitViewColumnWidth(min: Self.sidebarWidth, ideal: Self.sidebarWidth, max: Self.sidebarWidth)
-            .toolbar(removing: .sidebarToggle)
+            .sidebarStaysOpen(width: Self.sidebarWidth, in: Self.sidebarRange)
         } detail: {
             detail(for: pane ?? .general)
                 .frame(maxWidth: Self.paneMaxWidth)
@@ -67,7 +66,7 @@ struct SettingsView: View {
 
     @ViewBuilder private func detail(for pane: Pane) -> some View {
         switch pane {
-        case .general: KuraDetail()
+        case .general: KuraPane()
         case .devices: DevicesDetail()
         case .keyboard: KeyboardPane()
         }
@@ -109,36 +108,21 @@ extension LibraryModel {
     }
 }
 
-struct KuraDetail: View {
-    @Environment(LibraryModel.self) private var library
-
-    var body: some View {
-        if let address = library.controlAddress {
-            KuraPane(model: DevicesModel.forApp(control: SyncControl(address: address))).id(address)
-        } else {
-            KuraPane(model: nil)
-        }
-    }
-}
-
 struct KuraPane: View {
     @Environment(LibraryModel.self) private var library
-    @State private var model: DevicesModel?
     @State private var restarting = false
     @AppStorage(Appearance.key) private var appearance = Appearance.system
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
-
-    init(model: DevicesModel?) {
-        _model = State(initialValue: model)
-    }
 
     nonisolated static let hasUpdates = Bundle.main.infoDictionary?["CFBundleVersion"] != nil
 
     var body: some View {
         Form {
+            if let config = library.config, Self.hasUpdates { UpdateCard(config: config) }
+
             if let config = library.config {
                 Section {
-                    SettingRow("Location", libraryLine(config)) {
+                    SettingRow("Location", tildePath(config.libraryFolder)) {
                         Menu("Show in Finder") {
                             Button("Change…", action: choose)
                             if config.library != nil {
@@ -149,34 +133,37 @@ struct KuraPane: View {
                         }
                         .menuStyle(.button)
                     }
-                    Toggle("Hide after copying", isOn: library.setting("pick.close_after_copy", config.closeAfterCopy))
+                    Toggle(isOn: library.setting("pick.close_after_copy", config.closeAfterCopy)) {
+                        Text("Hide after copying")
+                        Text(config.closeAfterCopy ? "Kura hides when you copy an image." : "Kura stays open when you copy an image.")
+                    }
                 } header: {
                     SectionTitle("Library")
                 }
             }
 
             Section {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Color scheme")
+                    AppearanceTiles(selection: $appearance)
                 }
-                .pickerStyle(.segmented)
+                .padding(.vertical, 2)
                 .onChange(of: appearance) { _, new in new.apply() }
-                Picker("Play GIFs", selection: $playback) {
+                Picker(selection: $playback) {
                     ForEach(GIFPlayback.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Play GIFs")
+                    Text(playback.summary)
                 }
             } header: {
                 SectionTitle("Appearance")
             }
 
-            if let config = library.config, Self.hasUpdates { UpdateCard(config: config) }
-
             ConfigErrorSection()
-
-            if let model { TailscaleSection(model: model) }
 
             Section {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    SettingRow("Sync Server", running(now: context.date)) {
+                    SettingRow("Kura Server", running(now: context.date)) {
                         Button("Restart") { restarting = true }.buttonStyle(.bordered)
                     }
                 }
@@ -194,7 +181,6 @@ struct KuraPane: View {
         } message: {
             Text("Syncing pauses for a moment.")
         }
-        .task { await model?.keepRefreshing() }
     }
 
     private func running(now: Date) -> String {
@@ -209,11 +195,6 @@ struct KuraPane: View {
         case ..<2880: "Running for 1 day"
         default: "Running for \(minutes / 1440) days"
         }
-    }
-
-    private func libraryLine(_ config: KuraConfig) -> String {
-        let folder = tildePath(config.libraryFolder)
-        return library.isStarting ? folder : "\(library.countLabel) in \(folder)"
     }
 
     private func choose() {
@@ -232,20 +213,12 @@ private struct UpdateCard: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Updater.self) private var updater
     let config: KuraConfig
+    @State private var showingOptions = false
 
     var body: some View {
         Section {
             HStack(spacing: 12) {
                 AppIconImage(size: RowIcon.side)
-                    .overlay(alignment: .bottomTrailing) {
-                        if !updater.phase.needsYou {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white, .green)
-                                .background(Circle().fill(.background).padding(1))
-                                .offset(x: 3, y: 3)
-                        }
-                    }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.headline)
                     TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -258,20 +231,38 @@ private struct UpdateCard: View {
                 } else {
                     Button("Check Now") { updater.checkForUpdates() }
                 }
+                Button { showingOptions = true } label: {
+                    Image(systemName: "info.circle").imageScale(.large)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Update options")
             }
             .padding(.vertical, 2)
-            Toggle(isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)) {
-                Text("Install automatically")
-                Text("Updates while Kura is hidden")
+        }
+        .sheet(isPresented: $showingOptions) {
+            VStack(alignment: .trailing, spacing: 16) {
+                Form {
+                    Toggle(isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden)) {
+                        Text("Install updates automatically")
+                        Text("Waits until Kura is hidden, then relaunches.")
+                    }
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(height: 70)
+                Button("Done") { showingOptions = false }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
-        } header: {
-            SectionTitle("Updates")
+            .padding(20)
+            .frame(width: 420)
         }
     }
 
     private var title: String {
         switch updater.phase {
-        case .current, .upToDate: "Kura is up to date"
+        case .current, .upToDate: "Kura \(AppVersion.text)"
         case .available: "An update is ready"
         case .downloading: "Downloading update…"
         case .ready: "An update is ready"
@@ -281,8 +272,9 @@ private struct UpdateCard: View {
     }
 
     private func subtitle(now: Date) -> String {
-        guard let checked = updater.checkedAt else { return "Version \(AppVersion.text)" }
-        return "Last checked \(DeviceRow.ago(checked, now: now))"
+        let checked = updater.checkedAt.map { "checked \(DeviceRow.ago($0, now: now))" }
+        guard [.current, .upToDate].contains(updater.phase) else { return checked.map { "Last \($0)" } ?? "" }
+        return ["Up to date", checked].compactMap(\.self).joined(separator: " · ")
     }
 }
 

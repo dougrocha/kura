@@ -87,7 +87,7 @@ pub struct TailscaleView {
 pub enum TailscaleState {
     SignedIn {
         login: String,
-        /// What another device types to reach this one, such as `arsene:7879`.
+        /// What another device types to reach this one, such as `arsene.example.ts.net`.
         address: String,
     },
     Off {
@@ -99,7 +99,10 @@ async fn tailscale_view(ctx: &Context) -> TailscaleView {
     let enabled = ctx.link.enabled_off_thread().await;
     let state = match ctx.link.status().await {
         Tailnet::Running { me, login, .. } => {
-            TailscaleState::SignedIn { address: format!("{}:{}", me.name, ctx.status.port()), login }
+            let name = me.dns_name.unwrap_or(me.name);
+            let port = ctx.status.port();
+            let address = if port == crate::SYNC_PORT { name } else { format!("{name}:{port}") };
+            TailscaleState::SignedIn { address, login }
         }
         Tailnet::Off { why, .. } => TailscaleState::Off { off: why },
     };
@@ -289,6 +292,7 @@ async fn pair_with(
     let address = body.address.trim();
     if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
         let them = pair::pair_with(address, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port())).await?;
+        ctx.status.poked_by(them.fingerprint);
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
     let found = pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?;
