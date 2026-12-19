@@ -7,7 +7,7 @@ struct PairingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var issue = 0
     @State private var offer: Offer?
-    @State private var failure: String?
+    @State private var failure: Problem?
     @State private var joined: String?
     @State private var typing = false
 
@@ -77,8 +77,10 @@ struct PairingSheet: View {
             }
             .padding(.top, 12)
         } else if let failure {
-            ErrorLabel(message: failure)
-            Button("Try Again") { issue += 1 }
+            ProblemView(problem: failure) {
+                Button("Try Again") { issue += 1 }
+            }
+            .frame(minHeight: Self.side)
         } else {
             ProgressView().frame(width: Self.side, height: Self.side)
         }
@@ -116,7 +118,7 @@ struct PairingSheet: View {
         } catch is CancellationError {
         } catch {
             offer = nil
-            failure = error.localizedDescription
+            failure = .qrCode
         }
     }
 }
@@ -163,7 +165,7 @@ private struct AddressEntry: View {
     let paired: () -> Void
     @State private var address = ""
     @State private var working = false
-    @State private var failure: String?
+    @State private var failure: Problem?
     @FocusState private var focused: Bool
 
     private var target: String { address.trimmingCharacters(in: .whitespaces) }
@@ -180,7 +182,7 @@ private struct AddressEntry: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let failure {
-                ErrorLabel(message: failure)
+                ProblemView(problem: failure, compact: true)
             }
             HStack {
                 if working { ProgressView().controlSize(.small) }
@@ -206,11 +208,9 @@ private struct AddressEntry: View {
                 try await model.pairOverTailscale(target)
                 paired()
             } catch let error as KuraError where error.needsCode {
-                failure = "\(target) isn't one of your devices on Tailscale. Pair it with the QR code instead."
-            } catch let error as KuraError where error.isUnreachable {
-                failure = "Couldn't reach \(target). Check the address, and that Kura is open on that device."
+                failure = .notOnTailnet
             } catch {
-                failure = error.localizedDescription
+                failure = .pairing(error)
             }
         }
     }

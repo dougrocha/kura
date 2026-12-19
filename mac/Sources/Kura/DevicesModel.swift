@@ -302,6 +302,19 @@ struct Problem: Equatable {
     static let devices = Problem(
         symbol: "arrow.triangle.2.circlepath", title: "Couldn't Update Devices", detail: "Kura keeps trying.")
 
+    static let qrCode = Problem(
+        symbol: "qrcode", title: "Couldn't Show a QR Code", detail: "Restart Kura Server in General, then try again.")
+
+    static let notOnTailnet = Problem(
+        symbol: "person.crop.circle.badge.questionmark", title: "Not One of Your Devices on Tailscale",
+        detail: "Open Pair on that device and scan this Mac's QR code instead.", needsYou: true)
+
+    static let serverStopped = Problem(
+        symbol: "exclamationmark.circle", title: "Kura Server Stopped", detail: "Click Restart to start it again.")
+
+    static let settings = Problem(
+        symbol: "exclamationmark.circle", title: "Couldn't Save That Setting", detail: "Try again. Your other settings didn't change.")
+
     static let library = Problem(
         symbol: "exclamationmark.circle", title: "Can't Open Library", detail: "Close Kura and open it again.")
 }
