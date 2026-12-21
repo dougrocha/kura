@@ -1,3 +1,6 @@
 # sqlx checksums the raw bytes, so a library only opens if every build has the same line endings.
 *.sql text eol=lf
 *.sh text eol=lf
+check.sh text eol=lf
+hooks/* text eol=lf
+windows/publish-preview.sh text eol=lf

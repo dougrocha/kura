@@ -98,7 +98,7 @@ usage :: proc() {
 	fmt.eprintln("  uninstall        remove the installed app; images and settings stay")
 	fmt.eprintln("                   install and uninstall take -folder:<path> -start-menu:<path> -registry:<key under HKCU>")
 	fmt.eprintln("  probe <name>     build and run probes/<name>")
-	fmt.eprintln("veil: -veil:<path>, else KURA_VEIL, else the checkout beside kura; needs commit", VEIL_COMMIT)
+	fmt.eprintln("veil: -veil:<path>, else KURA_VEIL, else commit", VEIL_COMMIT, "from the checkout beside kura")
 }
 
 root :: proc() -> string {
@@ -199,14 +199,15 @@ git :: proc(checkout: string, args: ..string) -> bool {
 
 resolve_veil :: proc(cfg: Config) -> (veil: string, ok: bool) {
 	chosen := cfg.veil != ""
-	veil = absolute(chosen ? cfg.veil : path(root(), "..", "..", "veil"))
+	veil = absolute(chosen ? cfg.veil : path(repository(), "..", "veil"))
 	if !os.is_dir(path(veil, "src")) {
 		fmt.eprintfln("Kura draws with veil, and there is no checkout at %s. Get it with:\n  git clone %s %s\n  git -C %s checkout %s", veil, VEIL_URL, veil, veil, VEIL_COMMIT)
 		return
 	}
-	if git(veil, "merge-base", "--is-ancestor", VEIL_COMMIT, "HEAD") do return veil, true
 	if chosen {
-		fmt.eprintfln("note: this build needs veil commit %s, and %s doesn't include it", VEIL_COMMIT, veil)
+		if !git(veil, "merge-base", "--is-ancestor", VEIL_COMMIT, "HEAD") {
+			fmt.eprintfln("note: this build needs veil commit %s, and %s doesn't include it", VEIL_COMMIT, veil)
+		}
 		return veil, true
 	}
 	if !git(veil, "cat-file", "-e", VEIL_COMMIT + "^{commit}") {
@@ -216,10 +217,15 @@ resolve_veil :: proc(cfg: Config) -> (veil: string, ok: bool) {
 	return veil_at_commit(veil)
 }
 
+repository :: proc() -> string {
+	state, out, _, err := os.process_exec({command = {"git", "-C", root(), "rev-parse", "--path-format=absolute", "--git-common-dir"}}, context.temp_allocator)
+	if err != nil || state.exit_code != 0 do return path(root(), "..")
+	return path(strings.trim_space(string(out)), "..")
+}
+
 veil_at_commit :: proc(checkout: string) -> (veil: string, ok: bool) {
 	veil = path(root(), "build", "veil", VEIL_COMMIT[:12])
 	if os.is_dir(veil) do return veil, true
-	fmt.printfln("%s is on another commit, so building with a copy of %s", checkout, VEIL_COMMIT)
 	partial := fmt.tprintf("%s.partial", veil)
 	archive := fmt.tprintf("%s.tar", veil)
 	os.remove_all(partial)
