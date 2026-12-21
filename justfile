@@ -133,9 +133,14 @@ lint:
     cargo fmt --all --check >/dev/null || echo "fmt: some files are unformatted; run: just fmt"
     cargo clippy --workspace --all-targets
 
-# What CI would run: lint, tests, and that the offline query data is current
-ci: lint test
-    cargo sqlx prepare --workspace --check
+# Every check this computer can run. It must say "ready" before a change is called ready
+check *args:
+    ./check.sh {{args}}
+
+# Put the Windows preview on GitHub. Without the build number it only says what it would do
+[windows]
+publish-preview build="":
+    windows/publish-preview.sh {{build}}
 
 fmt:
     cargo fmt --all
