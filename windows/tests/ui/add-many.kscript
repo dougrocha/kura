@@ -1,0 +1,10 @@
+size 900 600
+theme dark
+wait
+drop-many 200
+tick 16
+tick 16
+wait
+expect role:notice text:"Added 200 images"
+expect role:group name:Status text:"212 images"
+expect-memory 48

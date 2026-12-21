@@ -1,0 +1,13 @@
+size 1080 720
+theme dark
+server stop
+wait
+expect role:group name:"Can't Open Library" text:"Quit Kura and open it again."
+expect role:group name:Status text:"Not open"
+expect role:notice count:0
+expect role:text_field name:Search disabled:yes
+click role:button name:"Try Again"
+wait
+expect role:group name:"Can't Open Library" count:0
+expect role:group name:Status text:"12 images"
+expect role:list_row name:Wave selected:yes

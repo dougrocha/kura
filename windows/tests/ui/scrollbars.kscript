@@ -1,0 +1,49 @@
+size 760 560
+theme dark
+answer device files/devices/this.json
+answer devices files/devices/rows.json
+wait
+tick 1500
+wait
+click role:list_row name:"This is fine"
+wait
+command edit_caption
+wait
+clipboard "A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine."
+key Ctrl+A
+key Ctrl+V
+wait
+wheel role:text_field name:"Text" 0 1
+wait
+drag role:scrollbar nth:2 by 0 -20
+wait
+drag role:scrollbar nth:2 by 0 -200
+wait
+expect role:text_field name:"Text" text:"A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine. A dog in a small hat sits at a table while the room around it burns, and it says that this is fine." focused:yes
+key Ctrl+Enter
+wait
+click role:pill name:"Show Text"
+wait
+wheel role:text_field name:"Text" 0 -1
+wait
+drag role:scrollbar nth:2 by 0 30
+wait
+key Escape
+wait
+
+size 760 480
+command open_settings
+wait
+click role:list_row name:Devices
+wait
+click role:list_row name:"Alex's iPhone"
+wait
+click role:combo name:Icon
+wait
+drag role:scrollbar nth:4 by 0 200
+wait
+expect role:menu name:"Choose Icon"
+click role:menu_item name:iPad
+wait
+expect role:menu count:0
+expect role:combo name:Icon text:iPad

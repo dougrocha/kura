@@ -1,0 +1,7 @@
+size 900 600
+theme dark
+wait
+expect role:group name:Status text:"12 images"
+expect role:list name:Library text:"12"
+expect role:list_row name:Wave selected:yes
+expect role:image name:Wave

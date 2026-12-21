@@ -1,0 +1,23 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+command open_settings
+wait
+shot general-dark
+theme light
+wait
+shot general-light
+theme dark
+wait
+
+click role:list_row name:Shortcuts
+leave
+wait
+shot shortcuts-dark
+theme light
+wait
+shot shortcuts-light
+theme dark
+wait

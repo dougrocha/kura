@@ -1,0 +1,113 @@
+size 940 680
+theme dark
+wait
+command open_settings
+wait
+click name:Shortcuts nth:1
+wait
+
+click role:key_recorder name:Find
+wait
+key Ctrl+Shift+L
+wait
+expect role:key_recorder name:Find text:"Ctrl+Shift+L"
+expect role:text name:"Click a shortcut, then press keys."
+
+click role:key_recorder name:Find
+wait
+key Escape
+wait
+expect role:key_recorder name:Find text:"Ctrl+Shift+L"
+expect role:dialog name:Settings
+
+click role:key_recorder name:Find
+key Ctrl+R
+wait
+expect role:dialog name:"Shortcut in Use" text:"Ctrl+R is already used by Reload. Replace it?"
+click role:button name:Cancel
+wait
+expect role:dialog name:"Shortcut in Use" count:0
+expect role:key_recorder name:Find text:"Ctrl+Shift+L"
+expect role:key_recorder name:Reload text:"Ctrl+R"
+
+click role:key_recorder name:Find
+key Ctrl+R
+wait
+click role:button name:Replace
+wait
+expect role:key_recorder name:Find text:"Ctrl+R"
+expect role:key_recorder name:Reload text:""
+
+hover role:key_recorder name:Reload
+wait
+click role:button name:"Use Default"
+wait
+expect role:dialog name:"Shortcut in Use" text:"Ctrl+R is already used by Find. Replace it?"
+click role:button name:Replace
+wait
+expect role:key_recorder name:Reload text:"Ctrl+R"
+expect role:key_recorder name:Find text:""
+
+right-click role:key_recorder name:Find
+wait
+expect role:menu_item name:Clear disabled:yes
+click role:menu_item name:"Use Default (Ctrl+F)"
+wait
+expect role:key_recorder name:Find text:"Ctrl+F"
+
+click role:key_recorder name:"Delete Image"
+wait
+key Alt+F4
+wait
+expect role:dialog name:"Shortcut Reserved" text:"Alt+F4 belongs to Windows."
+key Enter
+wait
+expect role:dialog name:"Shortcut Reserved" count:0
+expect role:key_recorder name:"Delete Image" text:Del
+
+click role:key_recorder name:"Delete Image"
+key Backspace
+wait
+expect role:key_recorder name:"Delete Image" text:""
+right-click role:key_recorder name:"Rename Image"
+wait
+click role:menu_item name:Clear
+wait
+expect role:key_recorder name:"Rename Image" text:""
+
+hotkey taken Ctrl+Alt+K
+hover role:key_recorder name:"Quick Pick"
+wait
+click role:button name:"Use Default"
+wait
+expect role:key_recorder name:"Quick Pick" text:"Ctrl+Alt+K"
+expect role:text name:"Ctrl+Alt+K is in use by another app. Pick another."
+hotkey free
+wait
+expect role:text name:"Works from any app, even when Kura isn't in front."
+hotkey taken Ctrl+Alt+K
+wait
+click role:key_recorder name:"Quick Pick"
+key Ctrl+Alt+J
+wait
+expect role:text name:"Works from any app, even when Kura isn't in front."
+click role:key_recorder name:"Quick Pick"
+key Delete
+wait
+expect role:key_recorder name:"Quick Pick" text:""
+
+click role:button name:"Restore Defaults"
+hotkey free
+wait
+expect role:key_recorder name:"Quick Pick" text:"Ctrl+Alt+K"
+expect role:key_recorder name:Find text:"Ctrl+F"
+expect role:key_recorder name:"Rename Image" text:F2
+expect role:key_recorder name:"Delete Image" text:Del
+expect role:key_recorder name:Reload text:"Ctrl+R"
+expect role:button name:"Restore Defaults" disabled:yes
+
+click role:key_recorder name:Reload
+wait
+click role:button name:Close nth:2
+wait
+expect role:dialog count:0

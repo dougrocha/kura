@@ -1,0 +1,54 @@
+size 760 560
+theme light
+wait
+tick 1500
+wait
+click role:list_row name:"Monday again"
+wait
+command edit_caption
+wait
+key Ctrl+A
+type No server today
+server stop
+wait
+click role:button name:"Save"
+wait
+expect role:dialog name:"Text in “Monday again”"
+expect role:text name:"Kura isn't connected."
+expect role:text_field name:"Text" text:"No server today"
+click role:button name:"Cancel"
+wait
+expect role:dialog count:0
+
+key F2
+wait
+type Tuesday
+key Enter
+wait
+expect role:text name:"Kura isn't connected."
+expect role:text_field name:"Name" text:"Tuesday" focused:yes
+key Escape
+wait
+expect role:button name:"Name" text:"Monday again"
+expect role:text name:"Kura isn't connected." count:0
+
+click role:pill name:"Add Tag"
+wait
+type week
+key Enter
+wait
+expect role:text name:"Kura isn't connected."
+expect role:text_field name:"Tag" text:"week" focused:yes
+click role:text_field name:"Search"
+wait
+expect role:text_field name:"Tag" count:0
+expect role:text name:"Kura isn't connected." count:0
+
+server start
+wait
+click role:pill name:"Add Tag"
+wait
+type week
+key Enter
+wait
+expect role:pill name:"week"

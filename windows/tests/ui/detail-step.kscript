@@ -1,0 +1,32 @@
+size 1080 860
+theme dark
+wait
+http add files/tall-strip.png
+wait
+http add files/huge-valley.png
+wait
+click role:list_row name:"tall-strip"
+wait
+expect role:text name:"PNG, 240 × 2400"
+
+click role:list_row name:"huge-valley"
+wait
+expect role:text name:"PNG, 8000 × 5000"
+
+key Down
+key Down
+key Down
+key Down
+tick 64
+key Down
+key Up
+key Down
+key Down
+wait
+expect role:list_row name:"金の星" selected:yes
+expect role:image name:"金の星"
+expect role:button name:"Name" text:"金の星"
+
+key Home
+wait
+expect role:image name:"huge-valley"

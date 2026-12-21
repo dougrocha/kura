@@ -1,0 +1,21 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+http add files/marathon.gif
+wait
+click role:list_row name:marathon
+wait
+expect role:text name:"9 s, 1280 × 720"
+expect role:image name:marathon text:"GIF, playing"
+click role:image name:marathon
+wait
+click role:image name:marathon
+tick 8000
+expect role:image name:marathon text:"GIF, playing"
+click role:list_row name:"Loading spinner"
+wait
+click role:list_row name:marathon
+wait
+expect role:image name:marathon text:"GIF, playing"

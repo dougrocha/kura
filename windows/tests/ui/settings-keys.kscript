@@ -1,0 +1,51 @@
+size 940 680
+theme dark
+wait
+command open_settings
+wait
+click name:Shortcuts nth:1
+wait
+expect role:key_recorder name:"Quick Pick" text:""
+expect role:key_recorder name:"Add Images" text:"Ctrl+O"
+expect role:key_recorder name:Find text:"Ctrl+F"
+expect role:key_recorder name:Reload text:"Ctrl+R"
+expect role:key_recorder name:"Rename Image" text:F2
+expect role:key_recorder name:"Delete Image" text:Del
+expect role:group name:"Quick Pick" text:"Off. Record a shortcut to open it from any app."
+
+hotkey taken Ctrl+Alt+K
+click role:key_recorder name:"Quick Pick"
+key Ctrl+Alt+K
+wait
+expect role:key_recorder name:"Quick Pick" text:"Ctrl+Alt+K"
+expect role:text name:"Ctrl+Alt+K is in use by another app. Pick another."
+expect role:list_row name:Shortcuts text:"In use"
+
+click role:key_recorder name:Find
+wait
+expect role:text name:"Esc cancels, Backspace clears."
+expect role:text name:"Click a shortcut, then press keys." count:0
+key x
+wait
+expect role:text name:"Hold Ctrl, Alt or Win with a key."
+key Escape
+wait
+expect role:key_recorder name:Find text:"Ctrl+F"
+
+click role:key_recorder name:Find
+key Ctrl+R
+wait
+expect role:dialog name:"Shortcut in Use" text:"Ctrl+R is already used by Reload. Replace it?"
+key Escape
+wait
+expect role:dialog name:"Shortcut in Use" count:0
+expect role:key_recorder name:Find text:"Ctrl+F"
+
+click role:key_recorder name:Find
+key Ctrl+C
+wait
+expect role:dialog name:"Shortcut Reserved" text:"Kura already uses Ctrl+C."
+click role:button name:OK
+wait
+expect role:dialog name:"Shortcut Reserved" count:0
+expect role:key_recorder name:Find text:"Ctrl+F"

@@ -1,0 +1,41 @@
+size 900 600
+theme dark
+wait
+clipboard-bitmap files/photos/red-canyon.jpg
+key ctrl+v
+wait
+expect role:group name:Status text:"13 images"
+expect role:notice text:"Added image"
+
+key ctrl+v
+wait
+expect role:notice text:"image is already in Kura"
+
+clipboard-files files/blue-bands.png files/green-bands.png
+command add-from-clipboard
+wait
+expect role:notice text:"Added 2 images"
+expect role:list_row name:"green-bands" selected:yes
+
+clipboard "Just some words"
+key ctrl+v
+wait
+expect role:notice text:"There's no image on the clipboard"
+
+clipboard "file:///C:/Windows/win.ini"
+key ctrl+v
+wait
+expect role:notice text:"There's no image on the clipboard"
+
+clipboard wave
+click role:text_field name:Search
+key ctrl+v
+wait
+expect role:group name:Status text:"1 of 15"
+
+clipboard-files files/photos/dunes.jpg
+key ctrl+v
+wait
+expect role:notice text:"Added dunes"
+expect role:list_row name:dunes selected:yes
+expect role:group name:Status text:"16 images"

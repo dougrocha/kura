@@ -22,9 +22,144 @@ pub fn clipboard() -> Result<Box<dyn Clipboard>, ClipboardError> {
         }
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    {
+        Ok(Box::new(windows::WindowsClipboard))
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         Err(ClipboardError::UnsupportedPlatform)
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::{io::Read, os::windows::ffi::OsStrExt, path::Path};
+
+    use windows_sys::Win32::{
+        Foundation::{GlobalFree, HANDLE},
+        System::{
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Ole::{CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY},
+        },
+    };
+
+    use super::{Clipboard, ClipboardError};
+    use crate::mime_type::MimeType;
+
+    const DROPFILES_LEN: u32 = 20;
+    const VERBATIM: &str = r"\\?\";
+    const VERBATIM_UNC: &str = r"\\?\UNC\";
+
+    pub(super) struct WindowsClipboard;
+
+    impl Clipboard for WindowsClipboard {
+        fn write(&self, text: &str) -> Result<(), ClipboardError> {
+            let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+            with_clipboard(|| set(u32::from(CF_UNICODETEXT), &le_bytes(&wide)))
+        }
+
+        fn write_image(&self, path: &Path) -> Result<(), ClipboardError> {
+            let path = path.canonicalize()?;
+            let mut head = [0; 12];
+            let read = std::fs::File::open(&path)?.read(&mut head)?;
+            let png = match MimeType::from_bytes(&head[..read])? {
+                MimeType::Png => Some(std::fs::read(&path)?),
+                MimeType::Jpeg | MimeType::Gif | MimeType::WebP => None,
+            };
+            let files = drop_files(&path);
+            with_clipboard(|| {
+                set(u32::from(CF_HDROP), &files)?;
+                set(format("Preferred DropEffect"), &DROPEFFECT_COPY.to_le_bytes())?;
+                match &png {
+                    Some(png) => set(format("PNG"), png),
+                    None => Ok(()),
+                }
+            })
+        }
+    }
+
+    fn drop_files(path: &Path) -> Vec<u8> {
+        let shown = path.to_string_lossy();
+        let plain = match shown.strip_prefix(VERBATIM) {
+            Some(rest) if !shown.starts_with(VERBATIM_UNC) => rest,
+            _ => &shown,
+        };
+        let names: Vec<u16> = std::ffi::OsStr::new(plain).encode_wide().chain([0, 0]).collect();
+        let mut out = Vec::new();
+        out.extend_from_slice(&DROPFILES_LEN.to_le_bytes());
+        out.extend_from_slice(&[0; 12]);
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend(le_bytes(&names));
+        out
+    }
+
+    fn le_bytes(wide: &[u16]) -> Vec<u8> {
+        wide.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+    }
+
+    fn format(name: &str) -> u32 {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        unsafe { RegisterClipboardFormatW(wide.as_ptr()) }
+    }
+
+    fn with_clipboard(fill: impl FnOnce() -> Result<(), ClipboardError>) -> Result<(), ClipboardError> {
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let filled =
+            if unsafe { EmptyClipboard() } == 0 { Err(std::io::Error::last_os_error().into()) } else { fill() };
+        unsafe { CloseClipboard() };
+        filled
+    }
+
+    fn set(format: u32, bytes: &[u8]) -> Result<(), ClipboardError> {
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+            if memory.is_null() {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            let target = GlobalLock(memory);
+            if target.is_null() {
+                let error = std::io::Error::last_os_error();
+                GlobalFree(memory);
+                return Err(error.into());
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast::<u8>(), bytes.len());
+            GlobalUnlock(memory);
+            if SetClipboardData(format, memory as HANDLE).is_null() {
+                let error = std::io::Error::last_os_error();
+                GlobalFree(memory);
+                return Err(error.into());
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::Path;
+
+        fn names(bytes: &[u8]) -> String {
+            assert_eq!(&bytes[..4], &20u32.to_le_bytes());
+            assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
+            let wide: Vec<u16> = bytes[20..].chunks(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+            String::from_utf16(&wide).unwrap()
+        }
+
+        #[test]
+        fn lists_a_local_file_without_the_verbatim_prefix() {
+            let bytes = super::drop_files(Path::new(r"\\?\C:\Users\me\Pictures\kura\cat jam.gif"));
+            assert_eq!(names(&bytes), "C:\\Users\\me\\Pictures\\kura\\cat jam.gif\0\0");
+        }
+
+        #[test]
+        fn keeps_a_network_path_verbatim() {
+            let bytes = super::drop_files(Path::new(r"\\?\UNC\server\share\cat.gif"));
+            assert_eq!(names(&bytes), "\\\\?\\UNC\\server\\share\\cat.gif\0\0");
+        }
     }
 }
 

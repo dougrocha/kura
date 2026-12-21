@@ -1,0 +1,50 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+answer search error:index_busy
+type /
+type sticker
+wait
+expect role:notice name:"Searching names and tags only" text:index_busy
+expect role:group name:Status text:"2 of 12"
+expect role:list_row count:2
+expect role:notice name:Notice count:0
+answer search error:no_route
+click role:button name:Retry
+wait
+expect role:text_field name:Search focused:yes text:sticker
+expect role:notice name:"Searching names and tags only" text:"This server is too old to search. Update Kura."
+leave
+hover role:notice name:"Searching names and tags only"
+tick 700
+wait
+expect role:tooltip name:"This server is too old to search. Update Kura."
+
+key Ctrl+F
+type "zebra crossing"
+wait
+expect role:notice name:"Searching names and tags only"
+expect role:group name:"No Results for “zebra crossing”"
+key Ctrl+F
+type sticker
+wait
+key Tab
+wait
+expect role:button name:Retry focused:yes
+answer off
+key Enter
+wait
+expect role:notice count:0
+expect role:text_field name:Search focused:yes
+expect role:group name:Status text:"2 of 12"
+answer search error:index_busy
+key Ctrl+F
+type grass
+wait
+expect role:notice name:"Searching names and tags only"
+key Escape
+wait
+expect role:notice count:0
+expect role:group name:Status text:"12 images"

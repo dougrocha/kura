@@ -1,7 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
 
 use directories::BaseDirs;
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
+
+use crate::store::files::replace_file;
+
+static CHANGING: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -154,6 +161,7 @@ impl ConfigFile {
                 value(raw.trim())
             }
         };
+        let _turn = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut doc = self.document()?;
         let (parents, leaf) = name.rsplit_once('.').map_or(("", name), |(p, l)| (p, l));
         let mut table = doc.as_table_mut();
@@ -167,6 +175,7 @@ impl ConfigFile {
 
     pub fn unset(&self, name: &str) -> Result<()> {
         key(name)?;
+        let _turn = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut doc = self.document()?;
         let (parent, leaf) = name.rsplit_once('.').map_or((None, name), |(p, l)| (Some(p), l));
         let table: Option<&mut dyn TableLike> = match parent {
@@ -214,9 +223,7 @@ impl ConfigFile {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
-        let temp = self.path.with_extension("toml.tmp");
-        std::fs::write(&temp, doc.to_string()).map_err(io)?;
-        std::fs::rename(&temp, &self.path).map_err(io)
+        replace_file(&self.path, doc.to_string().as_bytes()).map_err(io)
     }
 }
 
@@ -258,6 +265,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = ConfigFile::at(dir.path().join("kura").join("config.toml"));
         (dir, file)
+    }
+
+    #[test]
+    fn changes_made_at_once_all_land_in_a_whole_file() {
+        let (_dir, file) = file();
+        let toggles = ["pick.close_after_copy", "mac.relaunch_when_hidden", "sync.tailscale"];
+        std::thread::scope(|scope| {
+            for key in toggles.into_iter().cycle().take(24) {
+                let file = &file;
+                scope.spawn(move || {
+                    file.set(key, "false").unwrap();
+                    file.load().unwrap();
+                });
+            }
+        });
+        for key in toggles {
+            assert_eq!(file.get(key).unwrap().as_deref(), Some("false"), "{key}");
+        }
+        assert_eq!(std::fs::read_dir(file.path().parent().unwrap()).unwrap().count(), 1, "no temporary file stays");
     }
 
     #[test]

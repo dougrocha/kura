@@ -1,0 +1,24 @@
+size 1080 720
+wait
+scale 1.5
+wait
+click role:list_row name:"This is fine"
+wait
+expect role:list_row name:"This is fine" selected:yes
+expect role:text name:"PNG, 1200 × 240"
+click role:text_field name:Search
+type ripples
+wait
+expect role:text_field name:Search text:ripples focused:yes
+expect role:list_row count:1
+command open_settings
+wait
+click role:list_row name:Shortcuts
+wait
+expect role:list_row name:Shortcuts selected:yes
+click role:button name:Close nth:2
+wait
+expect role:dialog count:0
+scale 1
+wait
+expect role:list_row name:Ripples

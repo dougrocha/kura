@@ -1,0 +1,36 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:"Smiley sticker"
+wait
+server stop
+wait
+expect role:notice name:Notice text:"Can't reach Kura"
+tick 60000
+expect role:notice name:Notice text:"Can't reach Kura"
+command copy
+wait
+expect role:notice count:1
+expect role:notice name:Notice text:"Can't reach Kura"
+expect role:list name:Library focused:yes
+click role:button name:"Try Again"
+wait
+expect role:notice count:0
+expect role:group name:Status text:"12 images"
+expect role:list name:Library focused:yes
+key Down
+wait
+expect role:list_row name:"Bouncing ball" selected:yes
+
+server stop
+wait
+key Shift+Tab
+key Shift+Tab
+wait
+expect role:button name:"Try Again" focused:yes
+key Enter
+wait
+expect role:notice count:0
+expect role:list name:Library focused:yes

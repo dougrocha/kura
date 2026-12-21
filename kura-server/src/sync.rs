@@ -24,7 +24,7 @@ use futures::{StreamExt, stream::FuturesUnordered};
 use jiff::Timestamp;
 use kura_core::{ImageHash, Library, Problem, PullReply, PullReport, PullRequest};
 use tokio::{
-    net::{TcpListener, UnixListener},
+    net::TcpListener,
     sync::{Notify, broadcast, broadcast::error::RecvError, watch},
     task::AbortHandle,
 };
@@ -58,13 +58,13 @@ pub struct Context {
     pub(crate) device: Arc<Device>,
     pub(crate) link: Link,
     pub(crate) status: SyncStatus,
-    pub(crate) discovery: Option<Discovery>,
+    pub(crate) discovery: Discovery,
     pub(crate) pairing: Pairing,
     pub(crate) peers: Peers,
 }
 
 impl Context {
-    pub fn new(device: Arc<Device>, link: Link, status: SyncStatus, discovery: Option<Discovery>) -> Arc<Self> {
+    pub fn new(device: Arc<Device>, link: Link, status: SyncStatus, discovery: Discovery) -> Arc<Self> {
         let pairing = Pairing::new(device.clone());
         Arc::new(Self { device, link, status, discovery, pairing, peers: Peers::default() })
     }
@@ -79,9 +79,9 @@ pub enum SyncEvent {
     TailscaleOff { why: String },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlOn {
-    #[default]
+    #[cfg(unix)]
     Socket,
     /// A port on 127.0.0.1 that answers only requests that bear a random token,
     /// for the iPhone app: its container's paths are longer than a socket's
@@ -89,17 +89,50 @@ pub enum ControlOn {
     Loopback,
 }
 
+impl Default for ControlOn {
+    fn default() -> Self {
+        #[cfg(unix)]
+        return Self::Socket;
+        #[cfg(not(unix))]
+        return Self::Loopback;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ControlAddress {
+    #[cfg(unix)]
     Socket(PathBuf),
-    Loopback { token: String, port: u16 },
+    Loopback {
+        token: String,
+        port: u16,
+    },
 }
 
 impl fmt::Display for ControlAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(unix)]
             Self::Socket(path) => write!(f, "{}", path.display()),
             Self::Loopback { token, port } => write!(f, "tcp://{token}@127.0.0.1:{port}"),
+        }
+    }
+}
+
+enum Claim {
+    #[cfg(unix)]
+    Socket(PathBuf, FileId),
+    Published(PathBuf, String),
+}
+
+impl Claim {
+    fn release(&self) {
+        let (path, ours) = match self {
+            #[cfg(unix)]
+            Self::Socket(path, claimed) => (path, file_id(path).is_ok_and(|now| now == *claimed)),
+            Self::Published(path, address) => (path, fs::read_to_string(path).is_ok_and(|now| now == *address)),
+        };
+        if ours {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -107,7 +140,7 @@ impl fmt::Display for ControlAddress {
 pub struct Syncing {
     pub address: SocketAddr,
     pub control: ControlAddress,
-    socket: Option<(PathBuf, FileId)>,
+    claim: Claim,
     ctx: Arc<Context>,
     events: broadcast::Receiver<SyncEvent>,
     tasks: Vec<AbortHandle>,
@@ -151,20 +184,18 @@ impl Drop for Syncing {
         for task in &self.tasks {
             task.abort();
         }
-        if let Some((path, claimed)) = &self.socket
-            && file_id(path).is_ok_and(|now| now == *claimed)
-        {
-            let _ = fs::remove_file(path);
-        }
+        self.claim.release();
     }
 }
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileId {
     dev: u64,
     ino: u64,
 }
 
+#[cfg(unix)]
 fn file_id(path: &std::path::Path) -> io::Result<FileId> {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(path)?;
@@ -180,16 +211,17 @@ pub async fn start(
     control_on: ControlOn,
 ) -> kura_core::Result<Syncing> {
     let device = Arc::new(Device::open(device_dir)?);
-    let announcing = !bind.ip().is_loopback();
-    let (discovery, mut not_announced) = match Discovery::new().await {
-        Ok(discovery) => (Some(discovery), None),
-        Err(e) => (None, announcing.then(|| e.to_string())),
+    let (discovery, refused) = if bind.ip().is_loopback() {
+        (Discovery::Off, None)
+    } else {
+        match Discovery::shared().await {
+            Ok(discovery) => (discovery, None),
+            Err(e) => (Discovery::OnDemand, Some(e.to_string())),
+        }
     };
     let mut syncing = listen(bind, device, library.clone(), discovery, link, control_on).await?;
-    if let Some(discovery) = syncing.ctx.discovery.as_ref().filter(|_| announcing) {
-        not_announced = discovery.announce(&syncing.ctx.device, syncing.address.port()).err().map(|e| e.to_string());
-    }
-    syncing.not_announced = not_announced;
+    let announced = syncing.ctx.discovery.announce(&syncing.ctx.device, syncing.address.port());
+    syncing.not_announced = refused.or_else(|| announced.err().map(|e| e.to_string()));
     syncing.tasks.push(tokio::spawn(poke_when_edited(library.clone(), syncing.ctx.clone())).abort_handle());
     syncing.tasks.push(spawn_sync_loop(library, syncing.ctx.clone(), every));
     Ok(syncing)
@@ -209,7 +241,7 @@ struct StatusInner {
     stamps: Option<SyncedStamps>,
     devices: Mutex<HashMap<Fingerprint, Tracked>>,
     nodes: Mutex<HashMap<NodeId, Backoff>>,
-    port: u16,
+    address: SocketAddr,
     tailnet_up: Mutex<Option<bool>>,
     now: Notify,
     poked: Notify,
@@ -247,12 +279,12 @@ pub(crate) struct Seen {
 
 impl Default for StatusInner {
     fn default() -> Self {
-        Self::listening_on(SYNC_PORT, None)
+        Self::listening_on(DEFAULT_BIND, None)
     }
 }
 
 impl StatusInner {
-    fn listening_on(port: u16, stamps: Option<SyncedStamps>) -> Self {
+    fn listening_on(address: SocketAddr, stamps: Option<SyncedStamps>) -> Self {
         let restored = stamps.iter().flat_map(SyncedStamps::load).map(|SyncedAt { fingerprint, at }| {
             let status = DeviceStatus { last_synced: Some(at), ..DeviceStatus::default() };
             (fingerprint, Tracked { status, stamped: Some(at), ..Tracked::default() })
@@ -261,7 +293,7 @@ impl StatusInner {
             devices: Mutex::new(restored.collect()),
             stamps,
             nodes: Mutex::default(),
-            port,
+            address,
             tailnet_up: Mutex::new(None),
             now: Notify::new(),
             poked: Notify::new(),
@@ -339,8 +371,8 @@ impl SyncStatus {
         self.unstamp(&[fingerprint]).await;
     }
 
-    pub(crate) fn listening_on(port: u16, stamps: Option<SyncedStamps>) -> Self {
-        Self(Arc::new(StatusInner::listening_on(port, stamps)))
+    pub(crate) fn listening_on(address: SocketAddr, stamps: Option<SyncedStamps>) -> Self {
+        Self(Arc::new(StatusInner::listening_on(address, stamps)))
     }
 
     async fn unstamp(&self, gone: &[Fingerprint]) {
@@ -351,8 +383,12 @@ impl SyncStatus {
         }
     }
 
+    pub(crate) fn address(&self) -> SocketAddr {
+        self.0.address
+    }
+
     pub(crate) fn port(&self) -> u16 {
-        self.0.port
+        self.0.address.port()
     }
 
     pub(crate) fn reached_over_tailnet(&self, fingerprint: Fingerprint, seen: Seen) -> Sighting {
@@ -506,40 +542,45 @@ pub async fn listen(
     address: SocketAddr,
     device: Arc<Device>,
     library: Library,
-    discovery: Option<Discovery>,
+    discovery: Discovery,
     link: Link,
     control_on: ControlOn,
 ) -> kura_core::Result<Syncing> {
     let config = tls::server_config(&device.key)?;
+    crate::reach::check(address.ip())?;
     let listener = TcpListener::bind(address).await.map_err(|e| bind_error(address, e))?;
     let local = listener.local_addr().map_err(|e| bind_error(address, e))?;
 
-    let (control_listener, control, socket) = match control_on {
+    let (control_listener, control, claim) = match control_on {
+        #[cfg(unix)]
         ControlOn::Socket => {
             let socket =
                 std::path::absolute(device::socket_path(&device.dir)).map_err(|e| socket_error(&device.dir, e))?;
             let dir = device.dir.clone();
             let claimed = socket.clone();
             let (listener, file) = blocking(move || claim_socket(&dir, &claimed)).await?;
-            let listener = UnixListener::from_std(listener).map_err(|e| socket_error(&socket, e))?;
-            (ControlListener::Socket(listener), ControlAddress::Socket(socket.clone()), Some((socket, file)))
+            let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| socket_error(&socket, e))?;
+            (ControlListener::Socket(listener), ControlAddress::Socket(socket.clone()), Claim::Socket(socket, file))
         }
         ControlOn::Loopback => {
             let at = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
             let listener = TcpListener::bind(at).await.map_err(|e| bind_error(at, e))?;
             let port = listener.local_addr().map_err(|e| bind_error(at, e))?.port();
             let token = control_token();
-            (ControlListener::Loopback(listener, token.clone().into()), ControlAddress::Loopback { token, port }, None)
+            let address = ControlAddress::Loopback { token: token.clone(), port };
+            let claim = publish_control(&device.dir, &address).await?;
+            (ControlListener::Loopback(listener, token.into()), address, claim)
         }
     };
 
-    let status = SyncStatus::listening_on(local.port(), Some(device.synced.clone()));
+    let status = SyncStatus::listening_on(local, Some(device.synced.clone()));
     let ctx = Context::new(device, link, status, discovery);
     let app = router(ctx.clone()).merge(pair::router(ctx.pairing.clone())).with_state(library);
     let serving = tokio::spawn(tls::serve(listener, config, app, ctx.link.clone()));
     let routes = control::router(ctx.clone());
     let controlling = tokio::spawn(async move {
         let served = match control_listener {
+            #[cfg(unix)]
             ControlListener::Socket(listener) => axum::serve(listener, routes).await,
             ControlListener::Loopback(listener, token) => {
                 axum::serve(listener, routes.layer(middleware::from_fn_with_state(token, require_token))).await
@@ -552,7 +593,7 @@ pub async fn listen(
     Ok(Syncing {
         address: local,
         control,
-        socket,
+        claim,
         events: ctx.status.events(),
         ctx,
         tasks: vec![serving.abort_handle(), controlling.abort_handle()],
@@ -561,8 +602,24 @@ pub async fn listen(
 }
 
 enum ControlListener {
-    Socket(UnixListener),
+    #[cfg(unix)]
+    Socket(tokio::net::UnixListener),
     Loopback(TcpListener, Arc<str>),
+}
+
+async fn publish_control(dir: &std::path::Path, address: &ControlAddress) -> kura_core::Result<Claim> {
+    let file = device::control_path(dir);
+    if let Ok(Some(running)) = control::ask::<serde_json::Value>(dir, reqwest::Method::GET, "/sync/device").await {
+        let name = running["name"].as_str().unwrap_or("this device");
+        return Err(kura_core::Error::Setup(format!(
+            "another sync server is already running with this device folder, as {name} (its address is in {})",
+            file.display()
+        )));
+    }
+    let address = address.to_string();
+    let (dir, at, text) = (dir.to_owned(), file.clone(), address.clone());
+    blocking(move || device::write_private(&dir, &at, text.as_bytes())).await?;
+    Ok(Claim::Published(file, address))
 }
 
 fn control_token() -> String {
@@ -590,6 +647,7 @@ async fn require_token(State(token): State<Arc<str>>, request: Request, next: Ne
 
 /// A crashed run leaves its socket file behind: it refuses connections, and
 /// `bind` fails until it is removed.
+#[cfg(unix)]
 fn claim_socket(
     dir: &std::path::Path,
     socket: &std::path::Path,
@@ -620,6 +678,7 @@ fn bind_error(address: SocketAddr, e: io::Error) -> kura_core::Error {
     kura_core::Error::Setup(format!("can't listen for sync on {address}: {e}"))
 }
 
+#[cfg(unix)]
 fn socket_error(socket: &std::path::Path, e: io::Error) -> kura_core::Error {
     kura_core::Error::Setup(format!("can't listen for sync control requests on {}: {e}", socket.display()))
 }
@@ -707,7 +766,7 @@ pub struct Pulled {
 pub async fn pull_device(
     library: &Library,
     device: &Device,
-    discovery: Option<&Discovery>,
+    discovery: &Discovery,
     them: &PairedDevice,
     repair: bool,
 ) -> kura_core::Result<Pulled> {
@@ -735,7 +794,7 @@ async fn pull_device_with(
     peers: &Peers,
     library: &Library,
     device: &Device,
-    discovery: Option<&Discovery>,
+    discovery: &Discovery,
     them: &PairedDevice,
     repair: bool,
 ) -> kura_core::Result<Pulled> {
@@ -893,7 +952,7 @@ async fn round(library: &Library, ctx: &Context, asked: bool) {
         if reached.contains(&them.fingerprint) || !asked && !status.due(them.fingerprint, crate::clock::now()) {
             continue;
         }
-        match pull_device_with(peers, library, device, discovery.as_ref(), them, false).await {
+        match pull_device_with(peers, library, device, discovery, them, false).await {
             Ok(pulled) => {
                 status.heard_name(them.fingerprint, pulled.tailscale_name);
                 report_pulled(status, &them.name, them.fingerprint, &pulled.report).await;
@@ -928,6 +987,9 @@ async fn pull_over_tailnet(
     blocked: &[Blocked],
     asked: bool,
 ) -> HashSet<Fingerprint> {
+    if !crate::reach::network_allowed() {
+        return HashSet::new();
+    }
     let device = &ctx.device;
     pull_over_tailnet_with(ctx, paired, blocked, asked, |route| pull_node(library, device, &ctx.peers, route)).await
 }
@@ -1087,11 +1149,30 @@ mod tests {
         kura_core::Limits { flush_pictures: false, ..kura_core::Limits::default() }
     }
 
+    #[cfg(unix)]
     async fn listen_as(dir: &std::path::Path, library: &Library) -> kura_core::Result<Syncing> {
+        listen_on(dir, library, ControlOn::default()).await
+    }
+
+    async fn listen_on(dir: &std::path::Path, library: &Library, on: ControlOn) -> kura_core::Result<Syncing> {
         let device = Arc::new(Device::open(dir).unwrap());
         let settings = kura_core::ConfigFile::at(dir.join("config.toml"));
         let local = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
-        listen(local, device, library.clone(), None, Link::real(settings), ControlOn::Socket).await
+        listen(local, device, library.clone(), Discovery::Off, Link::real(settings), on).await
+    }
+
+    #[tokio::test]
+    async fn a_control_answer_carries_the_id_of_its_request() {
+        use tower::ServiceExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let device = Arc::new(Device::open(tmp.path()).unwrap());
+        let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+        let app = control::router(Context::new(device, Link::real(settings), SyncStatus::default(), Discovery::Off));
+        let request =
+            Request::get("/sync/nowhere").header("kura-request", "77").body(axum::body::Body::empty()).unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.headers()["kura-request"], "77");
     }
 
     async fn answers(dir: &std::path::Path) -> bool {
@@ -1099,10 +1180,12 @@ mod tests {
         this.is_some()
     }
 
+    #[cfg(unix)]
     fn one_worker() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
     }
 
+    #[cfg(unix)]
     fn block_reads_of(file: &std::path::Path) -> tokio::sync::oneshot::Receiver<fs::File> {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
         let _ = fs::remove_file(file);
@@ -1120,6 +1203,7 @@ mod tests {
         started
     }
 
+    #[cfg(unix)]
     async fn free_while_reading<T>(
         started: tokio::sync::oneshot::Receiver<fs::File>,
         mut task: tokio::task::JoinHandle<T>,
@@ -1136,6 +1220,7 @@ mod tests {
         task.await.unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn checking_who_a_caller_is_doesnt_hold_up_the_runtime() {
         use tower::ServiceExt;
@@ -1145,7 +1230,7 @@ mod tests {
             let device = Arc::new(Device::open(&paths.device).unwrap());
             let library = Library::open(paths).await.unwrap();
             let settings = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
-            let ctx = Context::new(device.clone(), Link::real(settings), SyncStatus::default(), None);
+            let ctx = Context::new(device.clone(), Link::real(settings), SyncStatus::default(), Discovery::Off);
             let stranger = Caller {
                 fingerprint: Device::open(&tmp.path().join("other")).unwrap().key.fingerprint(),
                 address: "127.0.0.1:1".parse().unwrap(),
@@ -1160,6 +1245,7 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
     #[test]
     fn checking_the_server_it_connected_to_doesnt_hold_up_the_runtime() {
         one_worker().block_on(async {
@@ -1176,6 +1262,7 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_second_sync_on_one_device_folder_leaves_the_first_ones_control_socket_alone() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1193,6 +1280,7 @@ mod tests {
         assert!(!answers(&dir).await, "dropping the first removes its socket");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_socket_left_by_a_crashed_run_is_replaced() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1208,6 +1296,7 @@ mod tests {
         drop(syncing);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn dropping_sync_leaves_a_socket_that_someone_else_made_since() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1223,8 +1312,55 @@ mod tests {
         assert!(device::socket_path(&dir).exists(), "the first removed a socket that wasn't its own");
     }
 
-    struct Fixed(Tailnet);
+    #[tokio::test]
+    async fn a_second_sync_on_one_device_folder_leaves_the_first_ones_published_address_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open_with(paths, quick()).await.unwrap();
 
+        let first = listen_on(&dir, &library, ControlOn::Loopback).await.unwrap();
+        let published = fs::read_to_string(device::control_path(&dir)).unwrap();
+        assert_eq!(published, first.control.to_string());
+        assert!(listen_on(&dir, &library, ControlOn::Loopback).await.is_err(), "the folder's server is running");
+        assert_eq!(fs::read_to_string(device::control_path(&dir)).unwrap(), published);
+        assert!(answers(&dir).await);
+
+        drop(first);
+        assert!(!device::control_path(&dir).exists());
+        assert!(!answers(&dir).await);
+    }
+
+    #[tokio::test]
+    async fn an_address_left_by_a_crashed_run_is_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open_with(paths, quick()).await.unwrap();
+        Device::open(&dir).unwrap();
+        let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        fs::write(device::control_path(&dir), format!("tcp://gone@127.0.0.1:{gone}")).unwrap();
+        assert!(!answers(&dir).await);
+
+        let syncing = listen_on(&dir, &library, ControlOn::Loopback).await.unwrap();
+        assert!(answers(&dir).await);
+        drop(syncing);
+    }
+
+    #[tokio::test]
+    async fn dropping_sync_leaves_an_address_that_someone_else_published_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::under(tmp.path());
+        let dir = paths.device.clone();
+        let library = Library::open_with(paths, quick()).await.unwrap();
+        let first = listen_on(&dir, &library, ControlOn::Loopback).await.unwrap();
+
+        fs::write(device::control_path(&dir), "tcp://theirs@127.0.0.1:1").unwrap();
+        drop(first);
+        assert_eq!(fs::read_to_string(device::control_path(&dir)).unwrap(), "tcp://theirs@127.0.0.1:1");
+    }
+
+    struct Fixed(Tailnet);
     impl Tailscale for Fixed {
         fn status(&self) -> futures::future::BoxFuture<'_, Tailnet> {
             Box::pin(async { self.0.clone() })
@@ -1254,7 +1390,7 @@ mod tests {
     fn context_over(root: &std::path::Path, tailnet: Tailnet) -> Arc<Context> {
         let device = Arc::new(Device::open(&root.join("device")).unwrap());
         let link = Link::new(Fixed(tailnet), kura_core::ConfigFile::at(root.join("config.toml")));
-        Context::new(device, link, SyncStatus::default(), None)
+        Context::new(device, link, SyncStatus::default(), Discovery::Off)
     }
 
     fn fp(n: u8) -> Fingerprint {
@@ -1460,7 +1596,7 @@ mod tests {
 
     fn status_in(dir: &std::path::Path) -> (SyncStatus, Device) {
         let device = Device::open(dir).unwrap();
-        (SyncStatus::listening_on(SYNC_PORT, Some(device.synced.clone())), device)
+        (SyncStatus::listening_on(DEFAULT_BIND, Some(device.synced.clone())), device)
     }
 
     fn at(seconds: i64) -> Timestamp {

@@ -12,6 +12,7 @@ impl Kura {
     fn run(&self, args: &[&str]) -> String {
         let root = self.dir.path();
         let output = Command::new(env!("CARGO_BIN_EXE_kura"))
+            .env("KURA_LOOPBACK_ONLY", "1")
             .arg("--library")
             .arg(root.join("library"))
             .arg("--state")

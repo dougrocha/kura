@@ -1,0 +1,23 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+http add files/counter.gif
+wait
+click role:list_row name:counter
+wait
+expect role:image name:counter text:"GIF, playing"
+expect role:text name:"1 s, 320 × 200"
+expect role:list_row name:counter text:GIF
+click role:image name:counter
+expect role:image name:counter text:"GIF, paused"
+tick 800
+wait
+expect role:image name:counter text:"GIF, paused"
+
+click role:image name:counter
+expect role:image name:counter text:"GIF, playing"
+tick 1100
+wait
+expect role:image name:counter text:"GIF, playing"

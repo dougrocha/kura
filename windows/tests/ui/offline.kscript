@@ -1,0 +1,10 @@
+size 900 600
+theme dark
+wait
+expect role:group name:pictures text:"12 images"
+expect role:group name:Status text:"12 images"
+expect role:notice name:Notice text:"Can't reach Kura"
+expect role:list_row name:Wave
+click role:button name:"Try Again"
+wait
+expect role:notice name:Notice text:"Can't reach Kura"

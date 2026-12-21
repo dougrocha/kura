@@ -52,6 +52,7 @@ pub unsafe extern "C" fn kura_free(reply: *mut c_char) {
 }
 
 fn start(root: PathBuf) -> String {
+    kura_server::allow_network_unless_loopback_only();
     start_with(root, |args| args)
 }
 
@@ -67,6 +68,7 @@ fn start_with(root: PathBuf, adjust: impl FnOnce(ServeArgs) -> ServeArgs) -> Str
     let paths = LibraryPaths::under(root);
     let args = ServeArgs {
         bind: ([127, 0, 0, 1], 0).into(),
+        allow_host: Vec::new(),
         sync: true,
         sync_bind: std::env::var("KURA_SYNC_BIND")
             .ok()

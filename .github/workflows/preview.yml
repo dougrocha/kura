@@ -1,0 +1,115 @@
+name: Windows preview
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      ODIN: dev-2026-10
+      ODIN_SHA256: b6b2e426a8b6f147b74ec7e18bef8df27cf40fe16193159df7ca09a0cc0c2011
+      RUST: 1.100.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Find the veil commit
+        id: veil
+        run: |
+          sed -n 's/^VEIL_COMMIT :: "\([0-9a-f]\{40\}\)"$/commit=\1/p' windows/build.odin | tee -a "$GITHUB_OUTPUT" | grep .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: dougrocha/veil
+          ref: ${{ steps.veil.outputs.commit }}
+          path: veil
+          persist-credentials: false
+      - name: Install Odin
+        run: |
+          mkdir -p "$RUNNER_TEMP/odin"
+          cd "$RUNNER_TEMP/odin"
+          curl -sSfL --retry 3 -o odin.zip "https://github.com/odin-lang/Odin/releases/download/$ODIN/odin-windows-amd64-$ODIN.zip"
+          echo "$ODIN_SHA256 *odin.zip" | sha256sum -c
+          unzip -q odin.zip
+          cygpath -w "$PWD/dist" >> "$GITHUB_PATH"
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --no-self-update
+          rustup default "$RUST"
+      - name: Test the library and server
+        run: cargo test --workspace --locked
+      - name: Test the app
+        working-directory: windows
+        run: |
+          mkdir -p build
+          odin build build.odin -file -out:build/build_tool.exe
+          KURA_BIN="$(cygpath -w ../target/debug/kura.exe)" ./build/build_tool.exe test -veil:../veil
+      - name: Package
+        working-directory: windows
+        run: ./build/build_tool.exe package -veil:../veil "-build:$GITHUB_RUN_NUMBER" "-commit:$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: preview
+          path: |
+            windows/build/Kura-Setup-${{ github.run_number }}.exe
+            windows/build/Kura-Preview.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: preview
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          setup="Kura-Setup-$GITHUB_RUN_NUMBER.exe"
+          notes="The newest build of \`main\` for Windows: build $GITHUB_RUN_NUMBER, from $GITHUB_SHA."
+          test "$(jq -r .file Kura-Preview.json)" = "$setup"
+
+          existing="$(gh release list --limit 100 --json tagName --jq '.[].tagName')"
+          if ! grep -qx preview <<< "$existing"; then
+            gh release create preview --prerelease --target "$GITHUB_SHA" --title "Kura preview" --notes "$notes"
+          fi
+
+          files="$(gh release view preview --json assets --jq '.assets[].name')"
+          if grep -qx Kura-Preview.json <<< "$files"; then
+            live="$(gh release download preview --pattern Kura-Preview.json --output - | jq .build)"
+            if [ "$live" -ge "$GITHUB_RUN_NUMBER" ]; then
+              echo "Build $live is already out, so build $GITHUB_RUN_NUMBER stays unpublished."
+              exit 0
+            fi
+          fi
+
+          gh release upload preview "$setup" --clobber
+          cp "$setup" Kura-Setup.exe
+          gh release upload preview Kura-Setup.exe --clobber
+          gh release upload preview Kura-Preview.json --clobber
+          gh release edit preview --notes "$notes"
+
+          grep -E '^Kura-Setup-[0-9]+\.exe$' <<< "$files" | grep -vx "$setup" | while read -r old; do
+            gh release delete-asset preview "$old" --yes
+          done || true
+          gh api --silent --method PATCH "repos/$GH_REPO/git/refs/tags/preview" -f "sha=$GITHUB_SHA" -F force=true

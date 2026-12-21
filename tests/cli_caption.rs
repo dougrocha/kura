@@ -6,6 +6,7 @@ fn setting_a_caption_prints_what_the_verify_kura_search_recipe_expects() {
     let root = dir.path();
     let run = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_kura"))
+            .env("KURA_LOOPBACK_ONLY", "1")
             .arg("--library")
             .arg(root.join("library"))
             .arg("--state")

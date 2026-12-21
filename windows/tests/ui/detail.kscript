@@ -1,0 +1,34 @@
+size 1080 720
+theme dark
+wait
+click role:list_row name:"Ripples"
+wait
+expect role:image name:"Ripples"
+expect role:button name:"Name" text:"Ripples"
+expect role:text name:"JPEG, 640 × 480"
+expect role:pill name:"abstract"
+expect role:pill name:"Scan for Text"
+
+click role:list_row name:"This is fine"
+wait
+expect role:text name:"PNG, 1200 × 240"
+expect role:pill name:"Show Text"
+
+click role:list_row name:"Portrait de Zoë"
+wait
+expect role:text name:"JPEG, 300 × 600"
+
+click role:list_row name:"Checkerboard"
+wait
+expect role:text name:"PNG, 256 × 256"
+
+click role:list_row name:"Tiny red square"
+wait
+expect role:text name:"PNG, 16 × 16"
+
+click role:list_row name:"Bouncing ball"
+wait
+hover role:pill name:"Copy"
+tick 700
+wait
+expect role:tooltip name:"Copy the image"

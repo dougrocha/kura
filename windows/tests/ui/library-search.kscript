@@ -1,0 +1,73 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+expect role:group name:Status text:"12 images"
+expect role:list_row name:"Wave" selected:yes
+expect role:list name:Library focused:yes
+
+type /
+wait
+expect role:text_field name:Search focused:yes text:""
+type sticker
+wait
+expect role:text_field name:Search text:sticker
+expect role:group name:Status text:"2 of 12"
+expect role:list_row count:2
+key Escape
+wait
+expect role:group name:Status text:"12 images"
+expect role:text_field name:Search focused:yes
+key Escape
+wait
+expect role:list name:Library focused:yes
+
+key Ctrl+F
+wait
+expect role:text_field name:Search focused:yes
+type grass
+wait
+expect role:list_row name:"Bouncing ball" text~"ball bouncing on grass"
+
+key Ctrl+F
+type reaction
+wait
+expect role:group name:Status text:"2 of 12"
+click role:list_row name:"This is fine"
+wait
+expect role:list_row name:"This is fine" selected:yes
+click role:text_field name:Search
+key Up
+wait
+expect role:list_row name:"This is fine" selected:yes
+key Ctrl+F
+type ""
+key Enter
+wait
+expect-clipboard "Monday again.jpg"
+expect role:list_row count:0
+command show_main_window
+wait
+expect role:notice text:"Copied Monday again"
+tick 2000
+wait
+expect role:list_row name:"Monday again" selected:yes
+key Down
+wait
+expect role:list_row name:"This is fine" selected:yes
+expect role:list name:Library focused:yes
+
+type /
+wait
+expect role:text_field name:Search focused:yes text:reaction
+type "zebra crossing"
+wait
+expect role:group name:Status text:"0 of 12"
+expect role:list_row count:0
+expect role:group name:"No Results for “zebra crossing”"
+expect role:group name:"No Image Selected"
+click role:button name:Clear
+wait
+expect role:group name:Status text:"12 images"
+expect role:text_field name:Search focused:yes text:""

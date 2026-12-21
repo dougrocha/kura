@@ -1,0 +1,12 @@
+{
+  "name": "Desk PC",
+  "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "short": "AAAA-AAAA",
+  "port": 7879,
+  "tailscale": {
+    "enabled": true,
+    "login": "alex@example.com",
+    "address": "desk-pc.tail1234.ts.net",
+    "off": null
+  }
+}

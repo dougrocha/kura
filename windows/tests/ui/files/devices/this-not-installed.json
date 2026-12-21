@@ -1,0 +1,12 @@
+{
+  "name": "Desk PC",
+  "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "short": "AAAA-AAAA",
+  "port": 7879,
+  "tailscale": {
+    "enabled": true,
+    "login": null,
+    "address": null,
+    "off": "Tailscale isn't installed"
+  }
+}

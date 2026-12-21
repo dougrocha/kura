@@ -1,0 +1,82 @@
+size 760 560
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:"This is fine"
+wait
+click role:pill name:"Show Text"
+wait
+expect role:popover name:"Text"
+expect role:text_field name:"Text" text:"THIS IS FINE"
+expect role:button name:"Scan Again"
+click role:button name:"Copy"
+wait
+expect role:popover count:0
+expect-clipboard "THIS IS FINE"
+
+click role:pill name:"Show Text"
+wait
+click role:button name:"Edit…"
+wait
+expect role:popover count:0
+expect role:dialog name:"Text in “This is fine”"
+expect role:text_field name:"Text" text:"THIS IS FINE" focused:yes
+key Enter
+type A dog drinks coffee while the room burns.
+key Escape
+wait
+expect role:dialog count:0
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text:"THIS IS FINE"
+key Escape
+wait
+expect role:popover count:0
+
+command edit_caption
+wait
+key Ctrl+A
+type A dog drinks coffee while the room burns.
+click role:button name:"Save"
+wait
+expect role:dialog count:0
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text:"A dog drinks coffee while the room burns."
+expect role:button name:"Replace with Scan…"
+key Escape
+wait
+click role:text_field name:"Search"
+type coffee
+wait
+expect role:list_row count:1
+expect role:list_row name:"This is fine"
+key Escape
+key Ctrl+A
+wait
+click role:text_field name:"Search"
+key Ctrl+A
+key Delete
+wait
+
+command edit_caption
+wait
+key Ctrl+A
+key Delete
+key Ctrl+Enter
+wait
+expect role:dialog count:0
+expect role:pill name:"Show Text" count:0
+expect role:pill name:"Scan for Text"
+right-click role:pill name:"Scan for Text"
+wait
+expect role:menu_item name:"Add Text…"
+click role:menu_item name:"Add Text…"
+wait
+expect role:text_field name:"Text" text:"" focused:yes
+type A small dog in a hat
+key Ctrl+Enter
+wait
+expect role:dialog count:0
+expect role:pill name:"Show Text"

@@ -71,12 +71,33 @@ app: bundle
     open -n {{ if env == "dev" { "--env KURA_LIBRARY='" + dev_library + "' --env KURA_CONFIG='" + dev_library / "config.toml" + "' " } else { "" } }}mac/build/Kura.app
 
 # Install Kura.app into /Applications (your real library, like any app)
+[macos]
 install: bundle
     rm -rf /Applications/.Kura.app.new
     cp -R mac/build/Kura.app /Applications/.Kura.app.new
     rm -rf /Applications/Kura.app
     mv /Applications/.Kura.app.new /Applications/Kura.app
     @echo "Installed /Applications/Kura.app"
+
+# Install the Windows app for your account, with a Start menu entry (your real library, like any app)
+[windows]
+install:
+    cd windows && odin run build.odin -file -- install
+
+# Remove the installed Windows app; your images and settings stay
+[windows]
+uninstall:
+    cd windows && odin run build.odin -file -- uninstall
+
+# Build windows/build/release: the Windows app, its server and its uninstaller
+[windows]
+release:
+    cd windows && odin run build.odin -file -- release
+
+# Build windows/build/Kura-Setup.exe, which installs that release on any PC
+[windows]
+package:
+    cd windows && odin run build.odin -file -- package
 
 # Open the Mac app in Xcode (set KURA_BIN in the scheme's environment, or run `just bundle`)
 xcode:

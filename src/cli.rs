@@ -125,17 +125,14 @@ pub enum SyncAction {
     },
     /// Pair this device with another one, so the two can sync.
     ///
-    /// On the device to pair with, run `kura sync pair` to show a QR code and a
-    /// 6-digit code; it needs `kura serve --sync` running there. Scan the QR code
-    /// with Kura on your iPhone (Settings › Devices › Add Device), or run
-    /// `kura sync pair <its address>` here and type the code. Each code works
-    /// once, for two minutes and three tries.
+    /// On the other device, run `kura sync pair` to show a QR code and a pairing
+    /// link; it needs `kura serve --sync` running there. Scan the QR code with
+    /// Kura on your iPhone (Settings › Pair), or run `kura sync pair '<the link>'`
+    /// here. Both work until you stop the command that shows them. Your own
+    /// devices on Tailscale need no link, only their name or address.
     Pair {
-        /// The other device's name, as `kura sync devices` shows it nearby, or its address. Leave it out to show a code on this device.
-        address: Option<String>,
-        /// The code the other device shows, instead of typing it when asked
-        #[arg(long, requires = "address")]
-        code: Option<String>,
+        /// The other device's pairing link, or its Tailscale name or address. Leave it out to show this device's link.
+        device: Option<String>,
     },
     /// Show this device and the devices it's paired with
     Devices,

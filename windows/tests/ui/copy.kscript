@@ -1,0 +1,111 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+expect role:list name:Library focused:yes
+
+click role:list_row name:Ripples
+wait
+key Ctrl+C
+tick 100
+expect-clipboard Ripples.jpg
+expect role:notice text:"Copied Ripples"
+expect role:pill name:Copied
+expect role:list_row name:Ripples
+tick 1400
+expect role:pill name:Copied count:0
+expect role:pill name:Copy
+tick 700
+expect role:notice count:0
+
+clipboard ""
+click role:list_row name:"Portrait de Zoë"
+wait
+click role:pill name:Copy
+tick 200
+expect-clipboard "Portrait de Zoë.jpg"
+expect role:pill name:Copied
+expect role:list_row name:"Portrait de Zoë"
+
+clipboard ""
+click role:list_row name:Checkerboard
+wait
+click role:button name:Menu
+wait
+click role:menu_item name:Image
+wait
+click role:menu_item name:Copy
+wait
+expect-clipboard Checkerboard.png
+expect role:list_row name:Checkerboard
+
+double-click role:list_row name:"Bouncing ball"
+wait
+expect-clipboard "Bouncing ball.gif"
+expect role:list count:0
+command show_main_window
+wait
+expect role:list_row name:"Bouncing ball" selected:yes
+
+click role:list_row name:"Tiny red square"
+key Enter
+wait
+expect-clipboard "Tiny red square.png"
+expect role:list count:0
+command show_main_window
+wait
+
+key /
+type wave
+key Enter
+wait
+expect-clipboard Wave.webp
+expect role:list count:0
+command show_main_window
+wait
+key Ctrl+A
+key Backspace
+wait
+
+command open_settings
+wait
+click role:toggle name:"Hide After Copying"
+wait
+key Escape
+wait
+double-click role:list_row name:"This is fine"
+wait
+expect-clipboard "This is fine.png"
+expect role:list_row name:"This is fine" selected:yes
+click role:list_row name:"Tiny red square"
+key Enter
+wait
+expect-clipboard "Tiny red square.png"
+expect role:list_row name:"Tiny red square" selected:yes
+
+key /
+type monday
+key Ctrl+A
+key Ctrl+C
+wait
+expect-clipboard monday
+expect role:pill name:Copied count:0
+key Escape
+wait
+
+clipboard "hills at dusk"
+key /
+key Ctrl+A
+key Ctrl+V
+wait
+expect role:text_field name:Search text:"hills at dusk"
+key Escape
+wait
+clipboard ""
+click role:list_row name:"Sunset over the hills"
+key /
+key Ctrl+C
+wait
+expect-clipboard "Sunset over the hills.png"
+expect role:list_row name:"Sunset over the hills" selected:yes

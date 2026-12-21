@@ -1,0 +1,59 @@
+size 1080 720
+theme dark
+answer device ../ui/files/devices/this.json
+answer devices ../ui/files/devices/rows.json
+answer pairing ../ui/files/devices/pairing.json
+wait
+command open_settings
+wait
+click role:list_row name:Devices
+leave
+wait
+shot devices-dark
+theme light
+wait
+shot devices-light
+theme dark
+wait
+
+click role:list_row name:"Den PC"
+leave
+wait
+shot device-failed-dark
+theme light
+wait
+shot device-failed-light
+theme dark
+wait
+key Escape
+wait
+
+click role:button name:Pair
+leave
+wait
+shot pairing-dark
+theme light
+wait
+shot pairing-light
+theme dark
+wait
+click role:button name:"Set Up Manually"
+leave
+wait
+shot pairing-manual-dark
+key Escape
+wait
+key Escape
+wait
+
+answer devices ../ui/files/devices/rows-few.json
+tick 5000
+wait
+click role:button name:Pair
+wait
+answer devices ../ui/files/devices/rows-joined.json
+tick 2000
+wait
+leave
+wait
+shot pairing-paired-dark

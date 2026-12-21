@@ -6,7 +6,7 @@ use kura_core::{ConfigFile, Error, ImageFilter, ImageName, Library, LibraryPaths
 use kura_server::{
     HttpPeer,
     device::{Device, Fingerprint, PairedDevice, Removed},
-    pair::{Code, open_window, pair_with},
+    pair::{BadLink, Invite, OpenLink, open_link, pair_by_link},
     sync::{ControlAddress, ControlOn, SyncEvent, Syncing, start},
     tailnet::{Link, Node as TsNode, NodeId, Tailnet, Tailscale, UserId},
 };
@@ -62,9 +62,9 @@ impl Node {
             local,
             device.clone(),
             lib.clone(),
-            None,
+            kura_server::discover::Discovery::Off,
             link,
-            kura_server::sync::ControlOn::Socket,
+            kura_server::sync::ControlOn::default(),
         )
         .await
         .unwrap();
@@ -81,7 +81,7 @@ impl Node {
     }
 
     fn trust(&self, other: &Node) {
-        self.device.pair_by_code(record(other.fingerprint(), Some(other.address.clone()))).unwrap();
+        self.device.pair(record(other.fingerprint(), Some(other.address.clone()))).unwrap();
     }
 
     fn to(&self, other: &Node) -> HttpPeer {
@@ -92,9 +92,17 @@ impl Node {
         HttpPeer::connect(address, &self.device).unwrap()
     }
 
-    async fn window(&self) -> Code {
-        open_window(&self.device.dir).await.unwrap().code.parse().unwrap()
+    async fn open_link(&self) -> OpenLink {
+        open_link(&self.device.dir).await.unwrap()
     }
+
+    fn port(&self) -> u16 {
+        self.address.parse::<std::net::SocketAddr>().unwrap().port()
+    }
+}
+
+fn read(link: &str) -> Invite {
+    Invite::read(link).unwrap().unwrap()
 }
 
 fn record(fingerprint: Fingerprint, address: Option<String>) -> PairedDevice {
@@ -150,7 +158,7 @@ async fn a_stolen_certificate_without_its_key_is_refused() {
     let mac = Node::start(&tmp.path().join("mac")).await;
     let server = device(tmp.path(), "server");
     let thief = device(tmp.path(), "thief");
-    mac.device.pair_by_code(record(server.key.fingerprint(), None)).unwrap();
+    mac.device.pair(record(server.key.fingerprint(), None)).unwrap();
 
     assert!(hello(&mac.address, cert(&server), private_key(&server)).await.starts_with("HTTP/1.1 200"));
     assert!(hello(&mac.address, cert(&thief), private_key(&thief)).await.starts_with("HTTP/1.1 403"));
@@ -159,14 +167,14 @@ async fn a_stolen_certificate_without_its_key_is_refused() {
 }
 
 #[tokio::test]
-async fn pairing_with_the_code_lets_both_devices_sync_and_pairing_again_lifts_a_removal() {
+async fn pairing_by_link_lets_both_devices_sync_and_pairing_again_lifts_a_removal() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
     let server = Node::start(&tmp.path().join("server")).await;
     let _ = mac.lib.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
 
-    let port = server.address.parse::<std::net::SocketAddr>().unwrap().port();
-    let them = pair_with(&mac.address, &server.device, mac.window().await, Some(port)).await.unwrap();
+    let shown = mac.open_link().await;
+    let them = pair_by_link(&read(&shown.link), &server.device, server.port()).await.unwrap();
     assert_eq!(them.fingerprint, mac.fingerprint());
     let kept = mac.device.paired.find(&server.fingerprint().to_string()[..8]).unwrap().unwrap();
     assert_eq!(kept.address.as_deref(), Some(server.address.as_str()));
@@ -178,26 +186,72 @@ async fn pairing_with_the_code_lets_both_devices_sync_and_pairing_again_lifts_a_
     assert_eq!(server.device.remove(mac.fingerprint(), None, "mac").unwrap(), Removed::WasPaired);
     assert!(!server.device.paired.trusts(mac.fingerprint()).unwrap());
     assert_eq!(server.device.blocked.list().unwrap().len(), 1);
-    pair_with(&mac.address, &server.device, mac.window().await, None).await.unwrap();
+    pair_by_link(&read(&shown.link), &server.device, server.port()).await.unwrap();
     assert!(server.device.blocked.list().unwrap().is_empty());
     assert!(server.device.paired.trusts(mac.fingerprint()).unwrap());
 }
 
 #[tokio::test]
-async fn wrong_codes_fail_and_the_third_closes_the_window() {
+async fn a_link_works_for_several_devices_and_stops_once_whoever_shows_it_hangs_up() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = Node::start(&tmp.path().join("mac")).await;
-    let server = device(tmp.path(), "server");
-    let code = mac.window().await;
-    let wrong = if code.to_string() == "000 000" { "111111" } else { "000000" }.parse().unwrap();
+    let [phone, tablet, late] = ["phone", "tablet", "late"].map(|name| device(tmp.path(), name));
+    let shown = mac.open_link().await;
+    let invite = read(&shown.link);
+    let _ = pair_by_link(&invite, &phone, 1).await.unwrap();
+    let _ = pair_by_link(&invite, &tablet, 1).await.unwrap();
 
-    for _ in 0..3 {
-        let err = pair_with(&mac.address, &server, wrong, None).await.unwrap_err();
-        assert!(matches!(err, Error::Refused { .. }), "{err:?}");
-    }
-    let err = pair_with(&mac.address, &server, code, None).await.unwrap_err();
+    drop(shown);
+    let refused = loop {
+        match pair_by_link(&invite, &late, 1).await {
+            Ok(_) => tokio::task::yield_now().await,
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(refused, Error::Refused { .. }), "{refused:?}");
+    assert!(mac.device.paired.trusts(phone.key.fingerprint()).unwrap());
+    assert!(mac.device.paired.trusts(tablet.key.fingerprint()).unwrap());
+}
+
+#[tokio::test]
+async fn a_device_in_the_middle_never_hears_the_secret_and_a_guessed_one_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let middle = Node::start(&tmp.path().join("middle")).await;
+    let phone = device(tmp.path(), "phone");
+    let shown = mac.open_link().await;
+
+    let diverted = shown.link.replace(&mac.address, &middle.address);
+    let err = pair_by_link(&read(&diverted), &phone, 1).await.unwrap_err();
+    assert!(matches!(err, Error::Unreachable(_)), "{err:?}");
+    assert!(middle.device.paired.list().unwrap().is_empty());
+
+    let both = diverted.replace("&key", &format!("&address={}&key", mac.address));
+    assert_eq!(pair_by_link(&read(&both), &phone, 1).await.unwrap().fingerprint, mac.fingerprint());
+
+    let guesser = device(tmp.path(), "guesser");
+    let guessed = format!("{}{}", &shown.link[..shown.link.len() - 20], "A".repeat(20));
+    let err = pair_by_link(&read(&guessed), &guesser, 1).await.unwrap_err();
     assert!(matches!(err, Error::Refused { .. }), "{err:?}");
-    assert!(mac.device.paired.list().unwrap().is_empty() && server.paired.list().unwrap().is_empty());
+    assert!(!mac.device.paired.trusts(guesser.key.fingerprint()).unwrap());
+    assert!(guesser.paired.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_device_refuses_its_own_link_and_an_old_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let shown = mac.open_link().await;
+    let err = pair_by_link(&read(&shown.link), &mac.device, mac.port()).await.unwrap_err();
+    assert_eq!(err.code(), "invalid_input");
+    assert!(mac.device.paired.list().unwrap().is_empty());
+
+    let old = "kura://pair?address=127.0.0.1:1&code=007406";
+    assert_eq!(Invite::read(old).unwrap().unwrap_err(), BadLink::OlderKura);
+    let body = serde_json::json!({ "address": old });
+    let answer = control(&mac._syncing.control, reqwest::Method::POST, "/sync/pair").json(&body).send().await.unwrap();
+    let answer: serde_json::Value = answer.json().await.unwrap();
+    assert_eq!(answer["code"], "old_link", "{answer}");
 }
 
 #[tokio::test]
@@ -294,19 +348,38 @@ async fn sync_now_over_the_control_socket_answers_after_the_round() {
     let (paths, link) = Node::open(&tmp.path().join("server"));
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
-    let server = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Socket).await.unwrap();
+    let server = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::default()).await.unwrap();
     let theirs = server.device().key.fingerprint();
-    server.device().pair_by_code(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
-    mac.device.pair_by_code(record(theirs, Some(server.address.to_string()))).unwrap();
+    server.device().pair(record(mac.fingerprint(), Some(mac.address.clone()))).unwrap();
+    mac.device.pair(record(theirs, Some(server.address.to_string()))).unwrap();
 
-    let ControlAddress::Socket(socket) = &server.control else { panic!("{}", server.control) };
-    let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
-    let response = client.post("http://kura/sync/now").send().await.unwrap();
+    let response = control(&server.control, reqwest::Method::POST, "/sync/now").send().await.unwrap();
     assert_eq!(response.status(), 200);
     let body: serde_json::Value = response.json().await.unwrap();
     let [one] = body["paired"].as_array().unwrap().as_slice() else { panic!("{body}") };
     assert_eq!(one["fingerprint"], mac.fingerprint().to_string());
     assert!(one["last_synced"].is_string() && one["last_error"].is_null(), "{one}");
+}
+
+#[tokio::test]
+async fn a_missing_picture_doesnt_stop_a_device_from_pulling_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = Node::start(&tmp.path().join("mac")).await;
+    let server = Node::start(&tmp.path().join("server")).await;
+    mac.trust(&server);
+    server.trust(&mac);
+    let add = async |seed, name| {
+        mac.lib.add(Source::bytes(png(seed), None), ImageName::parse(name).unwrap(), &[], None).await.unwrap()
+    };
+    let lost = add(1, "lost").await.into_image();
+    let _ = add(2, "kept").await;
+    std::fs::remove_file(mac.lib.path_of(&lost)).unwrap();
+
+    server.lib.pull_from(&server.to(&mac)).await.unwrap();
+    assert_eq!(names(&server.lib).await, [("kept".to_owned(), vec![])]);
+    let _ = add(1, "lost").await;
+    server.lib.pull_from(&server.to(&mac)).await.unwrap();
+    assert_eq!(names(&server.lib).await, names(&mac.lib).await);
 }
 
 #[tokio::test]
@@ -316,7 +389,7 @@ async fn the_control_routes_on_loopback_answer_only_with_the_token() {
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
     let phone = start(lib, &paths.device, local, Duration::from_secs(3600), link, ControlOn::Loopback).await.unwrap();
-    let ControlAddress::Loopback { token, port } = &phone.control else { panic!("{}", phone.control) };
+    let (token, port) = loopback(&phone.control);
     let at = format!("127.0.0.1:{port}");
     assert!(!paths.device.join("sync.sock").exists());
 
@@ -343,23 +416,14 @@ async fn edits_made_on_a_device_with_loopback_control_reach_the_mac_and_come_bac
     let phone = start(phone_lib.clone(), &paths.device, local, Duration::from_secs(3600), link, ControlOn::Loopback)
         .await
         .unwrap();
-    let ControlAddress::Loopback { token, port } = &phone.control else { panic!("{}", phone.control) };
+    let (token, port) = loopback(&phone.control);
     let at = format!("127.0.0.1:{port}");
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let control =
         |method: reqwest::Method, path: &str| http.request(method, format!("http://{at}{path}")).bearer_auth(token);
 
-    let opened: serde_json::Value =
-        control(reqwest::Method::POST, "/sync/pairing").send().await.unwrap().json().await.unwrap();
-    let mac_port = mac.address.parse::<std::net::SocketAddr>().unwrap().port();
-    pair_with(
-        &phone.address.to_string(),
-        &mac.device,
-        opened["code"].as_str().unwrap().parse().unwrap(),
-        Some(mac_port),
-    )
-    .await
-    .unwrap();
+    let shown = open_link(&paths.device).await.unwrap();
+    pair_by_link(&read(&shown.link), &mac.device, mac.port()).await.unwrap();
 
     let tag = |t: &str| Tag::parse(t).unwrap();
     let hash = phone_lib
@@ -410,14 +474,14 @@ async fn start_syncing(root: &Path, every: Duration) -> (Library, Syncing) {
 async fn start_syncing_over(paths: LibraryPaths, link: Link, every: Duration) -> (Library, Syncing) {
     let lib = Library::open_with(paths.clone(), quick()).await.unwrap();
     let local = "127.0.0.1:0".parse().unwrap();
-    let syncing = start(lib.clone(), &paths.device, local, every, link, ControlOn::Socket).await.unwrap();
+    let syncing = start(lib.clone(), &paths.device, local, every, link, ControlOn::default()).await.unwrap();
     (lib, syncing)
 }
 
 fn pair_both_ways(one: &Syncing, other: &Syncing) {
     let (one_fingerprint, other_fingerprint) = (one.device().key.fingerprint(), other.device().key.fingerprint());
-    one.device().pair_by_code(record(other_fingerprint, Some(other.address.to_string()))).unwrap();
-    other.device().pair_by_code(record(one_fingerprint, Some(one.address.to_string()))).unwrap();
+    one.device().pair(record(other_fingerprint, Some(other.address.to_string()))).unwrap();
+    other.device().pair(record(one_fingerprint, Some(one.address.to_string()))).unwrap();
 }
 
 async fn next_synced(syncing: &mut Syncing) -> (u64, u64) {
@@ -484,15 +548,14 @@ async fn applying_pulled_edits_is_not_a_local_edit_so_it_pokes_nobody_back() {
 }
 
 #[tokio::test]
-async fn pairing_with_an_address_nobody_answers_at_says_unreachable_so_the_phone_tries_the_next_one() {
+async fn pairing_with_an_address_nobody_answers_at_says_unreachable() {
     let tmp = tempfile::tempdir().unwrap();
     let (_lib, phone) = start_syncing(&tmp.path().join("phone"), Duration::from_secs(3600)).await;
-    let ControlAddress::Socket(socket) = &phone.control else { panic!("{}", phone.control) };
-    let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
     let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
 
-    let body = serde_json::json!({ "address": nobody, "code": "123456" });
-    let response = client.post("http://kura/sync/pair").json(&body).send().await.unwrap();
+    let link = format!("kura://pair?address={nobody}&key={}", "A".repeat(64));
+    let body = serde_json::json!({ "address": link });
+    let response = control(&phone.control, reqwest::Method::POST, "/sync/pair").json(&body).send().await.unwrap();
     let status = response.status();
     let answer: serde_json::Value = response.json().await.unwrap();
     assert_eq!((status.as_u16(), answer["code"].as_str()), (502, Some("unreachable")), "{answer}");
@@ -544,12 +607,36 @@ fn problems(syncing: &Syncing) -> Vec<Option<kura_core::Problem>> {
 }
 
 async fn pair_over_control(phone: &Syncing, mac: &Syncing) {
-    let ControlAddress::Socket(socket) = &phone.control else { panic!("{}", phone.control) };
-    let client = reqwest::Client::builder().unix_socket(socket.as_path()).no_proxy().build().unwrap();
-    let code = open_window(&mac.device().dir).await.unwrap().code;
-    let body = serde_json::json!({ "address": mac.address.to_string(), "code": code });
-    let response = client.post("http://kura/sync/pair").json(&body).send().await.unwrap();
+    let shown = open_link(&mac.device().dir).await.unwrap();
+    let body = serde_json::json!({ "address": shown.link });
+    let response = control(&phone.control, reqwest::Method::POST, "/sync/pair").json(&body).send().await.unwrap();
     assert_eq!(response.status(), 200);
+}
+
+fn control(address: &ControlAddress, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+    match address {
+        #[cfg(unix)]
+        ControlAddress::Socket(socket) => reqwest::Client::builder()
+            .unix_socket(socket.as_path())
+            .no_proxy()
+            .build()
+            .unwrap()
+            .request(method, format!("http://kura{path}")),
+        ControlAddress::Loopback { token, port } => reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .request(method, format!("http://127.0.0.1:{port}{path}"))
+            .bearer_auth(token),
+    }
+}
+
+fn loopback(address: &ControlAddress) -> (&str, u16) {
+    match address {
+        ControlAddress::Loopback { token, port } => (token, *port),
+        #[cfg(unix)]
+        ControlAddress::Socket(_) => panic!("{address}"),
+    }
 }
 
 async fn until_recovered(syncing: &mut Syncing) {

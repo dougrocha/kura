@@ -1,0 +1,29 @@
+size 1080 720
+theme dark
+wait
+shot library-dark
+theme light
+wait
+shot library-light
+theme dark
+wait
+scale 1.5
+wait
+shot library-150
+scale 1
+wait
+
+click role:list_row name:"This is fine"
+leave
+wait
+shot details-dark
+theme light
+wait
+shot details-light
+theme dark
+wait
+
+click role:text_field name:Search
+type zzzz
+wait
+shot no-matches

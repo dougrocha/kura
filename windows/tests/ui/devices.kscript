@@ -1,0 +1,109 @@
+size 1080 720
+theme dark
+wait
+expect role:group name:Status text:"12 images"
+peer add files/blue-bands.png
+command open_settings
+wait
+click role:list_row name:Devices
+wait
+expect role:group name:"No devices yet"
+expect role:group name:"Tailscale isn't installed"
+
+click role:button name:Pair
+wait
+expect role:image name:"Pairing QR code"
+peer pair
+tick 2000
+wait
+expect role:text name~"Paired with "
+expect role:image name:"Pairing QR code"
+key Enter
+wait
+expect role:dialog name:"Pair a Device" count:0
+expect role:button name:Details count:1
+command sync_now
+images 13
+wait
+expect role:group name:Status text:"13 images"
+peer images 13
+command sync_now
+wait
+expect role:list_row text:"Synced just now"
+
+peer remove
+command sync_now
+wait
+expect role:list_row text:"Unpaired. Pair again to sync."
+click role:button name:Details
+wait
+click role:button name:"Remove…"
+wait
+key Enter
+wait
+expect role:text name:Status text:"Unpaired. Pair again to sync."
+click role:button name:"Remove…"
+wait
+click role:button name:Remove
+wait
+expect role:button name:Details count:0
+expect role:group name:"No devices yet"
+key Escape
+wait
+expect role:dialog count:0
+
+peer link
+wait
+expect role:dialog name:"Pair with This Device?"
+expect role:text name:Address text~127.0.0.1
+expect role:button name:"Not Now" focused:yes
+key Enter
+wait
+expect role:dialog count:0
+command open_settings
+wait
+expect role:group name:"No devices yet"
+key Escape
+wait
+
+peer link closed
+wait
+click role:button name:Pair
+wait
+expect role:dialog name:"That Link Is Closed"
+key Enter
+wait
+expect role:dialog count:0
+
+peer add files/green-bands.png
+peer link
+wait
+click role:button name:Pair
+wait
+expect role:dialog count:0
+expect role:notice name:Notice text~"Paired with "
+command sync_now
+images 14
+wait
+expect role:group name:Status text:"14 images"
+tick 5000
+wait
+expect role:notice count:0
+
+command open_settings
+wait
+expect role:list_row text:"Synced just now"
+peer stop
+command sync_now
+wait
+expect role:list_row text:"Offline, synced just now"
+click role:button name:Details
+wait
+click role:button name:"Remove…"
+wait
+click role:button name:Remove
+wait
+expect role:group name:"No devices yet"
+key Escape
+wait
+expect role:dialog count:0

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::model::{ImageName, ImageRef};
+use crate::model::{ImageHash, ImageName, ImageRef};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -41,8 +41,8 @@ pub enum Error {
     #[error("sync failed: {0}")]
     Unreachable(String),
 
-    /// The other device answered a sync request with a refusal, such as a wrong
-    /// pairing code. `message` is its own text for a person.
+    /// The other device answered a sync request with a refusal, such as a
+    /// pairing link that was closed. `message` is its own text for a person.
     #[error("{message}")]
     Refused { message: String },
 
@@ -197,6 +197,13 @@ impl std::error::Error for Internal {
 
 pub fn internal(context: &'static str, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
     Error::Internal(Internal { context, source: source.into() })
+}
+
+pub(crate) fn unless_gone(hash: &ImageHash, context: &'static str, e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => Error::NotFound(hash.into()),
+        _ => internal(context, e),
+    }
 }
 
 pub(crate) trait ResultExt<T> {

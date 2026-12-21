@@ -1,0 +1,31 @@
+{
+  "paired": [
+    {
+      "name": "Alexandra and Christopher's Shared Family Laptop in the Kitchen",
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+      "short": "2222-2222",
+      "address": "192.168.1.20:7879",
+      "tailscale_name": "alexandra-and-christophers-shared-family-laptop.tail1234567890.ts.net",
+      "last_synced": "2025-12-31T23:48:00Z",
+      "last_error": null,
+      "problem": null,
+      "trust": [
+        "paired",
+        "tailnet"
+      ]
+    },
+    {
+      "name": "Studio Mac",
+      "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "short": "3333-3333",
+      "address": "192.168.1.30:7879",
+      "tailscale_name": null,
+      "last_synced": "2025-12-29T00:00:00Z",
+      "last_error": "can't reach it",
+      "problem": "offline",
+      "trust": [
+        "paired"
+      ]
+    }
+  ]
+}

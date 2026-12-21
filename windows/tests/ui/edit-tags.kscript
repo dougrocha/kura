@@ -1,0 +1,83 @@
+size 760 560
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:"Ripples"
+wait
+click role:pill name:"Add Tag"
+wait
+expect role:text_field name:"Tag" focused:yes
+expect role:menu name:"Tags"
+expect role:menu_item count:5
+expect role:menu_item name:"animated"
+expect role:menu_item name:"abstract" count:0
+type re
+wait
+expect role:menu_item count:2
+expect role:menu_item name:"reaction"
+key Down
+wait
+expect role:menu_item name:"reaction" selected:yes
+key Enter
+wait
+expect role:pill name:"reaction"
+expect role:text_field name:"Tag" text:"" focused:yes
+expect role:menu_item name:"reaction" count:0
+
+type Board games
+key Enter
+wait
+expect role:pill name:"Board games"
+type "one, two"
+key Enter
+wait
+expect role:text name:"A tag can't contain a comma or a line break."
+expect role:text_field name:"Tag" text:"one, two" focused:yes
+key Backspace
+wait
+expect role:text name:"A tag can't contain a comma or a line break." count:0
+key Escape
+wait
+expect role:text_field name:"Tag" count:0
+expect role:pill name:"Add Tag"
+expect role:menu count:0
+
+click role:pill name:"Add Tag"
+wait
+click role:menu_item name:"sticker"
+wait
+expect role:pill name:"sticker"
+expect role:text_field name:"Tag" focused:yes
+key Enter
+wait
+expect role:text_field name:"Tag" count:0
+
+command add_tag
+wait
+expect role:text_field name:"Tag" focused:yes
+type rings
+click role:text_field name:"Search"
+wait
+expect role:pill name:"rings"
+expect role:text_field name:"Tag" count:0
+type rings
+wait
+expect role:list_row count:1
+expect role:list_row name:"Ripples"
+key Escape
+wait
+
+click role:list_row name:"Portrait de Zoë"
+wait
+command add_tag
+wait
+expect role:menu_item name:"rings" count:0
+type rin
+wait
+expect role:menu_item name:"rings"
+click role:list_row name:"Ripples"
+wait
+click role:list_row name:"Portrait de Zoë"
+wait
+expect role:pill name:"rin"

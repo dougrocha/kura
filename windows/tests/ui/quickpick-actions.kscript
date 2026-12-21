@@ -1,0 +1,108 @@
+theme dark
+wait
+command quick_pick
+window quick_pick
+wait
+key Right
+key Right
+key Enter
+wait
+expect role:dialog count:0
+expect-clipboard "Bouncing ball.gif"
+command quick_pick
+wait
+key Escape
+wait
+tick 31000
+command quick_pick
+wait
+expect role:grid_cell name:"Bouncing ball" selected:yes
+
+click role:grid_cell name:Ripples
+wait
+expect role:dialog count:0
+expect-clipboard Ripples.jpg
+clipboard ""
+
+command quick_pick
+wait
+key Home
+key Up
+key Up
+key Left
+key Left
+key Left
+key Left
+key Ctrl+Enter
+wait
+expect role:dialog count:0
+expect-clipboard Ripples.jpg
+window main
+expect role:notice text:"Copied Ripples"
+
+window quick_pick
+command quick_pick
+wait
+key Right
+key Ctrl+C
+wait
+expect role:dialog count:0
+expect-clipboard "Bouncing ball.gif"
+
+command quick_pick
+wait
+key Ctrl+K
+wait
+click role:menu_item name:Copy
+wait
+expect role:dialog count:0
+expect-clipboard Ripples.jpg
+
+window main
+command find
+type monday
+wait
+expect role:list_row count:1
+window quick_pick
+command quick_pick
+wait
+type smiley
+wait
+key Ctrl+K
+wait
+key Down
+key Down
+key Enter
+wait
+expect role:dialog count:0
+window main
+expect role:list_row count:12
+expect role:list_row name:"Smiley sticker" selected:yes
+window quick_pick
+command quick_pick
+wait
+key Ctrl+Shift+O
+wait
+expect role:dialog count:0
+
+command quick_pick
+wait
+focus off
+wait
+expect role:dialog count:0
+
+tick 31000
+command quick_pick
+wait
+type checkerboard
+wait
+server stop
+wait
+key Enter
+wait
+expect role:dialog name:"Quick Pick"
+expect role:text name:"Paste failed: Couldn't copy Checkerboard"
+key Escape
+key Escape
+wait
+expect role:dialog count:0

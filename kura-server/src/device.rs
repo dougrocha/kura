@@ -24,11 +24,18 @@ const PAIRED_FILE: &str = "paired.json";
 const BLOCKED_FILE: &str = "blocked.json";
 const SYNCED_FILE: &str = "synced.json";
 const LOCK_FILE: &str = "lock";
+#[cfg(unix)]
 const SOCKET_FILE: &str = "sync.sock";
+const CONTROL_FILE: &str = "sync.control";
 const MAX_NAME: usize = 64;
 
+#[cfg(unix)]
 pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join(SOCKET_FILE)
+}
+
+pub fn control_path(dir: &Path) -> PathBuf {
+    dir.join(CONTROL_FILE)
 }
 
 pub struct Device {
@@ -41,7 +48,7 @@ pub struct Device {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Trust {
-    Code,
+    Paired,
     Tailnet(NodeId),
 }
 
@@ -63,7 +70,7 @@ impl Device {
 
     pub(crate) fn trust(&self, caller: &Caller, tailscale: TailscaleSync) -> Result<Option<Trust>> {
         if self.paired.trusts(caller.fingerprint)? {
-            return Ok(Some(Trust::Code));
+            return Ok(Some(Trust::Paired));
         }
         let (TailscaleSync::On, Some(claim)) = (tailscale, &caller.claim) else { return Ok(None) };
         let node = &claim.node().id;
@@ -82,21 +89,21 @@ impl Device {
 
     /// With `remove`, the only change to the two lists: each holds the lock across both, so no
     /// certificate is ever paired and blocked at once.
-    pub fn pair_by_code(&self, device: PairedDevice) -> Result<()> {
-        pair_by_code(&self.paired, &self.blocked, device)
+    pub fn pair(&self, device: PairedDevice) -> Result<()> {
+        pair(&self.paired, &self.blocked, device)
     }
 }
 
 /// What `Device::remove` found: the device is blocked either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Removed {
-    /// It had been paired with a code, and that pairing is gone.
+    /// It had been paired, and that pairing is gone.
     WasPaired,
-    /// It was never paired with a code, so only the block is new.
+    /// It was never paired, only seen on Tailscale, so only the block is new.
     OnlyBlocked,
 }
 
-pub(crate) fn pair_by_code(paired: &PairedDevices, blocked: &BlockedDevices, device: PairedDevice) -> Result<()> {
+pub(crate) fn pair(paired: &PairedDevices, blocked: &BlockedDevices, device: PairedDevice) -> Result<()> {
     let held = DeviceLock::acquire(&paired.0.dir)?;
     blocked.lift_certificate_held(&held, device.fingerprint)?;
     paired.add_held(&held, device)
@@ -109,6 +116,10 @@ pub struct Fingerprint([u8; 32]);
 impl Fingerprint {
     pub fn of(cert: &CertificateDer<'_>) -> Self {
         Self(Sha256::digest(cert.as_ref()).into())
+    }
+
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
     }
 
     pub fn as_bytes(&self) -> &[u8; 32] {
@@ -429,7 +440,7 @@ impl DeviceLock {
     }
 }
 
-fn write_private(dir: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(dir: &Path, file: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(dir).map_err(|e| setup(dir, e))?;
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let unique = format!("{}.{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -450,7 +461,17 @@ fn host_name() -> String {
     "iPhone".to_owned()
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(windows)]
+fn host_name() -> String {
+    use windows_sys::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, buf.as_mut_ptr(), &mut len) } != 0;
+    let name = if ok { String::from_utf16_lossy(&buf[..len as usize]) } else { String::new() };
+    clean_name(&name)
+}
+
+#[cfg(not(any(target_os = "ios", windows)))]
 fn host_name() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: gethostname writes at most `buf.len()` bytes into `buf`.
@@ -510,8 +531,8 @@ mod tests {
             address: None,
         };
         assert_eq!(me.paired.list().unwrap(), []);
-        me.pair_by_code(device("mac")).unwrap();
-        me.pair_by_code(device("macbook")).unwrap();
+        me.pair(device("mac")).unwrap();
+        me.pair(device("macbook")).unwrap();
         assert_eq!(Device::open(tmp.path()).unwrap().paired.list().unwrap(), [device("macbook")]);
 
         assert_eq!(me.paired.find("macbook").unwrap().unwrap().fingerprint, fingerprint);
@@ -522,7 +543,7 @@ mod tests {
         me.paired.set_address(fingerprint, "10.0.0.2:7879").unwrap();
         assert_eq!(me.paired.find("macbook").unwrap().unwrap().address.as_deref(), Some("10.0.0.2:7879"));
         let twin = PairedDevice { fingerprint: fp(9), ..device("macbook") };
-        me.pair_by_code(twin).unwrap();
+        me.pair(twin).unwrap();
         assert!(me.paired.find("macbook").is_err(), "a name two devices share is ambiguous");
         assert_eq!(me.remove(fingerprint, None, "macbook").unwrap(), Removed::WasPaired);
         assert_eq!(me.remove(fingerprint, None, "macbook").unwrap(), Removed::OnlyBlocked);
@@ -549,15 +570,15 @@ mod tests {
     }
 
     #[test]
-    fn a_code_pair_is_trusted_on_any_route_and_tailscale_only_when_it_vouches_is_on_and_it_was_not_removed() {
+    fn a_paired_device_is_trusted_on_any_route_and_tailscale_only_when_it_vouches_is_on_and_it_was_not_removed() {
         let tmp = tempfile::tempdir().unwrap();
         let me = Device::open(tmp.path()).unwrap();
         let paired =
             PairedDevice { fingerprint: fp(1), name: "mac".into(), paired_at: Timestamp::now(), address: None };
-        me.pair_by_code(paired).unwrap();
+        me.pair(paired).unwrap();
 
         for tailscale in [TailscaleSync::On, TailscaleSync::Off] {
-            assert_eq!(me.trust(&caller(fp(1), None), tailscale).unwrap(), Some(Trust::Code));
+            assert_eq!(me.trust(&caller(fp(1), None), tailscale).unwrap(), Some(Trust::Paired));
         }
         assert_eq!(me.trust(&caller(fp(2), None), TailscaleSync::On).unwrap(), None);
         let claim = caller(fp(2), Some(node("n2")));
@@ -584,7 +605,7 @@ mod tests {
         assert!(!tmp.path().join(BLOCKED_FILE).exists());
         let paired =
             PairedDevice { fingerprint: fp(1), name: "mac".into(), paired_at: Timestamp::now(), address: None };
-        me.pair_by_code(paired).unwrap();
+        me.pair(paired).unwrap();
 
         assert_eq!(me.remove(fp(1), Some(NodeId("n1".into())), "mac\u{202E}").unwrap(), Removed::WasPaired);
         assert_eq!(me.remove(fp(2), None, "iphone").unwrap(), Removed::OnlyBlocked);
@@ -607,7 +628,7 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_device_seen_only_over_tailscale_blocks_its_node_and_a_code_pairing_lifts_the_block() {
+    fn removing_a_device_seen_only_over_tailscale_blocks_its_node_and_pairing_lifts_the_block() {
         let tmp = tempfile::tempdir().unwrap();
         let me = Device::open(tmp.path()).unwrap();
         let on = TailscaleSync::On;
@@ -621,9 +642,9 @@ mod tests {
 
         let paired =
             PairedDevice { fingerprint: fp(1), name: "iphone".into(), paired_at: Timestamp::now(), address: None };
-        me.pair_by_code(paired).unwrap();
+        me.pair(paired).unwrap();
         assert_eq!(me.blocked.list().unwrap(), []);
-        assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), Some(Trust::Code));
+        assert_eq!(me.trust(&seen_as_n1(fp(1)), on).unwrap(), Some(Trust::Paired));
         assert_eq!(me.trust(&seen_as_n1(fp(2)), on).unwrap(), Some(Trust::Tailnet(NodeId("n1".into()))));
     }
 }

@@ -1,0 +1,29 @@
+size 1080 720
+theme dark
+answer device files/devices/this.json
+answer devices files/devices/rows-few.json
+wait
+command open_settings
+wait
+click role:list_row name:Devices
+wait
+expect role:list_row name:"Alex's iPhone" count:0
+key Escape
+wait
+answer devices files/devices/rows-joined.json
+command open_settings
+wait
+click role:list_row name:Devices
+wait
+expect role:list_row name:"Alex's iPhone"
+expect role:notice count:0
+
+answer devices files/devices/rows-few.json
+tick 5000
+wait
+expect role:list_row name:"Alex's iPhone" count:0
+answer devices files/devices/rows-joined.json
+tick 5000
+wait
+expect role:list_row name:"Alex's iPhone"
+expect role:notice text:"Paired with Alex's iPhone"

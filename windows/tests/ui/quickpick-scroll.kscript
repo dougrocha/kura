@@ -1,0 +1,27 @@
+theme light
+command quick_pick
+window quick_pick
+replies hold
+tick 100
+expect role:text name:"Opening library…"
+replies deliver
+wait
+http add files/blue-bands.png "Blue bands.png"
+http add files/green-bands.png "Green bands.png"
+http add files/amber-bands.png "Amber bands.png"
+http add files/violet-bands.png "Violet bands.png"
+wait
+expect role:grid name:Images text:16
+key Down
+key Down
+key Down
+wait
+expect role:grid_cell name:"Sunset over the hills" selected:yes
+expect role:grid_cell name:violet-bands count:0
+wheel role:grid name:Images 0 20
+wait
+expect role:grid_cell name:violet-bands
+type bands
+wait
+expect role:text name:"5 images"
+expect role:grid_cell count:5

@@ -1,0 +1,107 @@
+size 760 560
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:"Monday again"
+wait
+click role:button name:"Menu"
+wait
+click role:menu_item name:"Image"
+wait
+click role:menu_item name:"Rename"
+wait
+expect role:menu count:0
+expect role:text_field name:"Name" text:"Monday again" focused:yes
+key Escape
+wait
+click role:button name:"Menu"
+wait
+click role:menu_item name:"Image"
+wait
+click role:menu_item name:"Add Tag"
+wait
+expect role:text_field name:"Tag" focused:yes
+key Escape
+wait
+click role:button name:"Menu"
+wait
+click role:menu_item name:"Image"
+wait
+click role:menu_item name:"Delete…"
+wait
+expect role:button name:"Cancel" focused:yes
+key Right
+expect role:button name:"Delete" focused:yes
+key Left
+key Space
+wait
+expect role:dialog count:0
+expect role:group name:"Status" text:"12 images"
+
+command find
+key F2
+wait
+expect role:text_field name:"Name" count:0
+expect role:text_field name:"Search" focused:yes
+click role:list_row name:"Monday again"
+key F2
+wait
+expect role:text_field name:"Name" text:"Monday again" focused:yes
+key F2
+wait
+expect role:text_field name:"Name" text:"Monday again" focused:yes
+key Escape
+wait
+
+click role:pill name:"mood"
+key Tab
+key Tab
+wait
+expect role:pill name:"Add Tag" focused:yes
+key Enter
+wait
+expect role:text_field name:"Tag" focused:yes
+key Up
+wait
+expect role:menu_item name:"classic" selected:yes
+key Down
+wait
+expect role:menu_item name:"animated" selected:yes
+key Escape
+wait
+expect role:pill name:"Add Tag" focused:yes
+key Tab
+wait
+expect role:pill name:"Show Text" focused:yes
+key Enter
+wait
+expect role:popover name:"Text"
+click role:text_field name:"Text"
+key Ctrl+A
+key Ctrl+C
+type ignored
+wait
+expect-clipboard "monday again"
+expect role:text_field name:"Text" text:"monday again"
+key Escape
+wait
+expect role:popover count:0
+expect role:pill name:"Show Text" focused:yes
+
+command edit_caption
+wait
+http rename "Monday again" "Monday, still"
+wait
+expect role:dialog name:"Text in “Monday, still”"
+http delete "Monday, still"
+wait
+expect role:dialog count:0
+expect role:group name:"Status" text:"11 images"
+command delete
+wait
+expect role:dialog count:1
+click role:list_row name:"Wave"
+wait
+expect role:dialog count:0
+expect role:group name:"Status" text:"11 images"

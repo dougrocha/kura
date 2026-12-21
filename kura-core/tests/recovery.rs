@@ -27,6 +27,7 @@ const SMALL_PAGES: Limits = Limits {
     keep_ops: 1000,
     pull_page: 5,
     flush_pictures: false,
+    give_up_after_silence: std::time::Duration::from_secs(30),
     now: kura_core::Timestamp::now,
     replica: None,
 };

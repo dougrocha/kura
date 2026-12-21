@@ -1,0 +1,31 @@
+size 900 600
+theme dark
+wait
+convert hold 40
+drop files/add/harbour-lights.mp4 files/blue-bands.png
+wait
+expect role:notice text:"Making a GIF from harbour-lights.mp4"
+expect role:progress text:"41%"
+expect role:button name:Cancel
+expect role:group name:Status text:"Adding 2…"
+convert release
+wait
+expect role:notice text:"Added 2 images"
+expect role:group name:Status text:"14 images"
+expect role:list_row name:"blue-bands" selected:yes
+click role:list_row name:"harbour-lights"
+wait
+expect role:list_row name:"harbour-lights" selected:yes
+
+convert hold 40
+drop files/add/harbour-lights.mp4 files/green-bands.png
+wait
+click role:button name:Cancel
+wait
+expect role:notice text:Cancelled
+expect role:group name:Status text:"14 images"
+expect role:list_row name:"harbour-lights" selected:yes
+
+drop files/green-bands.png
+wait
+expect role:notice text:"Added green-bands"

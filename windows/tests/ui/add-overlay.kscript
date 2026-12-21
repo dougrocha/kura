@@ -1,0 +1,14 @@
+size 900 600
+theme dark
+wait
+drag-over
+wait
+expect role:group name:"Drop to add"
+drag-leave
+wait
+expect role:group name:"Drop to add" count:0
+
+drop-own files/blue-bands.png
+wait
+expect role:notice count:0
+expect role:group name:Status text:"12 images"

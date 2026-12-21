@@ -9,8 +9,8 @@ use kura_server::{
     SYNC_PORT,
     control::{Row, TailscaleState, ThisDevice},
     device::{Device, Fingerprint, name_match},
-    discover::{Nearby, nearby_devices},
-    pair::TailnetPairing,
+    discover::{Discovery, nearby_devices},
+    pair::{Invite, TailnetPairing},
     sync::SyncStatus,
     tailnet::Link,
 };
@@ -29,6 +29,7 @@ use crate::{
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    kura_server::allow_network_unless_loopback_only();
     let cli = Cli::parse();
     let Some(command) = cli.command else {
         Cli::command().print_help()?;
@@ -247,42 +248,23 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
             }
             println!("{} edit(s) kept to pass on, {} device(s) known", status.ops_held, status.peers);
         }
-        SyncAction::Pair { address: None, .. } => {
-            let window = kura_server::pair::open_window(dir).await?;
-            let qr = window.link.as_deref().and_then(terminal_qr_on_dark_background);
-            let address = window.link.as_deref().and_then(address_in_pair_link);
-            match (qr, address) {
-                (Some(qr), Some(address)) => {
-                    print!("{qr}");
-                    println!("Scan with Kura on your iPhone: Settings › Devices › Add Device.");
-                    println!("Or on another computer, run `kura sync pair {address}` and enter code {}.", window.code);
-                }
-                _ => println!("Enter code {} on the other device.", window.code),
+        SyncAction::Pair { device: None } => {
+            let shown = kura_server::pair::open_link(dir).await?;
+            if let Some(qr) = terminal_qr_on_dark_background(&shown.link) {
+                print!("{qr}");
             }
-            println!("Expires in {} minutes.", window.seconds / 60);
+            println!("Scan with Kura on your iPhone: Settings › Pair.");
+            println!("Or on another computer, run `kura sync pair '{}'`.", shown.link);
+            println!("Works until you press Ctrl-C.");
+            shown.until_the_server_stops().await;
+            println!("This device's sync server stopped, so the link no longer works.");
         }
-        SyncAction::Pair { address: Some(address), code, .. } => {
+        SyncAction::Pair { device: Some(target) } => {
             let device = Device::open(dir)?;
-            if code.is_none() {
-                let link = Link::real(config_file.clone());
-                if let TailnetPairing::Paired(found) =
-                    kura_server::pair::pair_over_tailnet(&address, &device, &link, SYNC_PORT).await?
-                {
-                    println!(
-                        "Syncing with {} ({}) over Tailscale, no code needed.",
-                        found.name,
-                        found.fingerprint.short()
-                    );
-                    return Ok(());
-                }
-            }
-            let port = sync_port_here(dir).await?;
-            let Target { name, address } = resolve_target(&device, address).await?;
-            let code = match code {
-                Some(code) => code,
-                None => ask(&format!("Code shown on {name}: "))?,
+            let Some(invite) = Invite::read(&target) else {
+                return pair_over_tailnet(&target, &device, config_file).await;
             };
-            let them = kura_server::pair::pair_with(&address, &device, code.parse()?, Some(port)).await?;
+            let them = kura_server::pair::pair_by_link(&invite?, &device, sync_port_here(dir).await?).await?;
             println!("Paired with {} ({}).", them.name, them.fingerprint.short());
         }
         SyncAction::Devices => {
@@ -298,7 +280,7 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                 Some(rows) => rows,
                 None => {
                     println!(
-                        "Sync isn't running here (`kura tui` or `kura serve --sync` runs it), so these are only the devices paired with a code."
+                        "Sync isn't running here (`kura tui` or `kura serve --sync` runs it), so these are only the paired devices."
                     );
                     kura_server::control::rows(
                         &device.paired.list()?,
@@ -315,7 +297,7 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
                 println!("  {}  ({})  {}", row.who.name, row.who.short, describe(row));
             }
             println!("Nearby:");
-            match nearby_devices(None, &device).await {
+            match nearby_devices(&Discovery::OnDemand, &device).await {
                 Ok(nearby) if nearby.is_empty() => println!("  None found nearby."),
                 Ok(nearby) => {
                     for them in nearby {
@@ -344,6 +326,19 @@ async fn sync(lib: &Library, dir: &Path, config_file: &ConfigFile, action: SyncA
         SyncAction::Repair { device } => pull(lib, dir, &device, true).await?,
     }
     Ok(())
+}
+
+async fn pair_over_tailnet(address: &str, device: &Device, config_file: &ConfigFile) -> kura_core::Result<()> {
+    let link = Link::real(config_file.clone());
+    match kura_server::pair::pair_over_tailnet(address, device, &link, SYNC_PORT).await? {
+        TailnetPairing::Paired(found) => {
+            println!("Syncing with {} ({}) over Tailscale.", found.name, found.fingerprint.short());
+            Ok(())
+        }
+        TailnetPairing::NeedsLink => Err(kura_core::Error::Sync(format!(
+            "{address} isn't one of your devices on Tailscale: run `kura sync pair` on it and pass the link it shows"
+        ))),
+    }
 }
 
 async fn sync_port_here(dir: &Path) -> kura_core::Result<u16> {
@@ -384,10 +379,10 @@ async fn print_tailscale(running: Option<&ThisDevice>, config_file: &ConfigFile)
 }
 
 fn describe(row: &Row) -> String {
-    let trust = match (row.trust.tailnet, row.trust.code) {
-        (true, true) => "Tailscale, code",
+    let trust = match (row.trust.tailnet, row.trust.paired) {
+        (true, true) => "Tailscale, paired",
         (true, false) => "Tailscale",
-        (false, true) => "code",
+        (false, true) => "paired",
         (false, false) => "not trusted",
     };
     let synced = row.last_synced.as_ref().map(|at| format!("synced {}", ago(at)));
@@ -422,49 +417,11 @@ fn pick(rows: &[Row], which: &str) -> kura_core::Result<(String, Fingerprint)> {
     }
 }
 
-fn ask(prompt: &str) -> kura_core::Result<String> {
-    use std::io::Write;
-    print!("{prompt}");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    std::io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| kura_core::Error::Sync(format!("couldn't read the code: {e}")))?;
-    Ok(line.trim().to_owned())
-}
-
-struct Target {
-    name: String,
-    address: String,
-}
-
-async fn resolve_target(device: &Device, which: String) -> kura_core::Result<Target> {
-    let is_ip = which.parse::<std::net::IpAddr>().is_ok() || which.parse::<std::net::SocketAddr>().is_ok();
-    let mut named: Vec<Nearby> =
-        if is_ip { Vec::new() } else { nearby_devices(None, device).await.unwrap_or_default() };
-    named.retain(|n| n.name == which);
-    match named.len() {
-        0 => Ok(Target { name: which.clone(), address: which }),
-        1 => {
-            let nearby = named.remove(0);
-            println!("Found {} at {}.", nearby.name, nearby.address);
-            Ok(Target { name: nearby.name, address: nearby.address.to_string() })
-        }
-        n => {
-            let shorts: Vec<_> = named.iter().map(|n| n.fingerprint.short()).collect();
-            Err(kura_core::Error::Sync(format!(
-                "{n} devices nearby are called '{which}' ({}): pass the address of the one to pair with",
-                shorts.join(", ")
-            )))
-        }
-    }
-}
-
 async fn pull(lib: &Library, dir: &Path, which: &str, repair: bool) -> kura_core::Result<()> {
     let device = Device::open(dir)?;
     let report = match device.paired.find(which)? {
         Some(found) => {
-            let pulled = kura_server::sync::pull_device(lib, &device, None, &found, repair).await?;
+            let pulled = kura_server::sync::pull_device(lib, &device, &Discovery::OnDemand, &found, repair).await?;
             if found.address.as_ref() != Some(&pulled.address) {
                 println!("Found {} at {}.", found.name, pulled.address);
             }
@@ -574,10 +531,6 @@ async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {
         println!("Run `kura doctor --fix` to clean up.");
     }
     Ok(())
-}
-
-fn address_in_pair_link(link: &str) -> Option<&str> {
-    link.split(['?', '&']).find_map(|pair| pair.strip_prefix("address="))
 }
 
 fn terminal_qr_on_dark_background(text: &str) -> Option<String> {

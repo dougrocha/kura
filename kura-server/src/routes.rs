@@ -133,9 +133,8 @@ async fn image_thumbnail(
         None => ThumbSize::Preview,
     };
     let thumb = lib.thumbnail(id, size).await?;
-    let file = thumb.open().await?;
-    Ok(([(header::CONTENT_TYPE, thumb.media_type().as_str())], Body::from_stream(ReaderStream::new(file)))
-        .into_response())
+    let content_type = [(header::CONTENT_TYPE, thumb.media_type().as_str())];
+    Ok((content_type, Body::from_stream(ReaderStream::new(thumb.into_file()))).into_response())
 }
 
 async fn add_tag(

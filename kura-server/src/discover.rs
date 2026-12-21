@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -26,22 +26,30 @@ const VERSION: &str = "1";
 const MAX_DNS_LABEL: usize = 63;
 
 #[derive(Clone)]
-pub struct Discovery {
+pub enum Discovery {
+    Off,
+    OnDemand,
+    Shared(SharedDaemon),
+}
+
+#[derive(Clone)]
+pub struct SharedDaemon {
     daemon: Arc<Daemon>,
     /// The daemon keeps one listener per service type, so browses take turns.
     browsing: Arc<Mutex<()>>,
 }
 
 impl Discovery {
-    pub async fn new() -> Result<Self> {
-        spawn(|| Ok(Self { daemon: Arc::new(Daemon::new()?), browsing: Arc::default() })).await
+    pub async fn shared() -> Result<Self> {
+        spawn(|| Ok(Self::Shared(SharedDaemon { daemon: Arc::new(Daemon::new()?), browsing: Arc::default() }))).await
     }
 
     pub fn announce(&self, device: &Device, port: u16) -> Result<()> {
+        let Self::Shared(SharedDaemon { daemon, .. }) = self else { return Ok(()) };
         for loopback in [IfKind::LoopbackV4, IfKind::LoopbackV6] {
-            self.daemon.disable_interface(loopback).map_err(why)?;
+            daemon.disable_interface(loopback).map_err(why)?;
         }
-        register(&self.daemon, device.key.name(), device.key.fingerprint(), port)
+        register(daemon, device.key.name(), device.key.fingerprint(), port)
     }
 }
 
@@ -49,6 +57,7 @@ struct Daemon(ServiceDaemon);
 
 impl Daemon {
     fn new() -> Result<Self> {
+        crate::reach::check(Ipv4Addr::UNSPECIFIED.into())?;
         ServiceDaemon::new().map(Self).map_err(why)
     }
 }
@@ -98,25 +107,23 @@ pub struct Nearby {
 
 const NEARBY_LISTEN: Duration = Duration::from_millis(1500);
 
-pub async fn nearby_devices(discovery: Option<&Discovery>, device: &Device) -> Result<Vec<Nearby>> {
+pub async fn nearby_devices(discovery: &Discovery, device: &Device) -> Result<Vec<Nearby>> {
     let mut nearby = browse(discovery, NEARBY_LISTEN, None).await?;
     nearby.retain(|n| n.fingerprint != device.key.fingerprint());
     Ok(nearby)
 }
 
-pub async fn find(discovery: Option<&Discovery>, fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
+pub async fn find(discovery: &Discovery, fingerprint: Fingerprint, wait: Duration) -> Result<Option<Nearby>> {
     Ok(browse(discovery, wait, Some(fingerprint)).await?.into_iter().find(|n| n.fingerprint == fingerprint))
 }
 
-async fn browse(discovery: Option<&Discovery>, wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
-    let shared = discovery.cloned();
-    spawn(move || match shared {
-        Some(shared) => {
-            let _turn = shared.browsing.lock().unwrap_or_else(PoisonError::into_inner);
-            listen(&shared.daemon, wait, wanted)
-        }
-        None => {
-            let daemon = Daemon::new()?;
+async fn browse(discovery: &Discovery, wait: Duration, wanted: Option<Fingerprint>) -> Result<Vec<Nearby>> {
+    let discovery = discovery.clone();
+    spawn(move || match discovery {
+        Discovery::Off => Ok(Vec::new()),
+        Discovery::OnDemand => listen(&*Daemon::new()?, wait, wanted),
+        Discovery::Shared(SharedDaemon { daemon, browsing }) => {
+            let _turn = browsing.lock().unwrap_or_else(PoisonError::into_inner);
             listen(&daemon, wait, wanted)
         }
     })

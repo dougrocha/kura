@@ -1,0 +1,20 @@
+theme dark
+wait
+command quick_pick
+window quick_pick
+wait
+shot quickpick-dark
+theme light
+wait
+shot quickpick-light
+theme dark
+wait
+
+key Ctrl+K
+wait
+shot actions-dark
+theme light
+wait
+shot actions-light
+theme dark
+wait

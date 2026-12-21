@@ -4,8 +4,8 @@ Kura (蔵) means "storehouse" in Japanese.
 
 Kura keeps my memes in one place so I can find them again. You add images from a
 file or a URL, tag them, and then find them in a terminal UI with image
-previews, or in the Mac app. One key press copies the selected meme to the
-clipboard.
+previews, or in the Mac or Windows app. One key press copies the selected meme
+to the clipboard.
 
 ## Features
 
@@ -14,18 +14,19 @@ clipboard.
 - **Add from a file or a URL.**
 - **Terminal UI** with image previews, and `kura pick`, which copies an image
   and exits, for binding to a hotkey.
-- **HTTP API, Mac app and iPhone app.** `kura serve` exposes the library over
-  HTTP with a live change feed. The Mac app runs its own server. The iPhone app
-  keeps the library on the phone and syncs it ([ios/README.md](ios/README.md)).
+- **HTTP API, and apps for Mac, Windows and iPhone.** `kura serve` exposes the
+  library over HTTP with a live change feed. The Mac and Windows apps run their
+  own server. The iPhone app keeps the library on the phone and syncs it
+  ([ios/README.md](ios/README.md)).
 
 ## Where your library lives
 
-| What | macOS | Linux |
-| --- | --- | --- |
-| Images | `~/Pictures/kura/` | `~/Pictures/kura/` |
-| Database | `~/Library/Application Support/com.kura/kura.db` | `~/.local/share/kura/kura.db` |
-| Preview cache | `~/Library/Caches/com.kura/` | `~/.cache/kura/` |
-| Sync identity and restore marks | `~/Library/Preferences/com.kura/` | `~/.local/state/kura/` |
+| What | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Images | `~/Pictures/kura/` | `~/Pictures/kura/` | `%USERPROFILE%\Pictures\kura\` |
+| Database | `~/Library/Application Support/com.kura/kura.db` | `~/.local/share/kura/kura.db` | `%LOCALAPPDATA%\kura\data\kura.db` |
+| Preview cache | `~/Library/Caches/com.kura/` | `~/.cache/kura/` | `%LOCALAPPDATA%\kura\cache\` |
+| Sync identity and restore marks | `~/Library/Preferences/com.kura/` | `~/.local/state/kura/` | `%APPDATA%\kura\config\` |
 
 Images are stored as `<hash>.<ext>`, and their names and tags live in the
 database. Add, rename and remove images through Kura rather than in a file
@@ -36,13 +37,16 @@ preview cache is always safe to delete.
 
 - Rust (stable) and [`just`](https://github.com/casey/just)
 - For the Mac app: macOS 26 and Xcode 26 (Swift 6.2)
+- For the Windows app: Windows 11 and a graphics driver with Vulkan 1.3. To build
+  it, see [Windows app](#windows-app)
 - To regenerate the sqlx query cache: `sqlx-cli`, pinned in `mise.toml`
   (`mise install`)
 
 Copying an image puts it on the clipboard as a file, so it pastes into chat
 apps as an attachment (GIFs stay animated). On macOS it's also copied as a
 picture, for apps like Notes and Preview; this uses the built-in `osascript`.
-On Linux it needs Wayland and `wl-copy`, and opening an image uses `xdg-open`.
+On Windows it's also copied as a picture. On Linux it needs Wayland and
+`wl-copy`, and opening an image uses `xdg-open`.
 Image previews need a terminal that can draw images, such as kitty, Ghostty,
 WezTerm, or one with sixel support.
 
@@ -72,6 +76,34 @@ Paste or drop images, files and links onto the window to add them. HEIC and
 TIFF become PNG, and video clips (MP4, MOV) become looping GIFs; `kura add`
 takes only images. Shortcuts are in the menus.
 
+### Windows app
+
+Download [Kura-Setup.exe](https://github.com/dougrocha/kura/releases/download/preview/Kura-Setup.exe).
+It follows `main`: every push is built, and the installed app updates itself.
+
+To build it you need Rust, `just`, Git for Windows, the Visual Studio C++ Build
+Tools with the Windows SDK, [Odin](https://odin-lang.org) `dev-2026-10` on your
+`PATH`, and [veil](https://github.com/dougrocha/veil), the engine it draws with,
+cloned beside this repo:
+
+```sh
+git clone https://github.com/dougrocha/veil ../veil
+just install     # and again after changing the code
+just uninstall
+just package     # windows/build/Kura-Setup.exe, for another PC
+```
+
+The build uses the veil commit named in `windows/build.odin`, whatever branch
+your checkout is on. To build with your own changes to veil, set `KURA_VEIL` to
+its path. A build of your own never updates itself.
+
+The installed app uses your real library and runs its own server. Syncing with
+your other devices needs Windows to allow Kura on your network.
+
+Paste, drop or pick images, files and links to add them. Video clips become
+looping GIFs, as on the Mac. Quick Pick finds an image and pastes it into the app
+you're in; record a shortcut for it in Settings.
+
 ## Usage
 
 ```sh
@@ -92,9 +124,11 @@ and tags can still match the start of a word in the image's caption (`wal`
 finds "WHEN THE BOSS WALKS IN"), and a caption hit shows the matching words
 after its name.
 
-Only the Mac and iPhone apps read text out of images (Apple Vision), so images
-added from the terminal are found by caption once an app has read them. The
-list's footer says how many are `not read yet`.
+The terminal can't read text out of images, but the apps can: on Mac and iPhone
+with Apple Vision, and on Windows with its built-in text recognition. Images
+added from the terminal are found by caption once an app has read them. On
+Windows you start that with Scan for Text, and it needs a Windows language with
+text recognition. The list's footer says how many are `not read yet`.
 
 ### Picker
 

@@ -1,0 +1,109 @@
+theme dark
+wait
+window quick_pick
+expect role:dialog count:0
+command quick_pick
+wait
+expect role:text_field name:"Search Images" focused:yes text:""
+expect role:grid_cell name:Wave selected:yes
+expect role:text name:Paste
+
+key Right
+key Down
+wait
+expect role:grid_cell name:"Portrait de Zoë" selected:yes
+key End
+key Up
+key Left
+key Left
+wait
+expect role:grid_cell name:Wave selected:yes
+key PgDn
+key PgDn
+wait
+expect role:grid_cell name:Checkerboard selected:yes
+key PgUp
+key PgUp
+wait
+expect role:grid_cell name:Wave selected:yes
+key Down
+key Down
+key Right
+key Right
+wait
+expect role:grid_cell name:"Sunset over the hills" selected:yes
+
+type wave
+wait
+expect role:text_field name:"Search Images" text:wave
+expect role:grid_cell count:1
+expect role:grid_cell name:Wave selected:yes
+expect role:text name:"1 image"
+
+key Ctrl+K
+wait
+expect role:menu name:Actions
+expect role:menu_item name:Paste text:Enter selected:yes
+key Down
+wait
+expect role:menu_item name:Copy selected:yes text:"Ctrl+Enter"
+key Down
+key Down
+wait
+expect role:menu_item name:"Show in Kura" selected:yes text:"Ctrl+Shift+O"
+key Up
+key Up
+key Up
+wait
+expect role:menu_item name:Paste selected:yes
+hover role:menu_item name:Copy
+wait
+expect role:menu_item name:Copy selected:yes
+leave
+
+key Escape
+wait
+expect role:menu count:0
+expect role:text_field name:"Search Images" text:wave
+key Escape
+wait
+expect role:text_field name:"Search Images" text:""
+expect role:grid_cell count:12
+expect role:dialog name:"Quick Pick"
+key Escape
+wait
+expect role:dialog count:0
+
+command quick_pick
+wait
+type ball
+wait
+expect role:grid_cell name:"Bouncing ball" selected:yes
+key Escape
+key Escape
+wait
+expect role:dialog count:0
+
+command quick_pick
+wait
+type "monday again"
+wait
+command quick_pick
+wait
+expect role:dialog count:0
+tick 29000
+command quick_pick
+wait
+expect role:text_field name:"Search Images" text:"monday again"
+expect role:grid_cell count:1
+type r
+wait
+expect role:text_field name:"Search Images" text:r
+command quick_pick
+wait
+tick 30000
+command quick_pick
+wait
+expect role:text_field name:"Search Images" text:""
+expect role:grid_cell count:12
+expect role:grid_cell name:Wave selected:yes
