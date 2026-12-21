@@ -3,8 +3,7 @@ import SwiftUI
 import VisionKit
 
 struct CodeScanner: View {
-    var region: CGRect = .zero
-    let found: (String) -> Void
+    let found: (ScannedCode) -> Void
     var failed: (String) -> Void = { _ in }
 
     enum Access: Equatable {
@@ -29,19 +28,21 @@ struct CodeScanner: View {
     }
 
     var body: some View {
-        Camera(region: region, found: found, failed: failed)
-            .accessibilityLabel("Camera")
+        GeometryReader { geometry in
+            Camera(region: CGRect(origin: .zero, size: geometry.size), found: found, failed: failed)
+        }
+        .accessibilityLabel("Camera")
     }
 }
 
 private struct Camera: UIViewControllerRepresentable {
     let region: CGRect
-    let found: (String) -> Void
+    let found: (ScannedCode) -> Void
     let failed: (String) -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
-            recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced, isHighlightingEnabled: true)
+            recognizedDataTypes: [.barcode(symbologies: [.qr])], qualityLevel: .balanced, isHighlightingEnabled: false)
         scanner.delegate = context.coordinator
         return scanner
     }
@@ -66,12 +67,12 @@ private struct Camera: UIViewControllerRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let found: (String) -> Void
+        let found: (ScannedCode) -> Void
         let failed: (String) -> Void
         private var done = false
         var started = false
 
-        init(found: @escaping (String) -> Void, failed: @escaping (String) -> Void) {
+        init(found: @escaping (ScannedCode) -> Void, failed: @escaping (String) -> Void) {
             self.found = found
             self.failed = failed
         }
@@ -85,7 +86,10 @@ private struct Camera: UIViewControllerRepresentable {
                 guard let text = code.payloadStringValue, text.lowercased().hasPrefix("kura://pair") else { continue }
                 done = true
                 scanner.stopScanning()
-                found(text)
+                let from = code.bounds.topLeft, to = code.bounds.topRight, end = code.bounds.bottomRight
+                found(ScannedCode(
+                    link: text, center: CGPoint(x: (from.x + end.x) / 2, y: (from.y + end.y) / 2),
+                    side: hypot(to.x - from.x, to.y - from.y), angle: .radians(atan2(to.y - from.y, to.x - from.x))))
             }
         }
     }

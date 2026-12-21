@@ -1,71 +1,114 @@
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct AddDeviceView: View {
     let model: DevicesModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(LibraryModel.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var path: [Way] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var way = Way.scan
     @State private var pairing = false
-    @State private var paired = false
+    @State private var code: ScannedCode?
+    @State private var reveal = Reveal.hidden
+    @State private var paired: PairedDevice?
     @State private var failure: Problem?
+    @State private var pictures: [UIImage] = []
+    @State private var height: CGFloat = 454
 
-    private enum Way: Hashable { case scan, manual }
+    private enum Way { case scan, manual }
 
-    private var detents: Set<PresentationDetent> {
-        if typeSize.isAccessibilitySize { return [.large] }
-        return path.isEmpty ? [.height(300)] : [.height(440), .large]
+    private static let settle = SwiftUI.Animation.spring(duration: 0.5, bounce: 0.14)
+
+    private static var homeIndicator: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first?.keyWindow?.safeAreaInsets.bottom ?? 0
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            choice
-                .navigationTitle("Pair a Device")
-                .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: Way.self) { way in
-                    switch way {
-                    case .scan: ScanPage(pairing: pairing, failure: $failure) { pair($0) }
-                    case .manual: ManualPage(pairing: pairing, failure: $failure, pair: pair)
-                    }
+        ScrollView {
+            ZStack(alignment: .top) {
+                if way == .manual, reveal == .hidden {
+                    ManualPage(pairing: pairing, failure: $failure, pair: { pair($0, label: $1) }, scan: { show(.scan) })
+                        .transition(.opacity)
+                } else {
+                    scanner.transition(.opacity)
                 }
+            }
+            .padding(PairCard.gap)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
-        .presentationDetents(detents)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height - Self.homeIndicator)])
         .presentationDragIndicator(.visible)
+        .presentationCornerRadius(PairCard.corner + PairCard.gap)
+        .presentationBackground(Color(.secondarySystemGroupedBackground))
         .interactiveDismissDisabled(pairing)
-        .disabled(pairing)
-        .animation(.default, value: failure)
-        .animation(.default, value: pairing)
-        .sensoryFeedback(.success, trigger: paired)
+        .allowsHitTesting(!pairing)
+        .sensoryFeedback(.success, trigger: paired) { _, new in new != nil }
         .sensoryFeedback(.error, trigger: failure) { _, new in new != nil }
-        .onChange(of: path) { failure = nil }
         .onChange(of: failure) { _, failure in
             if let failure { AccessibilityNotification.Announcement("\(failure.title). \(failure.detail)").post() }
         }
+        .task { await loadPictures() }
     }
 
-    private var choice: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                Text("Enter your other device's address, or scan the QR code from **Pair** in Kura on it.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 8)
-                Button { path = [.manual] } label: {
-                    Text("Set Up Manually").frame(maxWidth: .infinity)
+    private var scanner: some View {
+        VStack(spacing: PairCard.gap) {
+            ZStack {
+                if reveal < .stack {
+                    ScanBox(reveal: reveal, failure: $failure, found: scanned)
+                        .transition(.opacity.animation(.linear(duration: 0.15)))
+                } else {
+                    Color.clear.frame(height: 136)
                 }
-                .buttonStyle(.bordered)
-                Button { path = [.scan] } label: {
-                    Label("Pair via QR Code", systemImage: "qrcode").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
             }
-            .controlSize(.large)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                if reveal > .hidden { CodeTiles(code: code, reveal: reveal, pictures: pictures, symbol: paired?.symbol) }
+            }
+            ZStack {
+                if reveal == .hidden { scanRow.transition(.blurReplace) } else { outcome.transition(.blurReplace) }
+            }
+            .frame(minHeight: PairCard.row)
+            .padding(.bottom, reveal < .stack ? 0 : 12)
         }
-        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var scanRow: some View {
+        HStack(spacing: PairCard.gap) {
+            Text("Scan QR Code")
+                .font(.title2.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, PairCard.textInset)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            RoundGlassButton(symbol: "keyboard", label: "Set Up Manually") { show(.manual) }
+        }
+    }
+
+    private var outcome: some View {
+        VStack(spacing: 2) {
+            Text(paired?.name ?? "Pairing").font(.title2.bold()).contentTransition(.opacity)
+            if paired != nil { Text("Paired").foregroundStyle(.secondary).transition(.opacity) }
+        }
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        .minimumScaleFactor(0.7)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, PairCard.textInset)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func show(_ next: Way) {
+        guard !pairing else { return }
+        withAnimation(.spring(duration: 0.45, bounce: 0.14)) { (way, failure) = (next, nil) }
+    }
+
+    private func scanned(_ code: ScannedCode) {
+        guard !pairing else { return }
+        (self.code, reveal) = (code, .seen)
+        pair(code.link)
     }
 
     private func pair(_ target: String, label: DeviceLabel = DeviceLabel()) {
@@ -74,15 +117,71 @@ struct AddDeviceView: View {
         pairing = true
         AccessibilityNotification.Announcement("Pairing").post()
         Task {
+            let started = ContinuousClock.now
             do {
-                try await model.pair(target, label: label)
-                paired = true
-                dismiss()
+                if code != nil {
+                    try await Task.sleep(for: .seconds(0.03))
+                    withAnimation(.spring(duration: 0.55, bounce: 0.22)) { reveal = .lifted }
+                }
+                let device = try await model.pair(target, label: label)
+                model.dismissJoined()
+                if code != nil { try await Task.sleep(until: started + .seconds(0.9), clock: .continuous) }
+                withAnimation(.default) { paired = PairedDevice(device, label: label) }
+                pairing = false
+                try await celebrate()
             } catch {
-                failure = .pairing(error)
+                pairing = false
+                withAnimation(Self.settle) { (code, reveal, failure) = (nil, .hidden, .pairing(error)) }
             }
-            pairing = false
         }
+    }
+
+    private func celebrate() async throws {
+        if reduceMotion {
+            withAnimation(.easeInOut(duration: 0.3)) { reveal = .fan }
+            return
+        }
+        if code != nil {
+            withAnimation(.spring(duration: 0.4, bounce: 0.2)) { reveal = .pictures }
+            try await Task.sleep(for: .seconds(0.95))
+        }
+        withAnimation(Self.settle) { reveal = .stack }
+        try await Task.sleep(for: .seconds(0.3))
+        withAnimation(.spring(duration: 0.6, bounce: 0.36)) { reveal = .fan }
+    }
+
+    private func loadPictures() async {
+        for image in library.images.prefix(CodeTiles.pictureCount) {
+            guard let source = library.thumbnail(image, size: .grid),
+                  let loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels) else { continue }
+            pictures.append(UIImage(cgImage: loaded))
+        }
+    }
+}
+
+enum PairCard {
+    static let gap: CGFloat = 16
+    static let small: CGFloat = 8
+    static let corner: CGFloat = 28
+    static let row: CGFloat = 56
+    static let textInset: CGFloat = 20
+}
+
+private struct RoundGlassButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 21, weight: .medium))
+                .frame(width: PairCard.row, height: PairCard.row)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -90,179 +189,145 @@ private struct ManualPage: View {
     let pairing: Bool
     @Binding var failure: Problem?
     let pair: (String, DeviceLabel) -> Void
-    @State private var entry = ""
+    let scan: () -> Void
     @State private var name = ""
+    @State private var address = ""
     @State private var icon: DeviceIcon?
-    @FocusState private var focused: Bool
+    @FocusState private var focus: Field?
 
-    private var target: String? { DevicesModel.target(from: entry) }
+    private enum Field { case name, address }
 
     var body: some View {
-        Form {
-            Section("Address") {
-                TextField("Address", text: $entry, prompt: Text(verbatim: "laptop or 100.101.102.103"))
-                    .accessibilityIdentifier("Address")
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.go)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .onChange(of: entry) { failure = nil }
+        VStack(spacing: PairCard.gap) {
+            VStack(spacing: PairCard.small) {
+                FieldBox(title: "Name", tapped: { focus = .name }) {
+                    TextField("Name", text: $name, prompt: Text("Optional"))
+                        .accessibilityIdentifier("Name")
+                        .submitLabel(.next)
+                        .focused($focus, equals: .name)
+                        .onSubmit { focus = .address }
+                }
+                FieldBox(title: "Address", tapped: { focus = .address }) {
+                    TextField("Address", text: $address, prompt: Text(verbatim: ""))
+                        .accessibilityIdentifier("Address")
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .focused($focus, equals: .address)
+                        .onSubmit(submit)
+                        .onChange(of: address) { withAnimation { failure = nil } }
+                        .overlay(alignment: .leading) { if address.isEmpty { AddressExamples() } }
+                }
             }
-            Section {
-                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: name), placeholder: "Name (optional)")
-            } header: {
-                Text("Device Details")
-            } footer: {
-                if let failure { ProblemView(problem: failure, compact: true) }
+            IconRow(icon: $icon, automatic: DeviceIcon(rawValue: DeviceRow.symbol(for: name.isEmpty ? address : name)))
+            if let failure {
+                ProblemView(problem: failure, compact: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, PairCard.textInset)
+                    .transition(.opacity)
             }
-            Section {
+            HStack(spacing: PairCard.small) {
+                RoundGlassButton(symbol: "qrcode", label: "Scan QR Code", action: scan)
                 Button(action: submit) {
                     HStack(spacing: 8) {
-                        if pairing { ProgressView() }
-                        Text(pairing ? "Connecting…" : "Connect")
+                        if pairing { ProgressView().tint(.white) }
+                        Text(pairing ? "Pairing" : "Pair")
                     }
-                    .frame(maxWidth: .infinity)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: PairCard.row)
+                    .contentShape(.capsule)
+                    .glassEffect(.regular.tint(.accentColor).interactive(), in: .capsule)
                 }
-                .disabled(target == nil)
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("Pair Device")
             }
         }
-        .navigationTitle("Set Up Manually")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(pairing)
-        .onAppear { focused = true }
     }
 
     private func submit() {
-        if let target { pair(target, DeviceLabel(name: name, icon: icon?.rawValue)) }
+        guard let target = DevicesModel.target(from: address) else {
+            focus = .address
+            return
+        }
+        focus = nil
+        pair(target, DeviceLabel(name: name, icon: icon?.rawValue))
     }
 }
 
-private struct ScanPage: View {
-    let pairing: Bool
-    @Binding var failure: Problem?
-    let pair: (String) -> Void
-    @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
+private struct FieldBox<Content: View>: View {
+    let title: String
+    let tapped: () -> Void
+    @ViewBuilder var content: Content
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var access = ScanPage.cameraAccess
-    @State private var scans = 0
-
-    private static var cameraAccess: CodeScanner.Access { SampleDevices.cameraAccess ?? CodeScanner.access }
-
-    // The simulator has no camera; sample mode shows a stand-in so the layout can be seen.
-    private var showsCamera: Bool {
-        switch access {
-        case .ready, .ask: true
-        case .off, .blocked: false
-        case .none: SampleDevices.enabled
-        }
-    }
-
-    private var statusOverCamera: Bool { showsCamera && !typeSize.isAccessibilitySize }
 
     var body: some View {
-        Group {
-            if statusOverCamera {
-                VStack(spacing: 12) {
-                    camera.frame(maxHeight: .infinity)
-                    hint
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
+            Text(title)
+                .fontWeight(.medium)
+                .frame(minWidth: 80, alignment: .leading)
+                .accessibilityHidden(true)
+            content
+        }
+        .padding(.horizontal, PairCard.textInset)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: PairCard.row, alignment: .leading)
+        .background(Color(.quaternarySystemFill), in: .rect(cornerRadius: PairCard.corner))
+        .contentShape(.rect)
+        .onTapGesture(perform: tapped)
+    }
+}
+
+private struct IconRow: View {
+    @Binding var icon: DeviceIcon?
+    let automatic: DeviceIcon?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(DeviceIcon.allCases) { choice in
+                let selected = choice == icon ?? automatic
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { icon = choice }
+                } label: {
+                    Circle()
+                        .fill(selected ? Color.primary : Color(.quaternarySystemFill))
+                        .overlay {
+                            Image(systemName: choice.symbol)
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundStyle(selected ? Color(.systemBackground) : Color.primary)
+                        }
+                        .contentShape(.circle)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 4)
-            } else {
-                ScrollView {
-                    VStack(spacing: 16) {
-                        if showsCamera, failure == nil { camera.frame(height: 260) }
-                        status
-                        hint
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choice.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .navigationTitle("Pair via QR Code")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(pairing)
+        .animation(.snappy(duration: 0.25), value: automatic)
+    }
+}
+
+private struct AddressExamples: View {
+    private static let all = ["gaming-pc", "100.101.102.103", "mac-mini.tail1234.ts.net"]
+    @State private var index = 0
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text(verbatim: Self.all[index])
+                .foregroundStyle(Color(.placeholderText))
+                .lineLimit(1)
+                .id(index)
+                .transition(.opacity)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
         .task {
-            if access == .ask { access = await CodeScanner.requestAccess() }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { access = Self.cameraAccess }
-        }
-    }
-
-    private var hint: some View {
-        Text("Scan the QR code from **Pair** in Kura on your other device.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 12)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var camera: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if access == .ready, failure == nil {
-                    CodeScanner(region: Viewfinder.square(in: geometry.size)) { link in
-                        pair(link)
-                    } failed: { _ in failure = .camera }
-                    .id(scans)
-                } else if SampleDevices.enabled, access == .none {
-                    SampleCamera()
-                } else {
-                    Color.black
-                }
-                if failure == nil, !pairing, access == .ready || SampleDevices.enabled {
-                    Viewfinder().allowsHitTesting(false)
-                }
-                if statusOverCamera { status.padding(16) }
+            while (try? await Task.sleep(for: .seconds(3))) != nil {
+                withAnimation(.easeInOut(duration: 0.4)) { index = (index + 1) % Self.all.count }
             }
-        }
-        .frame(maxWidth: .infinity)
-        .clipShape(.rect(cornerRadius: 28))
-    }
-
-    @ViewBuilder private var status: some View {
-        if pairing {
-            ProgressView("Pairing…")
-                .padding(16)
-                .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        } else if let failure {
-            ProblemView(problem: failure) {
-                Button("Try Again") {
-                    self.failure = nil
-                    scans += 1
-                }
-                .buttonStyle(.bordered)
-            }
-            .padding(20)
-            .frame(maxWidth: 320)
-            .background(.regularMaterial, in: .rect(cornerRadius: 20))
-        } else if access == .off {
-            VStack(spacing: 12) {
-                Text("Kura needs the camera to scan the QR code.")
-                    .multilineTextAlignment(.center)
-                Button("Allow Camera", systemImage: "camera") {
-                    if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding(16)
-            .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        } else if access == .blocked {
-            Text("The camera isn't available to Kura on this iPhone, so it can't scan the QR code. Screen Time or your organization may limit it.")
-                .multilineTextAlignment(.center)
-                .padding(16)
-                .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        } else if !showsCamera {
-            Text("This iPhone has no camera to scan the QR code with.")
-                .multilineTextAlignment(.center)
-                .padding(16)
-                .background(.regularMaterial, in: .rect(cornerRadius: 16))
         }
     }
 }
@@ -297,64 +362,4 @@ struct DeviceLabelRow: View {
                 .submitLabel(.done)
         }
     }
-}
-
-private struct Viewfinder: View {
-    static func square(in size: CGSize) -> CGRect {
-        let side = max(min(size.width, size.height) - 72, 0)
-        return CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let square = Self.square(in: geometry.size)
-            Corners(length: square.width * 0.16)
-                .stroke(.white, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                .shadow(color: .black.opacity(0.6), radius: 1.5)
-                .frame(width: square.width, height: square.height)
-                .position(x: square.midX, y: square.midY)
-        }
-    }
-
-    private struct Corners: Shape {
-        let length: CGFloat
-
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            let r: CGFloat = 14
-            for (corner, dx, dy) in [(CGPoint(x: rect.minX, y: rect.minY), 1.0, 1.0), (CGPoint(x: rect.maxX, y: rect.minY), -1.0, 1.0),
-                                     (CGPoint(x: rect.minX, y: rect.maxY), 1.0, -1.0), (CGPoint(x: rect.maxX, y: rect.maxY), -1.0, -1.0)] {
-                path.move(to: CGPoint(x: corner.x, y: corner.y + dy * length))
-                path.addLine(to: CGPoint(x: corner.x, y: corner.y + dy * r))
-                path.addQuadCurve(to: CGPoint(x: corner.x + dx * r, y: corner.y), control: corner)
-                path.addLine(to: CGPoint(x: corner.x + dx * length, y: corner.y))
-            }
-            return path
-        }
-    }
-}
-
-private struct SampleCamera: View {
-    var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(white: 0.22), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)
-            if let qr = Self.qr {
-                Image(uiImage: qr)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 120, height: 120)
-                    .padding(10)
-                    .background(.white, in: .rect(cornerRadius: 8))
-                    .rotation3DEffect(.degrees(12), axis: (x: 1, y: -0.4, z: 0))
-                    .opacity(0.85)
-            }
-        }
-    }
-
-    private static let qr: UIImage? = {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data("kura://pair?address=100.64.0.7:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_".utf8)
-        guard let image = filter.outputImage, let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
-        return UIImage(cgImage: cg)
-    }()
 }

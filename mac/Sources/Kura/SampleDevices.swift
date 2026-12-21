@@ -10,6 +10,12 @@ enum SampleDevices {
     default: nil
     }
 
+    static func pair(_ target: String) async throws -> DeviceIdentity {
+        try await Task.sleep(for: .seconds(0.6))
+        if target == "offline" { throw KuraError(code: "unreachable", message: "offline") }
+        return DeviceIdentity(name: "Gaming PC", fingerprint: "5b2e9c41d7f0", short: "5b2e 9c41 d7f0")
+    }
+
     static let tailnetName = "alexs-iphone.tail1234.ts.net"
 
     static let thisDevice = decode(ThisDevice.self, #"{"name": "Alex's iPhone", "fingerprint": "e2c67626ac98d1f04b3a", "short": "e2c6 7626 ac98", "port": 7890, "tailscale": {"enabled": false, "off": "Tailscale isn't running."}}"#)

@@ -20,13 +20,32 @@ final class PictureTour: KuraTestCase {
         goBack(from: "Studio Mac")
         goBack(from: "Devices")
 
+        picturePairing()
+    }
+
+    func testPairing() throws {
+        try launch()
+        tap(app.buttons["Settings"])
+        picturePairing()
+    }
+
+    private func picturePairing() {
         tap(app.buttons["Pair"])
-        picture("add-device")
-        tap(app.buttons["Pair via QR Code"])
+        eventually("the camera") { app.buttons["Camera"].exists }
         picture("pair-scan")
-        goBack(from: "Pair via QR Code")
         tap(app.buttons["Set Up Manually"])
         picture("pair-manual")
+        tap(app.textFields["Address"])
+        app.textFields["Address"].typeText("offline")
+        picture("pair-manual-typing")
+        tap(app.buttons["Pair Device"])
+        eventually("the problem") { text(startingWith: "Can't Reach").exists }
+        picture("pair-problem")
+        tap(app.buttons["Scan QR Code"])
+        tap(app.buttons["Camera"])
+        eventually("the paired device") { text(startingWith: "Gaming PC").exists }
+        Thread.sleep(forTimeInterval: 2)
+        picture("pair-done")
     }
 
     func testSmallGrid() throws {
@@ -42,14 +61,10 @@ final class PictureTour: KuraTestCase {
     }
 
     private func picture(_ name: String) {
-        for (look, appearance) in [("light", XCUIDevice.Appearance.light), ("dark", .dark)] {
-            XCUIDevice.shared.appearance = appearance
-            Thread.sleep(forTimeInterval: 1)
-            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            attachment.name = "ios-\(name)-\(look)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-        XCUIDevice.shared.appearance = .light
+        Thread.sleep(forTimeInterval: 1)
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "ios-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

@@ -128,10 +128,15 @@ final class DevicesModel {
         return target.isEmpty ? nil : target
     }
 
-    func pair(_ target: String, label: DeviceLabel = DeviceLabel()) async throws {
+    @discardableResult
+    func pair(_ target: String, label: DeviceLabel = DeviceLabel()) async throws -> DeviceIdentity {
+        #if os(iOS)
+        if SampleDevices.enabled { return try await SampleDevices.pair(target) }
+        #endif
         let device = try await control.pair(target)
         if !label.isEmpty { labels.set(label, for: device.fingerprint) }
         await refresh()
+        return device
     }
 
     func dismissJoined() {
