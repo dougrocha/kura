@@ -11,6 +11,15 @@ Simulator: `just ios`. Your phone, with a free Apple ID (TestFlight needs the pa
 
 A free install stops opening after 7 days: plug in and run `just ios-phone`. Your library stays.
 
+## Tests
+
+`just ios-test` builds the app and uses it in the simulator the way a person would, on sample
+images and sample devices. No window opens. It checks what needs a phone's screen; the rules
+behind it are tested by `just mac-test`, which shares the code.
+
+`just screens <folder> ios` takes pictures of every screen, light and dark. Take them only when a
+pull request needs a before and after. They test nothing.
+
 ## Share to Kura
 
 Share › Kura in Photos, Safari, Files and others adds the images. Kura imports them the next
@@ -19,9 +28,8 @@ time it opens.
 ## Syncing with a Linux machine
 
 With the Tailscale app connected on the phone, a Linux machine signed in as
-you already reaches the phone's Kura and trusts it. The phone has to trust it once:
-
-1. On the Linux machine, run `kura sync pair`.
-2. On the phone, open Settings › Pair and scan the QR code it prints.
+you already reaches the phone's Kura and trusts it. The phone has to trust it once: in
+Settings › Pair › Set Up Manually, enter the machine's Tailscale name or address. Without
+Tailscale, run `kura sync pair` there and scan the QR code it prints.
 
 The phone syncs while Kura is open.

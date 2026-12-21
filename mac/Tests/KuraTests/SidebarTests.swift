@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import Testing
 
 @testable import Kura
@@ -7,89 +6,98 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SidebarTests {
-    private struct OpensClosed: View {
-        @State private var columns = NavigationSplitViewVisibility.detailOnly
-
-        var body: some View {
-            NavigationSplitView(columnVisibility: $columns) {
-                List { Text("Image") }
-                    .sidebarStaysOpen(width: 260, in: 220...320)
-            } detail: {
-                Text("Detail")
+    @Test(arguments: Sidebar.allCases) func draggingNeverClosesItAtAnyWindowSize(_ kind: Sidebar) async throws {
+        let screen = try #require(NSScreen.main)
+        let usable = screen.visibleFrame
+        try await SidebarWindow.with(kind) { opened in
+            @MainActor func dragToBothEnds(_ size: String) async throws {
+                let far = opened.window.frame.width + 600
+                try opened.drag(to: -600, far, -600, step: size)
+                try await opened.expectOpen("\(size), dragged past the narrow end", width: kind.range.lowerBound)
+                try opened.drag(to: far, step: size)
+                try await opened.expectOpen("\(size), dragged past the wide end", width: kind.range.upperBound)
             }
-            .frame(minWidth: 760, minHeight: 480)
+            try await dragToBothEnds("1000 wide")
+            try opened.drag(to: kind.range.lowerBound + 20, step: "inside")
+            try await opened.expectOpen("dragged inside its range", width: kind.range.lowerBound + 20)
+            for (size, frame) in [
+                ("whole screen", screen.frame),
+                ("left half", NSRect(x: usable.minX, y: usable.minY, width: usable.width / 2, height: usable.height)),
+                ("quarter", NSRect(x: usable.minX, y: usable.minY, width: usable.width / 2, height: usable.height / 2)),
+            ] {
+                opened.window.setFrame(frame, display: true)
+                try await opened.expectOpen(size)
+                try await dragToBothEnds(size)
+            }
+            opened.window.setContentSize(NSSize(width: 100, height: 100))
+            try await opened.expectOpen("smallest")
+            #expect(opened.window.contentLayoutRect.width == kind.minimum.width)
+            try await dragToBothEnds("smallest")
+            #expect(opened.detail.frame.width >= kind.minimum.width - kind.range.upperBound - 2)
         }
     }
 
-    private struct Opened {
-        let window: NSWindow
-        let split: NSSplitView
-        let controller: NSSplitViewController
-
-        @MainActor var item: NSSplitViewItem { controller.splitViewItems[0] }
-        @MainActor var sidebar: CGFloat { split.arrangedSubviews[0].frame.width }
-    }
-
-    private func open(_ view: some View) async throws -> Opened {
-        _ = NSApplication.shared
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-        window.isReleasedWhenClosed = false
-        await settle()
-        func find(_ view: NSView) -> NSSplitView? {
-            (view as? NSSplitView) ?? view.subviews.lazy.compactMap(find).first
+    @Test(arguments: Sidebar.allCases) func closingItInCodeOpensItAgain(_ kind: Sidebar) async throws {
+        try await SidebarWindow.with(kind) { opened in
+            opened.controller.toggleSidebar(nil)
+            try await opened.expectOpen("toggled")
+            opened.item.isCollapsed = true
+            try await opened.expectOpen("collapsed")
+            opened.item.canCollapse = true
+            try await opened.expectOpen("allowed to collapse")
+            opened.item.canCollapseFromWindowResize = true
+            try await opened.expectOpen("allowed to collapse with the window")
+            opened.split.setPosition(0, ofDividerAt: 0)
+            try await opened.expectOpen("moved to 0", width: kind.range.lowerBound)
+            opened.split.setPosition(2000, ofDividerAt: 0)
+            try await opened.expectOpen("moved to 2000", width: kind.range.upperBound)
         }
-        let split = try #require(window.contentView.flatMap(find))
-        return Opened(window: window, split: split, controller: try #require(split.delegate as? NSSplitViewController))
     }
 
-    private func settle() async {
-        try? await Task.sleep(for: .milliseconds(400))
-    }
-
-    private func staysOpen(_ view: some View, in range: ClosedRange<CGFloat>, minimum: CGSize) async throws {
-        let opened = try await open(view)
-        defer { opened.window.close() }
-        func expectOpen(_ step: Comment, width: CGFloat? = nil) async {
-            await settle()
-            #expect(!opened.item.isCollapsed, step)
-            #expect(!opened.item.canCollapse, step)
-            #expect(range.contains(opened.sidebar), step)
-            if let width { #expect(opened.sidebar == width, step) }
+    @Test func switchingSettingsPanesWhileDraggingKeepsIt() async throws {
+        try await SidebarWindow.with(.settings) { opened in
+            let panes: [SettingsView.Pane] = [.devices, .keyboard, .general]
+            for (pane, x) in zip(panes + panes, [-600, 2000, -600, 2000, -600, 2000] as [CGFloat]) {
+                NotificationCenter.default.post(name: ScreenTour.showPane, object: pane)
+                try opened.drag(to: x, step: pane.title)
+                try await opened.expectOpen(pane.title)
+                #expect(opened.window.title == pane.title)
+            }
         }
-        opened.window.setContentSize(NSSize(width: 1000, height: 600))
-        await expectOpen("opened")
-        opened.split.setPosition(0, ofDividerAt: 0)
-        await expectOpen("dragged to 0", width: range.lowerBound)
-        opened.split.setPosition(2000, ofDividerAt: 0)
-        await expectOpen("dragged to 2000", width: range.upperBound)
-        opened.controller.toggleSidebar(nil)
-        await expectOpen("toggled")
-        opened.window.setContentSize(NSSize(width: 100, height: 100))
-        await expectOpen("window shrunk")
-        #expect(opened.window.contentLayoutRect.width == minimum.width)
-        #expect(opened.split.frame.width - opened.sidebar >= minimum.width - range.upperBound)
-        opened.item.isCollapsed = true
-        await expectOpen("collapsed by code")
-        opened.split.setPosition(0, ofDividerAt: 0)
-        await expectOpen("dragged to 0 again", width: range.lowerBound)
     }
 
-    private func library() -> LibraryModel {
-        LibraryModel(snapshots: SnapshotStore(url: FileManager.default.temporaryDirectory.appending(path: "kura-\(UUID())/library.json")))
+    @Test func twoMainWindowsEachKeepTheirOwn() async throws {
+        try await SidebarWindow.with(.main) { first in
+            try await SidebarWindow.with(.main) { second in
+                try first.drag(to: -600, step: "first")
+                try second.drag(to: 2000, step: "second")
+                try await first.expectOpen("first", width: first.range.lowerBound)
+                try await second.expectOpen("second", width: second.range.upperBound)
+                second.controller.toggleSidebar(nil)
+                try await second.expectOpen("second toggled", width: second.range.upperBound)
+                try await first.expectOpen("first after the second", width: first.range.lowerBound)
+            }
+        }
     }
 
-    @Test func theMainSidebarStaysOpen() async throws {
-        let view = ContentView().environment(library()).environment(Updater())
-            .frame(minWidth: ContentView.minimum.width, minHeight: ContentView.minimum.height)
-        try await staysOpen(view, in: ContentView.sidebarRange, minimum: ContentView.minimum)
+    @Test func aSettingsFrameSavedTooSmallOpensAtTheMinimum() async throws {
+        try await SidebarWindow.with(.settings, savedFrame: "100 100 300 200 0 0 1440 870 ") { opened in
+            #expect(opened.window.contentLayoutRect.size == SettingsView.minimum)
+        }
     }
 
-    @Test func theSettingsSidebarStaysOpen() async throws {
-        let view = SettingsView().environment(library()).environment(Updater()).environment(Keybindings()).environment(HotKeyStatus())
-        try await staysOpen(view, in: SettingsView.sidebarRange, minimum: SettingsView.minimum)
-    }
-
-    @Test func aSidebarRestoredClosedOpensAndStaysOpen() async throws {
-        try await staysOpen(OpensClosed(), in: 220...320, minimum: CGSize(width: 760, height: 480))
+    @Test func closingAWindowFreesItsSidebar() async throws {
+        weak var item: NSSplitViewItem?
+        weak var watcher: NSView?
+        try await SidebarWindow.with(.settings) { opened in
+            @MainActor func find(_ view: NSView) -> NSView? {
+                NSStringFromClass(type(of: view)).contains("Probe") ? view : view.subviews.lazy.compactMap(find).first
+            }
+            item = opened.item
+            watcher = opened.window.contentView.flatMap(find)
+            #expect(item != nil && watcher != nil)
+        }
+        try await eventually("the closed window kept its split view item") { item == nil }
+        try await eventually("the closed window kept its watcher") { watcher == nil }
     }
 }

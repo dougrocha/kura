@@ -7,14 +7,16 @@ ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScann
 shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesModel","DeviceViews","ServerPane","TailscaleCard", "AppIconImage", "LibraryCache", "AnimatedImage", "CopyBurst", "Notice", "Appearance", "SampleDevices", "DeviceLabels"]
 files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
 ext_files = [("ios","ShareInbox"), ("shared","Appearance"), ("share","ShareViewController")]
-ui_files = ["ScreenshotTests"]
+ui_files = ["KuraTestCase", "AppTests", "PictureTour"]
 for folder, listed, name in (("Sources", ios, "ios"), ("ShareExtension", ["ShareViewController"], "ext_files"), ("UITests", ui_files, "ui_files")):
     on_disk = {f[:-6] for f in os.listdir(os.path.join(here, folder)) if f.endswith(".swift")}
     if on_disk != set(listed):
         raise SystemExit(f"genproj.py: ios/{folder} has {sorted(on_disk - set(listed))} not in `{name}` and lists {sorted(set(listed) - on_disk)} not on disk. "
                          "Add or remove the file in genproj.py; Xcode edits to the project are overwritten by ios/build.sh.")
-def write_plist(path, data):
-    with open(path, "wb") as f: plistlib.dump(data, f)
+def write(path, data):
+    if os.path.exists(path) and open(path, "rb").read() == data: return
+    with open(path, "wb") as f: f.write(data)
+def write_plist(path, data): write(path, plistlib.dumps(data))
 entitlements = {"com.apple.security.application-groups": ["$(KURA_APP_GROUP)"]}
 os.makedirs(os.path.join(here, "ShareExtension"), exist_ok=True)
 write_plist(os.path.join(here, "Kura.entitlements"), entitlements)
@@ -281,13 +283,13 @@ w("/* End XCBuildConfiguration section */\n\n/* Begin XCConfigurationList sectio
 for key,items in [('clproject',['pdebug','prelease']),('cltarget',['tdebug','trelease']),('clext',['xdebug','xrelease']),('clui',['uidebug','uirelease'])]:
     w(f"\t\t{oid(key)} = {{\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\t{oid(items[0])},\n\t\t\t\t{oid(items[1])},\n\t\t\t);\n\t\t\tdefaultConfigurationIsVisible = 0;\n\t\t\tdefaultConfigurationName = Release;\n\t\t}};\n")
 w("/* End XCConfigurationList section */\n\t};\n\trootObject = " + oid('project') + " /* Project object */;\n}\n")
-open(out,'w').write("".join(L))
+write(out, "".join(L).encode())
 
 scheme_dir = os.path.join(here, "Kura.xcodeproj", "xcshareddata", "xcschemes")
 os.makedirs(scheme_dir, exist_ok=True)
 def ref(key, name, product):
     return f'BlueprintIdentifier = "{oid(key)}" BuildableName = "{product}" BlueprintName = "{name}" ReferencedContainer = "container:Kura.xcodeproj"'
-open(os.path.join(scheme_dir, "KuraScreens.xcscheme"), "w").write(f"""<?xml version="1.0" encoding="UTF-8"?>
+write(os.path.join(scheme_dir, "KuraUITests.xcscheme"), f"""<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion = "2720" version = "1.7">
    <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
       <BuildActionEntries>
@@ -296,7 +298,7 @@ open(os.path.join(scheme_dir, "KuraScreens.xcscheme"), "w").write(f"""<?xml vers
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
-   <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv = "YES">
+   <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "" selectedLauncherIdentifier = "Xcode.IDEFoundation.Launcher.PosixSpawn" shouldUseLaunchSchemeArgsEnv = "YES" preferredScreenCaptureFormat = "screenshots" systemAttachmentLifetime = "keepNever">
       <Testables>
          <TestableReference skipped = "NO">
             <BuildableReference BuildableIdentifier = "primary" {ref('uitarget', 'KuraUITests', 'KuraUITests.xctest')}></BuildableReference>
@@ -309,8 +311,8 @@ open(os.path.join(scheme_dir, "KuraScreens.xcscheme"), "w").write(f"""<?xml vers
       </BuildableProductRunnable>
    </LaunchAction>
 </Scheme>
-""")
-open(os.path.join(scheme_dir, "Kura.xcscheme"), "w").write(f"""<?xml version="1.0" encoding="UTF-8"?>
+""".encode())
+write(os.path.join(scheme_dir, "Kura.xcscheme"), f"""<?xml version="1.0" encoding="UTF-8"?>
 <Scheme LastUpgradeVersion = "2720" version = "1.7">
    <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
       <BuildActionEntries>
@@ -326,4 +328,4 @@ open(os.path.join(scheme_dir, "Kura.xcscheme"), "w").write(f"""<?xml version="1.
    </LaunchAction>
    <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES"></ArchiveAction>
 </Scheme>
-""")
+""".encode())

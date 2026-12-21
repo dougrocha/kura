@@ -15,17 +15,17 @@ enum SampleDevices {
     static let thisDevice = decode(ThisDevice.self, #"{"name": "Alex's iPhone", "fingerprint": "e2c67626ac98d1f04b3a", "short": "e2c6 7626 ac98", "port": 7890, "tailscale": {"enabled": false, "off": "Tailscale isn't running."}}"#)
 
     static let rows: [DeviceRow] = [
-        row("Alex's MacBook Pro", "4f1a9c02be77", "100.64.0.12:7890", tailscale: "alexs-macbook-pro.tail1234.ts.net", synced: 40, trust: #"["tailnet", "code"]"#),
-        row("Studio Mac", "9d3e51a0c4b8", "192.168.1.40:7890", synced: 3 * 86400 + 600, trust: #"["code"]"#, problem: "offline"),
-        row("alexs-ipad", "71c0d2e95a44", "192.168.1.44:7890", tailscale: "alexs-ipad-pro-12-9-inch.tail1234.ts.net", synced: 86400, trust: #"["code"]"#, problem: "refused"),
+        row("Alex's MacBook Pro", "4f1a9c02be77", "100.64.0.12:7890", tailscale: "alexs-macbook-pro.tail1234.ts.net", synced: 40, trust: #"["tailnet", "paired"]"#),
+        row("Studio Mac", "9d3e51a0c4b8", "192.168.1.40:7890", synced: 3 * 86400 + 600, trust: #"["paired"]"#, problem: "offline"),
+        row("alexs-ipad", "71c0d2e95a44", "192.168.1.44:7890", tailscale: "alexs-ipad-pro-12-9-inch.tail1234.ts.net", synced: 86400, trust: #"["paired"]"#, problem: "refused"),
     ]
     #else
     static let thisDevice = decode(ThisDevice.self, #"{"name": "Alex's MacBook Pro", "fingerprint": "4f1a9c02be77d1f04b3a", "short": "4f1a 9c02 be77", "port": 7879, "tailscale": {"enabled": true, "login": "alex@example.com", "address": "alexs-macbook-pro.tail1234.ts.net"}}"#)
 
     static let rows: [DeviceRow] = [
-        row("Alex's iPhone", "e2c67626ac98", "100.64.0.31:7890", tailscale: "alexs-iphone.tail1234.ts.net", synced: 40, trust: #"["tailnet", "code"]"#),
-        row("Studio Mac", "9d3e51a0c4b8", "192.168.1.40:7879", synced: 3 * 86400 + 600, trust: #"["code"]"#, problem: "offline"),
-        row("Alex's iPad", "71c0d2e95a44", "192.168.1.44:7890", tailscale: "alexs-ipad-pro-12-9-inch.tail1234.ts.net", synced: 86400, trust: #"["code"]"#, problem: "refused"),
+        row("Alex's iPhone", "e2c67626ac98", "100.64.0.31:7890", tailscale: "alexs-iphone.tail1234.ts.net", synced: 40, trust: #"["tailnet", "paired"]"#),
+        row("Studio Mac", "9d3e51a0c4b8", "192.168.1.40:7879", synced: 3 * 86400 + 600, trust: #"["paired"]"#, problem: "offline"),
+        row("Alex's iPad", "71c0d2e95a44", "192.168.1.44:7890", tailscale: "alexs-ipad-pro-12-9-inch.tail1234.ts.net", synced: 86400, trust: #"["paired"]"#, problem: "refused"),
     ]
     #endif
 

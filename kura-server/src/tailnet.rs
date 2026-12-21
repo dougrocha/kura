@@ -60,7 +60,7 @@ pub trait Tailscale: Send + Sync + 'static {
 }
 
 /// 100.64.0.0/10 and fd7a:115c:a1e0::/48, where Tailscale assigns addresses.
-fn in_tailnet_range(ip: IpAddr) -> bool {
+pub(crate) fn in_tailnet_range(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(v4) => v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 0x40,
         IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
@@ -94,6 +94,12 @@ pub(crate) fn find_peer<'a>(peers: impl IntoIterator<Item = &'a Node>, host: &st
         None if host.contains('.') => node.dns_name.as_deref().is_some_and(|dns| dns.eq_ignore_ascii_case(host)),
         None => node.name.eq_ignore_ascii_case(host),
     })
+}
+
+pub(crate) fn tunnel_address(interfaces: &[(String, IpAddr)], to: IpAddr) -> Option<IpAddr> {
+    let (tunnel, _) = interfaces.iter().find(|(_, ip)| ip.is_ipv6() && in_tailnet_range(*ip))?;
+    let mut ours = interfaces.iter().filter(|(name, ip)| name == tunnel && in_tailnet_range(*ip)).map(|(_, ip)| *ip);
+    ours.find(|ip| ip.is_ipv4() == to.is_ipv4())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +452,19 @@ mod tests {
         assert!(yes("fd7a:115c:a1e0::112f:ec4f") && yes("::ffff:100.103.130.84"));
         assert!(!yes("100.63.255.255") && !yes("100.128.0.1") && !yes("192.168.0.73") && !yes("127.0.0.1"));
         assert!(!yes("fd7a:115c:a1e1::1") && !yes("fe80::1") && !yes("::1"));
+    }
+
+    #[test]
+    fn a_phones_tunnel_is_the_interface_with_tailscales_own_range_and_never_the_carriers() {
+        let on = |name: &str, ip: &str| (name.to_owned(), ip.parse::<IpAddr>().unwrap());
+        let carrier = [on("pdp_ip0", "100.70.1.2"), on("en0", "192.168.0.5"), on("utun3", "fe80::1")];
+        let to = |interfaces: &[_], ip: &str| tunnel_address(interfaces, ip.parse().unwrap()).map(|ip| ip.to_string());
+        assert_eq!(to(&carrier, "100.64.0.2"), None);
+        assert_eq!(to(&[], "100.64.0.2"), None);
+
+        let tailscale = [&carrier[..], &[on("utun4", "100.64.0.9"), on("utun4", "fd7a:115c:a1e0::9")]].concat();
+        assert_eq!(to(&tailscale, "100.64.0.2").as_deref(), Some("100.64.0.9"));
+        assert_eq!(to(&tailscale, "fd7a:115c:a1e0::2").as_deref(), Some("fd7a:115c:a1e0::9"));
     }
 
     #[test]

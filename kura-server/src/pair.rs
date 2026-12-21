@@ -1,7 +1,7 @@
 use std::{
     convert::Infallible,
     fmt,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::Path,
     sync::{Arc, Mutex},
     task::Poll,
@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     HttpPeer, control,
     device::{self, Device, Fingerprint, PairedDevice, clean_name},
+    discover,
     error::{ApiError, ApiResult, blocking},
     extract::Json as JsonBody,
     peer::{Bind, host_and_port},
@@ -306,7 +307,10 @@ pub struct Found {
 #[derive(Debug, Clone)]
 pub enum TailnetPairing {
     Paired(Found),
+    Saved(PairedDevice),
     NeedsLink,
+    TailscaleOff,
+    NotAccepted,
 }
 
 pub async fn pair_over_tailnet(address: &str, device: &Device, link: &Link, port: u16) -> Result<TailnetPairing> {
@@ -318,7 +322,13 @@ async fn over_tailnet(host: &str, port: u16, device: &Device, link: &Link) -> Re
     if !link.enabled_off_thread().await {
         return Ok(TailnetPairing::NeedsLink);
     }
-    let Tailnet::Running { me, peers, .. } = link.status().await else { return Ok(TailnetPairing::NeedsLink) };
+    let (me, peers) = match link.status().await {
+        Tailnet::Running { me, peers, .. } => (me, peers),
+        Tailnet::Off { installed: true, .. } => return Ok(TailnetPairing::NeedsLink),
+        Tailnet::Off { installed: false, .. } => {
+            return through_tunnel(host, port, device, &discover::interfaces()).await;
+        }
+    };
     let Some((node, Route { remote, local })) = tailnet::own_device(&me, &peers, host, port) else {
         return Ok(TailnetPairing::NeedsLink);
     };
@@ -341,6 +351,48 @@ async fn over_tailnet(host: &str, port: u16, device: &Device, link: &Link) -> Re
         node: node.id.clone(),
         address: remote,
     }))
+}
+
+async fn through_tunnel(
+    host: &str,
+    port: u16,
+    device: &Device,
+    interfaces: &[(String, IpAddr)],
+) -> Result<TailnetPairing> {
+    let name = host.trim_matches(['[', ']']);
+    let found: Vec<SocketAddr> = match name.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => tokio::net::lookup_host((name, port)).await.map(Iterator::collect).unwrap_or_default(),
+    };
+    let Some(remote) = found.iter().find(|address| tailnet::in_tailnet_range(address.ip())) else {
+        let tunnel_is_up = interfaces.iter().any(|(_, ip)| tailnet::tunnel_address(interfaces, *ip).is_some());
+        return match (found.is_empty(), tunnel_is_up) {
+            (true, true) => Err(Error::Unreachable(format!("couldn't find {host}"))),
+            (true, false) => Ok(TailnetPairing::TailscaleOff),
+            (false, _) => Ok(TailnetPairing::NeedsLink),
+        };
+    };
+    match tailnet::tunnel_address(interfaces, remote.ip()) {
+        Some(local) => join(name, *remote, Bind::Tailnet(local), device).await,
+        None => Ok(TailnetPairing::TailscaleOff),
+    }
+}
+
+pub(crate) async fn join(typed: &str, remote: SocketAddr, bind: Bind, device: &Device) -> Result<TailnetPairing> {
+    let address = remote.to_string();
+    let peer = HttpPeer::build(&address, device, Pin::FirstSeen, bind)?;
+    match kura_core::Peer::hello(&peer).await {
+        Err(Error::Refused { .. }) => return Ok(TailnetPairing::NotAccepted),
+        result => result?,
+    };
+    let fingerprint = peer.last_accepted_fingerprint().expect("a reply means TLS showed a certificate");
+    let known = peer.tailscale_name();
+    let name = known.as_deref().and_then(|full| full.split('.').next()).unwrap_or(typed);
+    let them =
+        PairedDevice { fingerprint, name: clean_name(name), paired_at: Timestamp::now(), address: Some(address) };
+    let (paired, blocked, saved) = (device.paired.clone(), device.blocked.clone(), them.clone());
+    blocking(move || device::pair(&paired, &blocked, saved)).await?;
+    Ok(TailnetPairing::Saved(them))
 }
 
 #[cfg(test)]
@@ -378,6 +430,25 @@ mod tests {
         let shared_in = ts_node(3, "laptop", "other.ts.net", 2);
         let tagged = tailnet::Node { tagged: true, ..ts_node(4, "server", "example.ts.net", 1) };
         (me, vec![shared_in, laptop, tagged])
+    }
+
+    #[tokio::test]
+    async fn a_phone_dials_only_tailscale_addresses_and_only_while_tailscale_is_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = Device::open(&tmp.path().join("device")).unwrap();
+        let off = [("pdp_ip0".to_owned(), "100.70.1.2".parse().unwrap())];
+        for (typed, wanted) in [
+            ("100.64.0.2", "TailscaleOff"),
+            ("[fd7a:115c:a1e0::2]", "TailscaleOff"),
+            ("nosuch.invalid", "TailscaleOff"),
+            ("192.168.0.2", "NeedsLink"),
+            ("localhost", "NeedsLink"),
+        ] {
+            let pairing = through_tunnel(typed, SYNC_PORT, &device, &off).await.unwrap();
+            assert_eq!(format!("{pairing:?}"), wanted, "{typed}");
+        }
+        let on = [("utun4".to_owned(), "fd7a:115c:a1e0::9".parse().unwrap())];
+        assert!(through_tunnel("nosuch.invalid", SYNC_PORT, &device, &on).await.unwrap_err().is_unreachable());
     }
 
     #[test]

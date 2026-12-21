@@ -564,7 +564,7 @@ join_clear :: proc(j: ^Join) {
 
 pairing_problem :: proc(error: Api_Error) -> Sync_Problem {
 	switch error.code {
-	case "link_needed":
+	case "link_needed", "tailscale_off", "not_accepted":
 		return .Not_On_Tailnet
 	case "unreachable":
 		return .Unreachable

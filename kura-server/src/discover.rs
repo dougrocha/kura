@@ -21,6 +21,11 @@ pub(crate) fn lan_addresses() -> Vec<IpAddr> {
     lan
 }
 
+pub(crate) fn interfaces() -> Vec<(String, IpAddr)> {
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    all.into_iter().map(|interface| (interface.name.clone(), interface.ip())).collect()
+}
+
 const SERVICE: &str = "_kura._tcp.local.";
 const VERSION: &str = "1";
 const MAX_DNS_LABEL: usize = 63;

@@ -120,7 +120,11 @@ test *args:
 mac-test:
     swift test --package-path mac
 
-# Screenshots of the real Mac and iPhone apps, light and dark, on sample data, e.g. `just screens /tmp/shots mac`, or `just screens /tmp/shots ios testScreens` for named iPhone tests
+# The iPhone app's checks in the simulator; name some to run only those, e.g. `just ios-test testKeyboardAndRotation`
+ios-test *tests:
+    scripts/ios-test.sh {{tests}}
+
+# Pictures of the real Mac and iPhone apps on sample data, light and dark, for a pull request that needs a before and after, e.g. `just screens /tmp/shots mac`
 screens out only="all" *tests:
     scripts/screens.sh '{{out}}' {{only}} {{tests}}
 

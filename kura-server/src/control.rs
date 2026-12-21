@@ -11,7 +11,9 @@
 //!
 //! Every body is JSON, and an error is the usual `{"code", "message"}`, with
 //! `message` for a person: 400 for bad input, 404 for an unknown device, 409 for
-//! a pairing refused or for one that needs a link (`link_needed`), 502 for a
+//! a pairing refused, for one that needs a link (`link_needed`) or Tailscale
+//! turned on here (`tailscale_off`), and for a device on Tailscale that doesn't
+//! take this one for its owner's (`not_accepted`), 502 for a
 //! device that can't be reached (`unreachable`), 504 for a pull round still
 //! running after 30 s, 503 when sync isn't running or this device is on no
 //! network to pair over, and 500 when this device's own files fail. A pairing
@@ -321,17 +323,30 @@ async fn pair_with(
         ctx.status.poked_by(them.fingerprint);
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
-    let found = pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?;
-    tailnet_paired(&ctx, found, address)
+    let pairing = pair::pair_over_tailnet(address, &ctx.device, &ctx.link, ctx.status.port()).await?;
+    tailnet_paired(&ctx, pairing, address)
 }
 
 fn tailnet_paired(ctx: &Context, pairing: pair::TailnetPairing, whom: &str) -> ApiResult<Json<Identity>> {
-    let pair::TailnetPairing::Paired(found) = pairing else {
-        return Err(ApiError::request(
-            StatusCode::CONFLICT,
-            "link_needed",
-            format!("{whom} isn't one of your devices on Tailscale: scan its QR code or paste its pairing link"),
-        ));
+    let conflict = |code, message| Err(ApiError::request(StatusCode::CONFLICT, code, message));
+    let found = match pairing {
+        pair::TailnetPairing::Paired(found) => found,
+        pair::TailnetPairing::Saved(them) => {
+            ctx.status.poked_by(them.fingerprint);
+            return Ok(Json(Identity::new(&them.name, them.fingerprint)));
+        }
+        pair::TailnetPairing::NeedsLink => {
+            let why =
+                format!("{whom} isn't one of your devices on Tailscale: scan its QR code or paste its pairing link");
+            return conflict("link_needed", why);
+        }
+        pair::TailnetPairing::TailscaleOff => {
+            return conflict("tailscale_off", format!("turn on Tailscale on this device to reach {whom}"));
+        }
+        pair::TailnetPairing::NotAccepted => {
+            let why = format!("{whom} didn't accept this device: check that both use the same Tailscale account");
+            return conflict("not_accepted", why);
+        }
     };
     let seen = Seen { node: found.node, name: found.name.clone(), dns_name: found.dns_name, address: found.address };
     ctx.status.reached_over_tailnet(found.fingerprint, seen);
