@@ -56,25 +56,33 @@ final class AppTests: KuraTestCase {
             goBack(from: "Studio Mac")
             goBack(from: "Devices")
         }
-        step("Open Pair, then its QR code page") {
+        step("Pair by scanning") {
             tap(app.buttons["Pair"])
-            eventually("both ways to pair") { app.buttons["Set Up Manually"].exists && app.buttons["Pair via QR Code"].exists }
-            XCTAssertFalse(app.textFields.firstMatch.exists, "Pair asks for typing before manual setup was chosen")
-            tap(app.buttons["Pair via QR Code"])
-            eventually("what to scan") {
-                app.navigationBars["Pair via QR Code"].exists && text(startingWith: "Scan the QR code from").exists
+            eventually("the camera, and the way to type instead") {
+                app.staticTexts["Scan QR Code"].exists && app.buttons["Set Up Manually"].exists
             }
             XCTAssertFalse(app.textFields.firstMatch.exists, "scanning asks for typing")
-            goBack(from: "Pair via QR Code")
+            tap(app.buttons["Camera"])
+            eventually("the paired device") { text(startingWith: "Gaming PC").label.contains("Paired") }
+            swipeAway()
         }
-        step("Set up a device manually") {
+        step("Pair by typing an address") {
+            tap(app.buttons["Pair"])
             tap(app.buttons["Set Up Manually"])
-            let address = app.textFields["Address"], connect = app.buttons["Connect"]
-            eventually("Address, Name and Connect") { address.exists && app.textFields["Name"].exists && connect.exists }
-            XCTAssertFalse(connect.isEnabled, "Connect works without an address")
+            let address = app.textFields["Address"], pair = app.buttons["Pair Device"]
+            tap(pair)
+            eventually("Pair without an address asks for one") { app.keyboards.firstMatch.exists }
+            address.typeText("offline\n")
+            eventually("why it didn't pair") { text(startingWith: "Can't Reach").exists }
+            XCTAssertEqual(address.value as? String, "offline", "the typed address is gone")
+            tap(app.textFields["Name"])
+            app.textFields["Name"].typeText("Attic")
+            tap(app.buttons["Server"])
             tap(address)
-            address.typeText("laptop")
-            eventually("Connect works once there is an address") { connect.isEnabled }
+            address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "offline".count) + "attic")
+            tap(pair)
+            eventually("the paired device under its chosen name") { text(startingWith: "Attic").label.contains("Paired") }
+            swipeAway()
         }
     }
 
@@ -126,15 +134,20 @@ final class AppTests: KuraTestCase {
             step(largestText ? "At the largest text size" : "At the normal text size") {
                 tap(app.buttons["Settings"])
                 tap(app.buttons["Pair"])
-                tap(app.buttons["Pair via QR Code"])
                 eventually("help that is within reach") { help().exists && help().isHittable }
-                XCTAssertTrue(text(startingWith: "Scan the QR code from").exists, "no hint under the help")
+                XCTAssertTrue(app.buttons["Set Up Manually"].exists, "no way to pair without the camera")
             }
         }
     }
 
     private func step(_ name: String, _ actions: () -> Void) {
         XCTContext.runActivity(named: name) { _ in actions() }
+    }
+
+    private func swipeAway() {
+        let card = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Paired'")).firstMatch
+        drag(from: 0.78, to: 0.98, velocity: .fast)
+        eventually("swiping down closes Pair") { !card.exists }
     }
 
     private func choose(_ title: String, on icon: XCUIElement) {

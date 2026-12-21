@@ -17,7 +17,7 @@ A free install stops opening after 7 days: plug in and run `just ios-phone`. You
 images and sample devices. No window opens. It checks what needs a phone's screen; the rules
 behind it are tested by `just mac-test`, which shares the code.
 
-`just screens <folder> ios` takes pictures of every screen, light and dark. Take them only when a
+`just screens <folder> ios` takes pictures of every screen. Take them only when a
 pull request needs a before and after. They test nothing.
 
 ## Share to Kura
