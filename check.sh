@@ -38,6 +38,13 @@ iphone() {
     just ios-test
 }
 
+forget_worktree() {
+    local target
+    for target in "$main/target" "$main/target/lint" "$main/target/queries"; do
+        [ ! -d "$target" ] || CARGO_TARGET_DIR=$target cargo clean --quiet --workspace
+    done
+}
+
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 main=$(dirname "$common")
 passes=$common/passed
@@ -85,6 +92,11 @@ pass=$(pass_for "$tree")
 if [ -e "$pass" ]; then
     echo "ready: these files already passed on this computer$skipped"
     exit
+fi
+
+if [ "$(git rev-parse --path-format=absolute --git-dir)" != "$common" ]; then
+    forget_worktree
+    trap 'forget_worktree; rm -rf "$tmp" "$lock"' EXIT
 fi
 
 logs=$passes/logs
