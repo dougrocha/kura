@@ -5,12 +5,22 @@ final class AppTests: KuraTestCase {
     func testUsingTheApp() throws {
         try launch(opening: "This is fine")
 
-        step("Close the image editor") {
-            eventually("the editor shows the image's name", within: 30) {
-                app.buttons["Close"].exists && app.textFields["Name"].value as? String == "This is fine"
+        step("Tag the open image, then take the tag off again") {
+            eventually("the card shows the image's name", within: 30) {
+                app.textFields["Name"].exists && app.textFields["Name"].value as? String == "This is fine"
             }
-            tap(app.buttons["Close"])
-            eventually("the editor closes") { !app.buttons["Close"].exists }
+            tap(app.textFields["Add Tag"])
+            app.textFields["Add Tag"].typeText("mood\n")
+            tap(app.buttons["mood"])
+            tap(app.buttons["Remove tag mood"])
+            eventually("the tag is gone") { !app.buttons["mood"].exists && !app.buttons["Remove tag mood"].exists }
+        }
+        step("Rename it and swipe the card away") {
+            let name = app.textFields["Name"]
+            tap(name)
+            name.typeText(" again")
+            swipeAway(from: 0.35, name)
+            eventually("the library shows the new name") { images["This is fine again"].exists }
         }
         step("Copy an image from the library") {
             UIPasteboard.general.items = []
@@ -64,7 +74,7 @@ final class AppTests: KuraTestCase {
             XCTAssertFalse(app.textFields.firstMatch.exists, "scanning asks for typing")
             tap(app.buttons["Camera"])
             eventually("the paired device") { text(startingWith: "Gaming PC").label.contains("Paired") }
-            swipeAway()
+            swipeAway(from: 0.78, text(containing: "Paired"))
         }
         step("Pair by typing an address") {
             tap(app.buttons["Pair"])
@@ -82,13 +92,13 @@ final class AppTests: KuraTestCase {
             address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "offline".count) + "attic")
             tap(pair)
             eventually("the paired device under its chosen name") { text(startingWith: "Attic").label.contains("Paired") }
-            swipeAway()
+            swipeAway(from: 0.78, text(containing: "Paired"))
         }
     }
 
     func testKeyboardAndRotation() throws {
         try launch()
-        let search = app.searchFields["Search"], keyboard = app.keyboards.firstMatch, first = images.firstMatch
+        let search = app.searchFields.firstMatch, keyboard = app.keyboards.firstMatch, first = images.firstMatch
         eventually("the library", within: 30) { first.exists && first.isHittable }
 
         step("The keyboard stays while the images scroll, and dragging down puts it away") {
@@ -144,10 +154,13 @@ final class AppTests: KuraTestCase {
         XCTContext.runActivity(named: name) { _ in actions() }
     }
 
-    private func swipeAway() {
-        let card = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Paired'")).firstMatch
-        drag(from: 0.78, to: 0.98, velocity: .fast)
-        eventually("swiping down closes Pair") { !card.exists }
+    private func swipeAway(from start: CGFloat, _ card: XCUIElement) {
+        drag(from: start, to: 0.98, velocity: .fast)
+        eventually("swiping down closes the card") { !card.exists }
+    }
+
+    private func text(containing part: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
 
     private func choose(_ title: String, on icon: XCUIElement) {

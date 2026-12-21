@@ -4,11 +4,13 @@ import XCTest
 final class PictureTour: KuraTestCase {
     func testScreens() throws {
         try launch(opening: "This is fine")
-        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 30))
-        picture("image-editor")
-        app.swipeUp()
-        picture("image-editor-scrolled")
-        tap(app.buttons["Close"])
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 30))
+        picture("image")
+        tap(app.textFields["Add Tag"])
+        picture("image-typing")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)), withVelocity: .fast, thenHoldForDuration: 0.1)
+        eventually("the card closes") { !name.exists }
         picture("library")
 
         tap(app.buttons["Settings"])

@@ -16,6 +16,7 @@ struct LibraryView: View {
     @State private var step = 0
     @State private var imageToOpenAtLaunch: String?
     @FocusState private var searchFocused: Bool
+    @Namespace private var zoom
 
     init(launch: LaunchConfiguration = LaunchConfiguration()) {
         _imageToOpenAtLaunch = State(initialValue: launch.openImage)
@@ -59,15 +60,15 @@ struct LibraryView: View {
                 step = 0
                 position.scrollTo(y: 0)
             }
-            .navigationTitle(subtitle)
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .toolbar { toolbar }
-            .searchable(text: $library.searchText, prompt: "Search")
+            .searchable(text: $library.searchText, prompt: prompt)
             .searchFocused($searchFocused)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .sheet(item: editedImage) { edited in
-                ImageEditor(hash: edited.id)
+                ImageEditor(hash: edited.id, ratio: ratios[edited.id] ?? 1)
+                    .navigationTransition(.zoom(sourceID: edited.id, in: zoom))
             }
             .confirmationDialog(
                 "Delete \(deleting?.name ?? "")?",
@@ -92,23 +93,25 @@ struct LibraryView: View {
                 }
                 .equatable()
                 .frame(width: tile.frame.width, height: tile.frame.height)
+                .matchedTransitionSource(id: tile.image.hash, in: zoom) { $0.clipShape(.rect(cornerRadius: 12)) }
                 .offset(x: tile.frame.minX, y: tile.frame.minY)
             }
         }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
-                Label("Add Images", systemImage: "plus")
-            }
-            .disabled(library.client == nil)
-        }
         ToolbarItem(placement: .bottomBar) {
             Button("Settings", systemImage: "gearshape") { showingSettings = true }
         }
         ToolbarSpacer(.fixed, placement: .bottomBar)
         DefaultToolbarItem(kind: .search, placement: .bottomBar)
+        ToolbarSpacer(.fixed, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) {
+                Label("Add Images", systemImage: "plus")
+            }
+            .disabled(library.client == nil)
+        }
     }
 
     private var editedImage: Binding<EditedImage?> {
@@ -150,11 +153,8 @@ struct LibraryView: View {
         position.scrollTo(y: target)
     }
 
-    private var subtitle: String {
-        if library.isOpening || library.cantOpen { return "" }
-        let total = library.images.count
-        let shown = library.visibleImages.count
-        return library.searchText.isEmpty ? "\(total.formatted()) images" : "\(shown.formatted()) of \(total.formatted())"
+    private var prompt: String {
+        library.images.isEmpty ? "Search" : "Search \(library.images.count.formatted()) images"
     }
 
     @ViewBuilder private var status: some View {

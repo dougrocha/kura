@@ -12,19 +12,13 @@ struct AddDeviceView: View {
     @State private var paired: PairedDevice?
     @State private var failure: Problem?
     @State private var pictures: [UIImage] = []
-    @State private var height: CGFloat = 454
 
     private enum Way { case scan, manual }
 
     private static let settle = SwiftUI.Animation.spring(duration: 0.5, bounce: 0.14)
 
-    private static var homeIndicator: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.first?.keyWindow?.safeAreaInsets.bottom ?? 0
-    }
-
     var body: some View {
-        ScrollView {
+        BottomCard {
             ZStack(alignment: .top) {
                 if way == .manual, reveal == .hidden {
                     ManualPage(pairing: pairing, failure: $failure, pair: { pair($0, label: $1) }, scan: { show(.scan) })
@@ -33,16 +27,7 @@ struct AddDeviceView: View {
                     scanner.transition(.opacity)
                 }
             }
-            .padding(PairCard.gap)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(height - Self.homeIndicator)])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(PairCard.corner + PairCard.gap)
-        .presentationBackground(Color(.secondarySystemGroupedBackground))
         .interactiveDismissDisabled(pairing)
         .allowsHitTesting(!pairing)
         .sensoryFeedback(.success, trigger: paired) { _, new in new != nil }
@@ -54,7 +39,7 @@ struct AddDeviceView: View {
     }
 
     private var scanner: some View {
-        VStack(spacing: PairCard.gap) {
+        VStack(spacing: CardMetrics.gap) {
             ZStack {
                 if reveal < .stack {
                     ScanBox(reveal: reveal, failure: $failure, found: scanned)
@@ -70,17 +55,17 @@ struct AddDeviceView: View {
             ZStack {
                 if reveal == .hidden { scanRow.transition(.blurReplace) } else { outcome.transition(.blurReplace) }
             }
-            .frame(minHeight: PairCard.row)
+            .frame(minHeight: CardMetrics.row)
             .padding(.bottom, reveal < .stack ? 0 : 12)
         }
     }
 
     private var scanRow: some View {
-        HStack(spacing: PairCard.gap) {
+        HStack(spacing: CardMetrics.gap) {
             Text("Scan QR Code")
                 .font(.title2.bold())
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, PairCard.textInset)
+                .padding(.leading, CardMetrics.textInset)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             RoundGlassButton(symbol: "keyboard", label: "Set Up Manually") { show(.manual) }
@@ -95,7 +80,7 @@ struct AddDeviceView: View {
         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         .minimumScaleFactor(0.7)
         .multilineTextAlignment(.center)
-        .padding(.horizontal, PairCard.textInset)
+        .padding(.horizontal, CardMetrics.textInset)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
@@ -159,32 +144,6 @@ struct AddDeviceView: View {
     }
 }
 
-enum PairCard {
-    static let gap: CGFloat = 16
-    static let small: CGFloat = 8
-    static let corner: CGFloat = 28
-    static let row: CGFloat = 56
-    static let textInset: CGFloat = 20
-}
-
-private struct RoundGlassButton: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 21, weight: .medium))
-                .frame(width: PairCard.row, height: PairCard.row)
-                .contentShape(.circle)
-                .glassEffect(.regular.interactive(), in: .circle)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-}
-
 private struct ManualPage: View {
     let pairing: Bool
     @Binding var failure: Problem?
@@ -198,8 +157,8 @@ private struct ManualPage: View {
     private enum Field { case name, address }
 
     var body: some View {
-        VStack(spacing: PairCard.gap) {
-            VStack(spacing: PairCard.small) {
+        VStack(spacing: CardMetrics.gap) {
+            VStack(spacing: CardMetrics.small) {
                 FieldBox(title: "Name", tapped: { focus = .name }) {
                     TextField("Name", text: $name, prompt: Text("Optional"))
                         .accessibilityIdentifier("Name")
@@ -224,21 +183,17 @@ private struct ManualPage: View {
             if let failure {
                 ProblemView(problem: failure, compact: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, PairCard.textInset)
+                    .padding(.horizontal, CardMetrics.textInset)
                     .transition(.opacity)
             }
-            HStack(spacing: PairCard.small) {
+            HStack(spacing: CardMetrics.small) {
                 RoundGlassButton(symbol: "qrcode", label: "Scan QR Code", action: scan)
                 Button(action: submit) {
                     HStack(spacing: 8) {
                         if pairing { ProgressView().tint(.white) }
                         Text(pairing ? "Pairing" : "Pair")
                     }
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: PairCard.row)
-                    .contentShape(.capsule)
-                    .glassEffect(.regular.tint(.accentColor).interactive(), in: .capsule)
+                    .mainButtonLabel()
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("Pair Device")
@@ -272,11 +227,9 @@ private struct FieldBox<Content: View>: View {
                 .accessibilityHidden(true)
             content
         }
-        .padding(.horizontal, PairCard.textInset)
+        .padding(.horizontal, CardMetrics.textInset)
         .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, minHeight: PairCard.row, alignment: .leading)
-        .background(Color(.quaternarySystemFill), in: .rect(cornerRadius: PairCard.corner))
-        .contentShape(.rect)
+        .cardBox()
         .onTapGesture(perform: tapped)
     }
 }

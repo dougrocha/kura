@@ -45,7 +45,7 @@ struct ScanBox: View {
         }
         .frame(maxWidth: .infinity)
         .background(Color(.quaternarySystemFill))
-        .clipShape(.rect(cornerRadius: PairCard.corner))
+        .clipShape(.rect(cornerRadius: CardMetrics.corner))
         .task {
             if access == .ask { access = await CodeScanner.requestAccess() }
         }
