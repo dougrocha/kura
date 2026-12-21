@@ -3,6 +3,7 @@ package main
 import "core:os"
 import "app"
 import "shell"
+import "sys"
 import "updates"
 
 VERSION :: #config(KURA_VERSION, "0.0.0")
@@ -43,6 +44,7 @@ parse_options :: proc(args: []string, allocator := context.allocator) -> (option
 }
 
 main :: proc() {
+	sys.crash_log()
 	options, ok := parse_options(os.args[1:])
 	if !ok do os.exit(2)
 	state := new(app.App)

@@ -1,6 +1,7 @@
 package net_tests
 
 import "base:runtime"
+import "core:mem/virtual"
 import "core:sync"
 import win "core:sys/windows"
 import "core:testing"
@@ -62,7 +63,8 @@ a_pairing_link_stays_open_until_it_is_stopped_or_the_server_hangs_up :: proc(t: 
 		started, shown := msg.(model.Pairing_Started)
 		testing.expectf(t, shown, "wanted the link, got %v", msg)
 		testing.expect_value(t, started.link, "kura://pair?address=a:1&key=b")
-		net.reply_free(msg_arena(msg))
+		shut := msg_arena(msg)
+		virtual.arena_destroy(shut)
 
 		if by_us {
 			net.stop(&h.state.net, model.Post_Sync_Pairing, 7)
@@ -75,6 +77,8 @@ a_pairing_link_stays_open_until_it_is_stopped_or_the_server_hangs_up :: proc(t: 
 		failed, ended := msg.(model.Request_Failed)
 		testing.expectf(t, ended, "wanted the end, got %v", msg)
 		testing.expect_value(t, failed.error.code, by_us ? "cancelled" : "hung_up")
+		testing.expect(t, shut.curr_block == nil, "nothing is written into a link's memory once its owner is done with it")
+		net.reply_free(shut)
 		net.reply_free(msg_arena(msg))
 	}
 }

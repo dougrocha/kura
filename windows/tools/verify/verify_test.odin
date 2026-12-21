@@ -30,6 +30,12 @@ gates_catch_each_breach :: proc(t: ^testing.T) {
 }
 
 @(test)
+a_crash_is_found_among_the_other_lines :: proc(t: ^testing.T) {
+	testing.expect_value(t, crash_record("kuraapp 0.1 Warning: loader\n\nKura crashed: exception 0xC0000005\n  kuraapp.exe+0x1\n"), "Kura crashed: exception 0xC0000005\n  kuraapp.exe+0x1\n")
+	testing.expect_value(t, crash_record("kuraapp 0.1 Warning: loader\n"), "")
+}
+
+@(test)
 fixtures_are_real_images :: proc(t: ^testing.T) {
 	fixtures, problem := load_fixtures(context.temp_allocator)
 	testing.expect_value(t, problem, "")
