@@ -335,6 +335,16 @@ async fn pair_over_tailnet(address: &str, device: &Device, config_file: &ConfigF
             println!("Syncing with {} ({}) over Tailscale.", found.name, found.fingerprint.short());
             Ok(())
         }
+        TailnetPairing::Saved(them) => {
+            println!("Paired with {} ({}).", them.name, them.fingerprint.short());
+            Ok(())
+        }
+        TailnetPairing::TailscaleOff => {
+            Err(kura_core::Error::Sync(format!("turn on Tailscale on this device to reach {address}")))
+        }
+        TailnetPairing::NotAccepted => Err(kura_core::Error::Sync(format!(
+            "{address} didn't accept this device: check that both use the same Tailscale account"
+        ))),
         TailnetPairing::NeedsLink => Err(kura_core::Error::Sync(format!(
             "{address} isn't one of your devices on Tailscale: run `kura sync pair` on it and pass the link it shows"
         ))),

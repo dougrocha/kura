@@ -4,13 +4,149 @@ import SwiftUI
 struct AddDeviceView: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var access = AddDeviceView.cameraAccess
+    @State private var path: [Way] = []
     @State private var pairing = false
     @State private var paired = false
     @State private var failure: Problem?
+
+    private enum Way: Hashable { case scan, manual }
+
+    private var detents: Set<PresentationDetent> {
+        if typeSize.isAccessibilitySize { return [.large] }
+        return path.isEmpty ? [.height(300)] : [.height(440), .large]
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            choice
+                .navigationTitle("Pair a Device")
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(for: Way.self) { way in
+                    switch way {
+                    case .scan: ScanPage(pairing: pairing, failure: $failure) { pair($0) }
+                    case .manual: ManualPage(pairing: pairing, failure: $failure, pair: pair)
+                    }
+                }
+        }
+        .presentationDetents(detents)
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(pairing)
+        .disabled(pairing)
+        .animation(.default, value: failure)
+        .animation(.default, value: pairing)
+        .sensoryFeedback(.success, trigger: paired)
+        .sensoryFeedback(.error, trigger: failure) { _, new in new != nil }
+        .onChange(of: path) { failure = nil }
+        .onChange(of: failure) { _, failure in
+            if let failure { AccessibilityNotification.Announcement("\(failure.title). \(failure.detail)").post() }
+        }
+    }
+
+    private var choice: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                Text("Enter your other device's address, or scan the QR code from **Pair** in Kura on it.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 8)
+                Button { path = [.manual] } label: {
+                    Text("Set Up Manually").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                Button { path = [.scan] } label: {
+                    Label("Pair via QR Code", systemImage: "qrcode").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.large)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func pair(_ target: String, label: DeviceLabel = DeviceLabel()) {
+        guard !pairing else { return }
+        failure = nil
+        pairing = true
+        AccessibilityNotification.Announcement("Pairing").post()
+        Task {
+            do {
+                try await model.pair(target, label: label)
+                paired = true
+                dismiss()
+            } catch {
+                failure = .pairing(error)
+            }
+            pairing = false
+        }
+    }
+}
+
+private struct ManualPage: View {
+    let pairing: Bool
+    @Binding var failure: Problem?
+    let pair: (String, DeviceLabel) -> Void
+    @State private var entry = ""
+    @State private var name = ""
+    @State private var icon: DeviceIcon?
+    @FocusState private var focused: Bool
+
+    private var target: String? { DevicesModel.target(from: entry) }
+
+    var body: some View {
+        Form {
+            Section("Address") {
+                TextField("Address", text: $entry, prompt: Text(verbatim: "laptop or 100.101.102.103"))
+                    .accessibilityIdentifier("Address")
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .focused($focused)
+                    .onSubmit(submit)
+                    .onChange(of: entry) { failure = nil }
+            }
+            Section {
+                DeviceLabelRow(name: $name, icon: $icon, automatic: DeviceRow.symbol(for: name), placeholder: "Name (optional)")
+            } header: {
+                Text("Device Details")
+            } footer: {
+                if let failure { ProblemView(problem: failure, compact: true) }
+            }
+            Section {
+                Button(action: submit) {
+                    HStack(spacing: 8) {
+                        if pairing { ProgressView() }
+                        Text(pairing ? "Connecting…" : "Connect")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(target == nil)
+            }
+        }
+        .navigationTitle("Set Up Manually")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(pairing)
+        .onAppear { focused = true }
+    }
+
+    private func submit() {
+        if let target { pair(target, DeviceLabel(name: name, icon: icon?.rawValue)) }
+    }
+}
+
+private struct ScanPage: View {
+    let pairing: Bool
+    @Binding var failure: Problem?
+    let pair: (String) -> Void
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var access = ScanPage.cameraAccess
     @State private var scans = 0
 
     private static var cameraAccess: CodeScanner.Access { SampleDevices.cameraAccess ?? CodeScanner.access }
@@ -27,41 +163,29 @@ struct AddDeviceView: View {
     private var statusOverCamera: Bool { showsCamera && !typeSize.isAccessibilitySize }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if statusOverCamera {
-                    VStack(spacing: 12) {
-                        camera.frame(maxHeight: .infinity)
+        Group {
+            if statusOverCamera {
+                VStack(spacing: 12) {
+                    camera.frame(maxHeight: .infinity)
+                    hint
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        if showsCamera, failure == nil { camera.frame(height: 260) }
+                        status
                         hint
                     }
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 4)
-                } else {
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            if showsCamera, failure == nil { camera.frame(height: 260) }
-                            status
-                            hint
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 8)
-                    }
+                    .padding(.top, 8)
                 }
             }
-            .navigationTitle("Pair")
-            .navigationBarTitleDisplayMode(.inline)
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(pairing)
-        .disabled(pairing)
-        .animation(.default, value: failure)
-        .animation(.default, value: pairing)
-        .sensoryFeedback(.success, trigger: paired)
-        .sensoryFeedback(.error, trigger: failure) { _, new in new != nil }
-        .onChange(of: failure) { _, failure in
-            if let failure { AccessibilityNotification.Announcement("\(failure.title). \(failure.detail)").post() }
-        }
+        .navigationTitle("Pair via QR Code")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(pairing)
         .task {
             if access == .ask { access = await CodeScanner.requestAccess() }
         }
@@ -84,7 +208,6 @@ struct AddDeviceView: View {
             ZStack {
                 if access == .ready, failure == nil {
                     CodeScanner(region: Viewfinder.square(in: geometry.size)) { link in
-                        guard !pairing else { return }
                         pair(link)
                     } failed: { _ in failure = .camera }
                     .id(scans)
@@ -140,23 +263,6 @@ struct AddDeviceView: View {
                 .multilineTextAlignment(.center)
                 .padding(16)
                 .background(.regularMaterial, in: .rect(cornerRadius: 16))
-        }
-    }
-
-    private func pair(_ link: PairLink) {
-        guard !pairing else { return }
-        failure = nil
-        pairing = true
-        AccessibilityNotification.Announcement("Pairing").post()
-        Task {
-            do {
-                try await model.pair(link)
-                paired = true
-                dismiss()
-            } catch {
-                failure = .pairing(error)
-            }
-            pairing = false
         }
     }
 }
@@ -247,7 +353,7 @@ private struct SampleCamera: View {
 
     private static let qr: UIImage? = {
         let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data("kura://pair?address=alexs-macbook-pro.local&code=482913".utf8)
+        filter.message = Data("kura://pair?address=100.64.0.7:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_".utf8)
         guard let image = filter.outputImage, let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
         return UIImage(cgImage: cg)
     }()

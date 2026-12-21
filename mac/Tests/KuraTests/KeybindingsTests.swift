@@ -7,7 +7,7 @@ import Testing
 
 @MainActor
 struct KeybindingsTests {
-    private let defaults = UserDefaults(suiteName: "KeybindingsTests-\(UUID())")!
+    private let defaults = emptyDefaults()
     private let shiftCmdK = KeyCombo(keyCode: kVK_ANSI_K, key: "k", modifiers: [.command, .shift])
 
     @Test func macOSKeepsItsOwnShortcuts() {

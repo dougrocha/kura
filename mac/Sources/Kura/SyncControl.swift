@@ -87,16 +87,16 @@ struct TailscaleStatus: Decodable, Equatable, Sendable {
 }
 
 struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
-    /// Read from the server's list of `"code"` and `"tailnet"`.
+    /// Read from the server's list of `"paired"` and `"tailnet"`.
     struct Trust: Decodable, Equatable, Sendable {
-        let code: Bool
+        let paired: Bool
         let tailnet: Bool
 
-        private enum By: String, Decodable { case code, tailnet }
+        private enum By: String, Decodable { case paired, tailnet }
 
         init(from decoder: Decoder) throws {
             let list = try decoder.singleValueContainer().decode([By].self)
-            code = list.contains(.code)
+            paired = list.contains(.paired)
             tailnet = list.contains(.tailnet)
         }
     }
@@ -128,9 +128,8 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     var id: String { fingerprint }
     var title: String { label.name ?? name }
     var viaTailscale: Bool { trust.tailnet }
-    var viaCode: Bool { trust.code }
-    var pairedByCode: Bool { viaCode && issue != .refused }
-    var isSyncing: Bool { viaCode || viaTailscale }
+    var isPaired: Bool { trust.paired }
+    var isSyncing: Bool { isPaired || viaTailscale }
 
     var issue: Problem? { problem ?? (lastError == nil ? nil : .other) }
 
@@ -155,41 +154,6 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
 
     nonisolated static func synced(_ date: Date, now: Date = .now) -> String {
         "Synced " + ago(date, now: now)
-    }
-}
-
-struct PairingCode: Decodable, Equatable, Sendable {
-    let code: String
-    let seconds: Int
-    var link: PairLink? = nil
-}
-
-struct PairLink: Decodable, Equatable, Sendable {
-    let text: String
-    /// Tailscale's address first when the Mac is on it, then its local network ones.
-    let address: String
-    let fallbacks: [String]
-    let code: String
-
-    init(from decoder: any Decoder) throws {
-        let text = try decoder.singleValueContainer().decode(String.self)
-        guard let link = PairLink(text) else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a pairing link"))
-        }
-        self = link
-    }
-
-    init?(_ text: String) {
-        guard let link = URLComponents(string: text), link.scheme == "kura", link.host == "pair" else { return nil }
-        func value(_ name: String) -> String? { link.queryItems?.first { $0.name == name }?.value }
-        let addresses = (link.queryItems ?? []).filter { $0.name == "address" }.compactMap(\.value).filter { !$0.isEmpty }
-        guard let address = addresses.first,
-            let code = value("code"), code.count == 6, code.allSatisfy(\.isASCII), code.allSatisfy(\.isNumber)
-        else { return nil }
-        self.text = text
-        self.address = address
-        fallbacks = Array(addresses.dropFirst())
-        self.code = code
     }
 }
 
@@ -236,20 +200,71 @@ struct SyncControl: Sendable {
         try await send("GET", "/sync/devices", as: Rows.self).paired
     }
 
-    func pairing() async throws -> PairingCode {
-        try await send("POST", "/sync/pairing")
+    func pairingLink() -> AsyncThrowingStream<String, any Error> {
+        AsyncThrowingStream { continuation in
+            let request: Data
+            do {
+                request = try message("POST", "/sync/pairing")
+            } catch {
+                continuation.finish(throwing: error)
+                return
+            }
+            let connection = NWConnection(to: endpoint.endpoint, using: .tcp)
+            continuation.onTermination = { _ in connection.cancel() }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: request, completion: .contentProcessed { error in
+                        if let error { continuation.finish(throwing: error) }
+                    })
+                    Self.readLink(from: connection, after: Data(), into: continuation)
+                case .waiting(let error), .failed(let error):
+                    continuation.finish(throwing: KuraError.notAnswering(error))
+                default:
+                    break
+                }
+            }
+            connection.start(queue: DispatchQueue(label: "kura.pairing-link"))
+        }
+    }
+
+    private static func readLink(
+        from connection: NWConnection, after earlier: Data, into links: AsyncThrowingStream<String, any Error>.Continuation
+    ) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
+            var received = earlier + (data ?? Data())
+            do {
+                if let error { throw error }
+                if let link = try pairingLink(in: received) {
+                    links.yield(link)
+                    received = Data("HTTP/1.1 200".utf8)
+                }
+                if complete { throw KuraError(code: "hung_up", message: "The sync server hung up.") }
+                readLink(from: connection, after: received, into: links)
+            } catch {
+                links.finish(throwing: error)
+            }
+        }
+    }
+
+    static func pairingLink(in received: Data) throws -> String? {
+        guard received.starts(with: Data("HTTP/1.1 200".utf8)) else {
+            if let refusal = try HTTPResponse.parse(received) { try KuraClient.check(refusal.body, status: refusal.status) }
+            return nil
+        }
+        struct Shown: Decodable { let link: String }
+        for line in received.split(separator: UInt8(ascii: "\n")) where line.first == UInt8(ascii: "{") {
+            if let shown = try? JSONDecoder().decode(Shown.self, from: Data(line)) { return shown.link }
+        }
+        return nil
     }
 
     func setTailscale(_ enabled: Bool) async throws -> ThisDevice {
         try await send("PUT", "/sync/settings", body: ["tailscale": enabled])
     }
 
-    func pairOverTailscale(address: String) async throws -> DeviceIdentity {
-        try await send("POST", "/sync/pair", body: PairRequest(address: address, code: nil))
-    }
-
-    func pair(address: String, code: String) async throws -> DeviceIdentity {
-        try await send("POST", "/sync/pair", body: PairRequest(address: address, code: code))
+    func pair(_ target: String) async throws -> DeviceIdentity {
+        try await patient.send("POST", "/sync/pair", body: ["address": target])
     }
 
     func remove(_ fingerprint: String) async throws {
@@ -258,19 +273,18 @@ struct SyncControl: Sendable {
     }
 
     private static let serverRoundWait: TimeInterval = 30
-    private static let syncNowTimeout = serverRoundWait + 5
+
+    private var patient: SyncControl {
+        var patient = self
+        patient.timeout = Self.serverRoundWait + 5
+        return patient
+    }
 
     func syncNow() async throws -> [DeviceRow] {
-        var patient = self
-        patient.timeout = Self.syncNowTimeout
-        return try await patient.send("POST", "/sync/now", as: Rows.self).paired
+        try await patient.send("POST", "/sync/now", as: Rows.self).paired
     }
 
     private struct Rows: Decodable { let paired: [DeviceRow] }
-    private struct PairRequest: Encodable {
-        let address: String
-        let code: String?
-    }
 
     private func send<T: Decodable>(
         _ method: String, _ path: String, as type: T.Type = T.self, body: (any Encodable)? = nil
@@ -290,12 +304,16 @@ struct SyncControl: Sendable {
     }
 
     private func exchange(_ method: String, _ path: String, body: (any Encodable)? = nil) async throws -> HTTPResponse {
+        try await Exchange(to: endpoint.endpoint, timeout: timeout).run(message(method, path, body: body))
+    }
+
+    private func message(_ method: String, _ path: String, body: (any Encodable)? = nil) throws -> Data {
         let payload = try body.map { try JSONEncoder().encode($0) } ?? Data()
         var head = "\(method) \(path) HTTP/1.1\r\nHost: kura\r\nConnection: close\r\nAccept: application/json\r\n"
         if body != nil { head += "Content-Type: application/json\r\n" }
         if let token = endpoint.token { head += "Authorization: Bearer \(token)\r\n" }
         head += "Content-Length: \(payload.count)\r\n\r\n"
-        return try await Exchange(to: endpoint.endpoint, timeout: timeout).run(Data(head.utf8) + payload)
+        return Data(head.utf8) + payload
     }
 }
 
@@ -358,7 +376,7 @@ private final class Exchange: Sendable {
             receive()
         case .waiting(let error), .failed(let error):
             // A socket nobody listens on waits for someone to, and the app wants an answer now.
-            finish(.failure(KuraError(code: "unreachable", message: "Kura's sync server isn't answering. \(error.localizedDescription)")))
+            finish(.failure(KuraError.notAnswering(error)))
         default:
             break
         }
@@ -404,5 +422,7 @@ extension String {
 }
 
 extension KuraError {
-    var needsCode: Bool { code == "code_needed" }
+    fileprivate static func notAnswering(_ error: NWError) -> KuraError {
+        KuraError(code: "unreachable", message: "Kura's sync server isn't answering. \(error.localizedDescription)")
+    }
 }

@@ -1360,6 +1360,39 @@ mod tests {
         assert_eq!(fs::read_to_string(device::control_path(&dir)).unwrap(), "tcp://theirs@127.0.0.1:1");
     }
 
+    #[tokio::test]
+    async fn joining_by_address_needs_the_other_devices_yes_and_then_works_both_ways() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = |name: &str| LibraryPaths::under(tmp.path().join(name));
+        let (pc, phone) = (paths("pc"), paths("phone"));
+        let on_pc =
+            listen_on(&pc.device, &Library::open(pc.clone()).await.unwrap(), ControlOn::Loopback).await.unwrap();
+        let on_phone =
+            listen_on(&phone.device, &Library::open(phone.clone()).await.unwrap(), ControlOn::Loopback).await.unwrap();
+        let (pc, phone) = (Device::open(&pc.device).unwrap(), Device::open(&phone.device).unwrap());
+        let join = || crate::pair::join("pc", on_pc.address, Bind::Any, &phone);
+
+        assert!(matches!(join().await.unwrap(), crate::pair::TailnetPairing::NotAccepted));
+        assert!(phone.paired.list().unwrap().is_empty());
+
+        let known = |device: &Device| PairedDevice {
+            fingerprint: device.key.fingerprint(),
+            name: "phone".into(),
+            paired_at: Timestamp::now(),
+            address: None,
+        };
+        pc.pair(known(&phone)).unwrap();
+        assert!(matches!(join().await.unwrap(), crate::pair::TailnetPairing::Saved(_)));
+        let saved = phone.paired.list().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].fingerprint, pc.key.fingerprint());
+        assert_eq!(saved[0].address, Some(on_pc.address.to_string()));
+
+        let pin = tls::Pin::Tailnet(pc.blocked.clone());
+        let back = HttpPeer::build(&on_phone.address.to_string(), &pc, pin, Bind::Any).unwrap();
+        kura_core::Peer::hello(&back).await.unwrap();
+    }
+
     struct Fixed(Tailnet);
     impl Tailscale for Fixed {
         fn status(&self) -> futures::future::BoxFuture<'_, Tailnet> {

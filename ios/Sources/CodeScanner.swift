@@ -4,7 +4,7 @@ import VisionKit
 
 struct CodeScanner: View {
     var region: CGRect = .zero
-    let found: (PairLink) -> Void
+    let found: (String) -> Void
     var failed: (String) -> Void = { _ in }
 
     enum Access: Equatable {
@@ -36,7 +36,7 @@ struct CodeScanner: View {
 
 private struct Camera: UIViewControllerRepresentable {
     let region: CGRect
-    let found: (PairLink) -> Void
+    let found: (String) -> Void
     let failed: (String) -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
@@ -66,12 +66,12 @@ private struct Camera: UIViewControllerRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        let found: (PairLink) -> Void
+        let found: (String) -> Void
         let failed: (String) -> Void
         private var done = false
         var started = false
 
-        init(found: @escaping (PairLink) -> Void, failed: @escaping (String) -> Void) {
+        init(found: @escaping (String) -> Void, failed: @escaping (String) -> Void) {
             self.found = found
             self.failed = failed
         }
@@ -82,10 +82,10 @@ private struct Camera: UIViewControllerRepresentable {
 
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             for case .barcode(let code) in items where !done {
-                guard let text = code.payloadStringValue, let link = PairLink(text) else { continue }
+                guard let text = code.payloadStringValue, text.lowercased().hasPrefix("kura://pair") else { continue }
                 done = true
                 scanner.stopScanning()
-                found(link)
+                found(text)
             }
         }
     }

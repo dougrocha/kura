@@ -111,7 +111,6 @@ struct KuraError: Decodable, LocalizedError, Sendable {
     let message: String
 
     var errorDescription: String? { message }
-    var isUnreachable: Bool { code == "unreachable" }
 }
 
 struct KuraClient: Sendable {

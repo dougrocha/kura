@@ -28,21 +28,28 @@ struct SyncControlTests {
         #expect(loopback.endpoint == .hostPort(host: "127.0.0.1", port: 5123) && loopback.token == "c0ffee")
     }
 
-    @Test func aPairingQRCodeGivesItsAddressesInOrderAndTheCodeAndNothingElseIsOne() throws {
-        let fixtureURL = URL(filePath: #filePath).deletingLastPathComponent()
-            .appending(path: "../../../fixtures/pair-link.json").standardized
-        struct Fixture: Decodable { let link: String, addresses: [String], code: String }
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: fixtureURL))
-        let link = try #require(PairLink(fixture.link))
-        #expect([link.address] + link.fallbacks == fixture.addresses)
-        #expect(link.code == fixture.code)
-        for other in [
-            "https://pair?address=100.64.0.7:7879&code=007406", "kura://unpair?address=a:1&code=007406",
-            "kura://pair?address=a:1&code=12345", "kura://pair?address=a:1&code=12345x", "kura://pair?code=007406",
-            "kura://pair?address=a:1&code=١٢٣٤٥٦",
-        ] {
-            #expect(PairLink(other) == nil, "\(other)")
-        }
+    @Test func aPairingLinkArrivesInAnAnswerThatHasNoEnd() throws {
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\ntransfer-encoding: chunked\r\n\r\n"
+        let line = #"{"link":"kura://pair?address=a:1&key=b"}"#
+        #expect(try SyncControl.pairingLink(in: Data(head.utf8)) == nil)
+        #expect(try SyncControl.pairingLink(in: Data((head + "29\r\n" + line.dropLast(3)).utf8)) == nil)
+        #expect(try SyncControl.pairingLink(in: Data((head + "29\r\n" + line + "\n\r\n").utf8)) == "kura://pair?address=a:1&key=b")
+        let refusal = answer("503 Service Unavailable", #"{"code":"no_network","message":"offline"}"#)
+        #expect(throws: KuraError.self) { try SyncControl.pairingLink(in: Data(refusal.utf8)) }
+    }
+
+    @Test func aPairingLinkEndsWithAnErrorWhenTheServerHangsUp() async throws {
+        let path = "/tmp/kura-link-test-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
+        defer { unlink(path) }
+        let line = #"{"link":"kura://pair?address=a:1&key=b"}"#
+        let server = try UnixServer(path: path, reply: "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n29\r\n\(line)\n\r\n")
+        defer { server.close() }
+        var links: [String] = []
+        do {
+            for try await link in SyncControl(address: path).pairingLink() { links.append(link) }
+            Issue.record("a link whose server hung up ended without an error")
+        } catch {}
+        #expect(links == ["kura://pair?address=a:1&key=b"])
     }
 
     @Test func readsTheAnswerFromARealSocket() async throws {

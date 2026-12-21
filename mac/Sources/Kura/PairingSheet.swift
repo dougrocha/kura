@@ -5,46 +5,46 @@ import SwiftUI
 struct PairingSheet: View {
     let model: DevicesModel
     @Environment(\.dismiss) private var dismiss
-    @State private var issue = 0
+    @State private var attempt = 0
     @State private var offer: Offer?
     @State private var failure: Problem?
-    @State private var joined: String?
-    @State private var typing = false
+    @State private var paired: String?
+    @State private var copied = false
+    @State private var manual = false
 
     private struct Offer {
         let qr: QRCode
-        let address: String?
+        let link: String
     }
 
-    private static let side: CGFloat = 200
+    private static let side: CGFloat = 230
 
     var body: some View {
         VStack(spacing: 16) {
-            if typing {
-                Text("Enter Address").font(.headline)
-                AddressEntry(model: model, back: { typing = false }, paired: { dismiss() })
+            if manual {
+                Text("Set Up Manually").font(.headline)
+                ManualEntry(model: model, back: { manual = false }, paired: { dismiss() })
             } else {
                 content
                 buttons
             }
         }
         .padding(28)
-        .frame(width: typing ? 320 : 340)
-        .task(id: issue) { await start() }
-        .task(id: joined) {
-            guard joined != nil else { return }
-            try? await Task.sleep(for: .seconds(1.5))
-            if !Task.isCancelled { dismiss() }
+        .frame(width: 340)
+        .task(id: attempt) { await show() }
+        .task { await watchForDevices() }
+        .onChange(of: model.joined) { _, joined in
+            guard let joined, !manual else { return }
+            paired = joined.device.title
+            model.dismissJoined()
         }
         .onExitCommand { dismiss() }
     }
 
     private var buttons: some View {
         HStack {
-            if joined == nil, onTailscale {
-                Button("Enter Address…") { typing = true }
-                    .help("Pair with another device by its address")
-            }
+            Button("Set Up Manually") { manual = true }
+                .help("Pair by address or by the link another device shows")
             Spacer()
             Button("Done") { dismiss() }
                 .buttonStyle(.borderedProminent)
@@ -53,32 +53,41 @@ struct PairingSheet: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let joined {
-            VStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.green)
-                Text("Paired with \(joined)")
-            }
-            .frame(height: Self.side)
-        } else if let offer {
-            VStack(spacing: 20) {
+        if let offer {
+            VStack(spacing: 16) {
                 offer.qr
                     .padding(12)
                     .background(.white, in: .rect(cornerRadius: 16))
                     .accessibilityLabel("Pairing QR code")
                 VStack(spacing: 4) {
-                    Text("Scan with Kura on your other device")
-                    if let address = offer.address {
-                        Text(address).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let paired {
+                        Label {
+                            Text("Paired with \(paired)").fontWeight(.semibold)
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        }
+                    } else {
+                        Text("Scan with Kura on your other device")
+                    }
+                    if let name = model.tailnet.name {
+                        Text(name).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
                 .multilineTextAlignment(.center)
+                Button(copied ? "Link Copied" : "Copy Link", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(offer.link, forType: .string)
+                }
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.4))
+                    copied = false
+                }
             }
             .padding(.top, 12)
         } else if let failure {
             ProblemView(problem: failure) {
-                Button("Try Again") { issue += 1 }
+                Button("Try Again") { attempt += 1 }
             }
             .frame(minHeight: Self.side)
         } else {
@@ -86,39 +95,26 @@ struct PairingSheet: View {
         }
     }
 
-    private var onTailscale: Bool {
-        if case .syncing = model.tailnet.state { true } else { false }
-    }
-
-    private func start() async {
+    private func show() async {
         failure = nil
-        let before = model.joined
         do {
-            let issued = try await model.control.pairing()
-            guard let link = issued.link, let image = QRCode(link.text, fitting: Self.side) else {
-                throw KuraError(code: "bad_response", message: "The sync server didn't give a code to scan.")
+            for try await link in model.control.pairingLink() {
+                guard let qr = QRCode(link, fitting: Self.side) else { break }
+                offer = Offer(qr: qr, link: link)
             }
-            offer = Offer(qr: image, address: model.tailnet.name)
-            let deadline = Date.now.addingTimeInterval(TimeInterval(issued.seconds))
-            var tick = 0
-            while !Task.isCancelled {
-                if let new = model.joined, new != before {
-                    joined = new.device.title
-                    model.dismissJoined()
-                    return
-                }
-                if deadline.timeIntervalSinceNow <= 0 {
-                    issue += 1
-                    return
-                }
-                try await Task.sleep(for: .seconds(1))
-                tick += 1
-                if tick.isMultiple(of: 2) { await model.refresh() }
-            }
+            try Task.checkCancellation()
+            throw KuraError(code: "bad_response", message: "The sync server gave no link to show.")
         } catch is CancellationError {
         } catch {
             offer = nil
             failure = .qrCode
+        }
+    }
+
+    private func watchForDevices() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { await model.refresh() }
         }
     }
 }
@@ -159,26 +155,26 @@ private extension CIImage {
     }
 }
 
-private struct AddressEntry: View {
+private struct ManualEntry: View {
     let model: DevicesModel
     let back: () -> Void
     let paired: () -> Void
-    @State private var address = ""
+    @State private var entry = ""
     @State private var working = false
     @State private var failure: Problem?
     @FocusState private var focused: Bool
 
-    private var target: String { address.trimmingCharacters(in: .whitespaces) }
+    private var target: String? { DevicesModel.target(from: entry) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Address", text: $address, prompt: Text("Name or address"))
+            TextField("Address", text: $entry, prompt: Text("Address or pairing link"))
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .disabled(working)
                 .onSubmit(pair)
-                .onChange(of: address) { failure = nil }
-            Text("Enter the Tailscale name or address of your other device.")
+                .onChange(of: entry) { failure = nil }
+            Text("Enter your other device's Tailscale name or address, or paste its pairing link.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let failure {
@@ -192,23 +188,21 @@ private struct AddressEntry: View {
                 Button("Pair", action: pair)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(target.isEmpty || working)
+                    .disabled(target == nil || working)
             }
         }
         .onAppear { focused = true }
     }
 
     private func pair() {
-        guard !target.isEmpty, !working else { return }
+        guard let target, !working else { return }
         working = true
         failure = nil
         Task {
             defer { working = false }
             do {
-                try await model.pairOverTailscale(target)
+                try await model.pair(target)
                 paired()
-            } catch let error as KuraError where error.needsCode {
-                failure = .notOnTailnet
             } catch {
                 failure = .pairing(error)
             }

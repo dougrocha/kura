@@ -31,29 +31,25 @@ struct DevicesTests {
             [DeviceRow].self,
             """
             [{"name":"pi","fingerprint":"a","short":"a","address":"pi.local:7879",
-              "last_synced":"2026-12-02T21:50:00Z","last_error":null,"trust":["code"]},
+              "last_synced":"2026-12-02T21:50:00Z","last_error":null,"trust":["paired"]},
              {"name":"server","fingerprint":"b","short":"b","address":"100.1.1.1:7879",
-              "last_synced":null,"last_error":"timed out","trust":["code","tailnet"]},
+              "last_synced":null,"last_error":"timed out","trust":["paired","tailnet"]},
              {"name":"old","fingerprint":"c","short":"c","address":null,
               "last_synced":null,"last_error":null,"trust":[]}]
             """)
-        #expect(rows.map(\.viaCode) == [true, true, false])
+        #expect(rows.map(\.isPaired) == [true, true, false])
         #expect(rows.map(\.viaTailscale) == [false, true, false])
         #expect(rows.map(\.isSyncing) == [true, true, false])
     }
 
-    @Test func aScannedLinkMovesToTheNextAddressOnlyWhenOneIsUnreachable() async throws {
+    @Test func aLinkOrAnAddressGoesToTheServerAsItIs() async throws {
         let path = "/tmp/kura-pair-link-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
         defer { unlink(path) }
         let server = try UnixServer(path: path) { request in
             if request.hasPrefix("POST /sync/pair") {
-                if request.contains("100.64.0.7") {
-                    return UnixServer.answer("502 Bad Gateway", #"{"code":"unreachable","message":"no route"}"#)
-                }
-                if request.contains("192.168.1.20") {
-                    return UnixServer.answer("409 Conflict", #"{"code":"refused","message":"wrong code"}"#)
-                }
-                return UnixServer.answer("200 OK", #"{"name":"mac","fingerprint":"ab","short":"ab"}"#)
+                return request.contains("kura:")
+                    ? UnixServer.answer("200 OK", #"{"name":"mac","fingerprint":"ab","short":"ab"}"#)
+                    : UnixServer.answer("409 Conflict", #"{"code":"link_needed","message":"scan its QR code"}"#)
             }
             return UnixServer.answer(
                 "200 OK",
@@ -62,23 +58,25 @@ struct DevicesTests {
                     : #"{"name":"phone","fingerprint":"cd","short":"cd","port":7890,"tailscale":{"enabled":false,"off":"off"}}"#)
         }
         defer { server.close() }
-        let defaults = try #require(UserDefaults(suiteName: "DevicesTests.pairLink"))
-        defaults.removePersistentDomain(forName: "DevicesTests.pairLink")
+        let defaults = emptyDefaults()
         let model = DevicesModel(
             control: SyncControl(address: path), refreshes: false, labels: DeviceLabels(defaults: defaults))
-        let link = { (addresses: [String]) in
-            try #require(PairLink("kura://pair?" + addresses.map { "address=\($0)&" }.joined() + "code=007406"))
+
+        let link = "kura://pair?address=100.64.0.7:7879&address=10.0.0.9:7879&key=abc"
+        try await model.pair(link, label: DeviceLabel(name: "Studio", icon: "macmini"))
+        #expect(DeviceLabels(defaults: defaults).all == ["ab": DeviceLabel(name: "Studio", icon: "macmini")])
+        do {
+            try await model.pair("studio")
+            Issue.record("a device that needs a link was paired")
+        } catch {
+            #expect(Problem.pairing(error) == .linkNeeded)
         }
 
-        try await model.pair(link(["100.64.0.7:7879", "10.0.0.9:7879"]))
-        await #expect(throws: KuraError.self) { try await model.pair(link(["192.168.1.20:7879", "10.0.0.9:7879"])) }
-        await #expect(throws: KuraError.self) { try await model.pair(link(["100.64.0.7:7879"])) }
-
-        let tried = try server.requests.filter { $0.hasPrefix("POST /sync/pair") }.map { request in
+        let sent = try server.requests.filter { $0.hasPrefix("POST /sync/pair") }.map { request in
             let body = try #require(request.components(separatedBy: "\r\n\r\n").last)
-            return try JSONDecoder().decode([String: String].self, from: Data(body.utf8))["address"]
+            return try JSONDecoder().decode([String: String].self, from: Data(body.utf8))
         }
-        #expect(tried == ["100.64.0.7:7879", "10.0.0.9:7879", "192.168.1.20:7879", "100.64.0.7:7879"])
+        #expect(sent == [["address": link], ["address": "studio"]])
     }
 }
 
@@ -125,7 +123,7 @@ struct DeviceProblemTests {
     private func row(_ extra: String) throws -> DeviceRow {
         let json = """
             {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":"2026-12-02T21:50:00Z",
-             \(extra)"trust":["code"]}
+             \(extra)"trust":["paired"]}
             """
         return try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
     }
@@ -138,32 +136,67 @@ struct DeviceProblemTests {
     @Test func anOfflineDeviceThatNeverSyncedIsJustOffline() throws {
         let json = """
             {"name":"pi","fingerprint":"a","short":"a","address":null,"last_synced":null,
-             "last_error":"x","problem":"offline","trust":["code"]}
+             "last_error":"x","problem":"offline","trust":["paired"]}
             """
         let never = try KuraClient.decoder.decode(DeviceRow.self, from: Data(json.utf8))
         #expect(never.state.words() == "Offline")
     }
 }
 
+struct PairingTargetTests {
+    @Test(arguments: [
+        ("", nil),
+        (" \n\t ", nil),
+        ("studio", "studio"),
+        ("  100.101.102.103 ", "100.101.102.103"),
+        ("kura://pair?address=100.64.0.7:7879&key=abc\n", "kura://pair?address=100.64.0.7:7879&key=abc"),
+    ] as [(String, String?)])
+    func whatIsTypedOrPastedIsTrimmedAndBlankIsNothing(entry: String, target: String?) {
+        #expect(DevicesModel.target(from: entry) == target)
+    }
+}
+
+@MainActor
 struct DeviceLabelTests {
-    @MainActor @Test func aNameAndIconGivenHereReplaceTheDevicesOwnUntilCleared() throws {
-        let defaults = try #require(UserDefaults(suiteName: "DevicesTests.labels"))
-        defaults.removePersistentDomain(forName: "DevicesTests.labels")
+    private let defaults = emptyDefaults()
+
+    private func open() throws -> DevicesModel {
         let row = try KuraClient.decoder.decode(
             DeviceRow.self, from: Data(
-            #"{"name":"Studio Mac","fingerprint":"f1","short":"f1","address":null,"last_synced":null,"last_error":null,"trust":["code"]}"#.utf8))
-        let model = DevicesModel(
+            #"{"name":"Studio Mac","fingerprint":"f1","short":"f1","address":null,"last_synced":null,"last_error":null,"trust":["paired"]}"#.utf8))
+        return DevicesModel(
             control: SyncControl(address: "/nonexistent"), devices: [row], refreshes: false, labels: DeviceLabels(defaults: defaults))
-        #expect(model.devices[0].title == "Studio Mac" && model.devices[0].symbol == "laptopcomputer")
+    }
 
+    @Test func aChosenNameAndIconShowAtOnceAndAfterARelaunch() throws {
+        let model = try open()
+        #expect(model.devices[0].title == "Studio Mac" && model.devices[0].symbol == "laptopcomputer")
         model.setLabel(DeviceLabel(name: "  Render Box ", icon: DeviceIcon.server.symbol), for: "f1")
-        #expect(model.devices[0].title == "Render Box" && model.devices[0].symbol == "server.rack")
-        let reopened = DevicesModel(
-            control: SyncControl(address: "/nonexistent"), devices: [row], refreshes: false, labels: DeviceLabels(defaults: defaults))
-        #expect(reopened.devices[0].title == "Render Box", "the label didn't survive a relaunch")
+        for devices in [model.devices, try open().devices] {
+            #expect(devices[0].title == "Render Box" && devices[0].symbol == "server.rack")
+        }
+    }
 
+    @Test func resettingTheIconKeepsTheName() throws {
+        let model = try open()
+        model.setLabel(DeviceLabel(name: "Render Box", icon: DeviceIcon.server.symbol), for: "f1")
+        model.setLabel(DeviceLabel(name: "Render Box"), for: "f1")
+        #expect(model.devices[0].title == "Render Box" && model.devices[0].symbol == "laptopcomputer")
+    }
+
+    @Test func clearingTheNameGoesBackToTheDevicesOwn() throws {
+        let model = try open()
+        model.setLabel(DeviceLabel(name: "Render Box"), for: "f1")
         model.setLabel(DeviceLabel(name: "   "), for: "f1")
-        #expect(model.devices[0].title == "Studio Mac" && model.devices[0].symbol == "laptopcomputer")
+        #expect(model.devices[0].title == "Studio Mac")
         #expect(DeviceLabels(defaults: defaults).all.isEmpty, "an empty label should be removed, not stored")
     }
+}
+
+@MainActor
+func emptyDefaults() -> UserDefaults {
+    let name = "KuraTests.\(Test.current!.name)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return defaults
 }

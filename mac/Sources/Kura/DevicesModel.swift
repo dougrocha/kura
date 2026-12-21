@@ -22,7 +22,7 @@ final class DevicesModel {
 
     struct Joined: Equatable {
         let device: DeviceRow
-        var notice: String { device.viaCode ? "Paired with \(device.title)" : "Now syncing with \(device.title)" }
+        var notice: String { device.isPaired ? "Paired with \(device.title)" : "Now syncing with \(device.title)" }
     }
 
     init(control: SyncControl, thisDevice: ThisDevice? = nil, devices: [DeviceRow] = [],
@@ -123,20 +123,15 @@ final class DevicesModel {
         await refresh()
     }
 
-    func pairOverTailscale(_ address: String) async throws {
-        _ = try await control.pairOverTailscale(address: address)
-        await refresh()
+    nonisolated static func target(from entry: String) -> String? {
+        let target = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        return target.isEmpty ? nil : target
     }
 
-    func pair(_ link: PairLink) async throws {
-        for (index, address) in ([link.address] + link.fallbacks).enumerated() {
-            do {
-                _ = try await control.pair(address: address, code: link.code)
-                return await refresh()
-            } catch let error as KuraError where error.isUnreachable && index < link.fallbacks.count {
-                continue
-            }
-        }
+    func pair(_ target: String, label: DeviceLabel = DeviceLabel()) async throws {
+        let device = try await control.pair(target)
+        if !label.isEmpty { labels.set(label, for: device.fingerprint) }
+        await refresh()
     }
 
     func dismissJoined() {
@@ -285,10 +280,27 @@ struct Problem: Equatable {
         case "unreachable": .unreachable
         case "refused":
             Problem(
-                symbol: "qrcode", title: "Couldn't Confirm That Device",
-                detail: "Scan the QR code in Kura on the device you want to pair. Nothing was saved.", needsYou: true)
+                symbol: "qrcode", title: "That Link Is Closed",
+                detail: "Open Pair in Kura on your other device again, then use what it shows.", needsYou: true)
+        case "old_link":
+            Problem(
+                symbol: "arrow.down.circle", title: "Update Kura on Your Other Device",
+                detail: "It shows a link from an older Kura. Update it, then pair again.", needsYou: true)
         case "invalid_input":
-            Problem(symbol: "qrcode", title: "Couldn't Use That Code", detail: "Scan the QR code from Pair in Kura on your other device.")
+            Problem(
+                symbol: "qrcode", title: "Couldn't Use That Address or Link",
+                detail: "Use the QR code or the whole link from Pair in Kura on your other device.")
+        case "link_needed": .linkNeeded
+        case "tailscale_off":
+            Problem(
+                symbol: "network.slash", title: "Turn On Tailscale",
+                detail: "That device is on Tailscale. Turn on Tailscale on \(DeviceWords.thisDevice), then try again.",
+                needsYou: true)
+        case "not_accepted":
+            Problem(
+                symbol: "person.crop.circle.badge.xmark", title: "That Device Said No",
+                detail: "Use the same Tailscale account on both and turn on Tailscale sync there, or scan its QR code.",
+                needsYou: true)
         default:
             Problem(
                 symbol: "exclamationmark.circle", title: "Couldn't Pair",
@@ -305,9 +317,15 @@ struct Problem: Equatable {
     static let qrCode = Problem(
         symbol: "qrcode", title: "Couldn't Show a QR Code", detail: "Restart Kura Server in General, then try again.")
 
-    static let notOnTailnet = Problem(
+    #if os(macOS)
+    static let linkNeeded = Problem(
         symbol: "person.crop.circle.badge.questionmark", title: "Not One of Your Devices on Tailscale",
-        detail: "Open Pair on that device and scan this Mac's QR code instead.", needsYou: true)
+        detail: "Open Pair on that device and paste its link here, or scan this Mac's QR code with it.", needsYou: true)
+    #else
+    static let linkNeeded = Problem(
+        symbol: "person.crop.circle.badge.questionmark", title: "Not a Tailscale Address",
+        detail: "Kura connects by address over Tailscale. Without it, scan the QR code from Pair on that device.", needsYou: true)
+    #endif
 
     static let serverStopped = Problem(
         symbol: "exclamationmark.circle", title: "Kura Server Stopped", detail: "Click Restart to start it again.")
