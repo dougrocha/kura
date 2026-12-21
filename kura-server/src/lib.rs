@@ -29,6 +29,12 @@
 //! malformed request or an unknown path, is a JSON `wire::ErrorBody`.
 //! Hash file URLs send `ETag` and `Cache-Control: immutable`, and honor
 //! `If-None-Match` (304) and single `Range` requests (206).
+//!
+//! Websites open in a browser on this machine can reach the server too, so it
+//! answers 403 when the page that sent the request came from anywhere else (by
+//! `Origin` and `Sec-Fetch-Site`; following a link here is fine), or when `Host`
+//! is a name a website could point at this machine. IP addresses, names without
+//! dots, `*.ts.net`, `*.local` and each `--allow-host` are answered.
 
 mod clock;
 mod config;
@@ -38,8 +44,10 @@ pub mod discover;
 mod error;
 mod extract;
 mod file;
+mod origin;
 pub mod pair;
 mod peer;
+mod reach;
 mod routes;
 pub mod sync;
 pub mod tailnet;
@@ -47,19 +55,32 @@ mod tls;
 mod wire;
 
 pub use peer::{HttpPeer, SYNC_PORT};
+pub use reach::{LOOPBACK_ONLY, allow_network_unless_loopback_only};
 
-use std::{future::IntoFuture, net::SocketAddr, time::Duration};
+use std::{future::IntoFuture, net::SocketAddr, sync::Arc, time::Duration};
 
-use axum::Router;
+use axum::{
+    Router,
+    extract::Request,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
 use kura_core::{Library, LibraryPaths, plural};
 use serde::Serialize;
+
+const REQUEST_ID: &str = "kura-request";
 
 #[derive(Debug, Clone, clap::Args)]
 pub struct ServeArgs {
     /// Address to listen on. Keep it on localhost and put `tailscale serve`
-    /// (or another proxy) in front to share it.
+    /// (or another proxy, with `--allow-host`) in front to share it.
     #[arg(short, long, default_value = "127.0.0.1:7878")]
     pub bind: SocketAddr,
+
+    /// Also answer to this name, such as `kura.example.com`; repeat it for more.
+    /// IP addresses, names without dots, `*.ts.net` and `*.local` always work.
+    #[arg(long, value_name = "NAME", value_parser = origin::host_name)]
+    pub allow_host: Vec<String>,
 
     /// Also serve sync to paired devices, over TLS on `--sync-bind`.
     #[arg(long)]
@@ -116,11 +137,14 @@ pub async fn run_reporting(
     let thumbnails = paths.cache.clone();
     let device_dir = paths.device.clone();
     let library = Library::open(paths).await?;
+    reach::check(args.bind.ip())?;
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     let mut app = router(library.clone());
     if args.config_api {
         app = app.merge(config::router(config::ConfigState { file: config_file.clone(), pictures, thumbnails }));
     }
+    let allowed: Arc<[String]> = args.allow_host.into();
+    let app = app.layer(middleware::from_fn_with_state(allowed, origin::refuse_websites));
     let mut syncing = None;
     let mut sync_ready = None;
     if args.sync {
@@ -134,6 +158,7 @@ pub async fn run_reporting(
                     started.name(),
                     started.short()
                 );
+                #[cfg(unix)]
                 if args.control_on == sync::ControlOn::Socket {
                     println!("kura-server: sync control at {}", started.control);
                 }
@@ -199,12 +224,29 @@ async fn report(syncing: &mut sync::Syncing) {
             sync::SyncEvent::Recovered { device } => println!("kura-server: syncing with {device} again"),
             sync::SyncEvent::Joined { device } => println!("kura-server: now syncing with {device} (Tailscale)"),
             sync::SyncEvent::TailscaleOff { why } => {
-                eprintln!("kura-server: {why}: syncing devices paired with a code only");
+                eprintln!("kura-server: {why}: syncing paired devices only");
             }
         }
     }
 }
 
 pub fn router(library: Library) -> Router {
-    routes::router().with_state(library)
+    routes::router()
+        .with_state(library)
+        .layer(middleware::from_fn(finish_even_if_the_client_leaves))
+        .layer(middleware::from_fn(return_the_request_id))
+}
+
+pub(crate) async fn return_the_request_id(request: Request, next: Next) -> Response {
+    let id = request.headers().get(REQUEST_ID).cloned();
+    let mut response = next.run(request).await;
+    if let Some(id) = id {
+        response.headers_mut().insert(REQUEST_ID, id);
+    }
+    response
+}
+
+pub(crate) async fn finish_even_if_the_client_leaves(request: Request, next: Next) -> Response {
+    let finished = tokio::spawn(next.run(request)).await;
+    finished.unwrap_or_else(|e| error::ApiError::from(kura_core::internal("answering a request", e)).into_response())
 }

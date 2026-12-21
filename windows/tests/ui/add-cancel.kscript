@@ -1,0 +1,23 @@
+size 900 600
+theme dark
+wait
+replies skip
+drop-url http://240.0.0.1/slow.png
+drop files/blue-bands.png files/green-bands.png
+wait
+expect role:notice text:"Adding 3…"
+expect role:button name:Cancel
+replies deliver
+click role:button name:Cancel
+wait
+expect role:notice text:Cancelled
+expect role:group name:Status text:"12 images"
+
+convert hold 40
+drop files/blue-bands.png files/add/harbour-lights.mp4 files/green-bands.png
+wait
+expect role:notice text:"Making a GIF from harbour-lights.mp4"
+command cancel-add
+wait
+expect role:notice text:"Added blue-bands · Cancelled 2"
+expect role:list_row name:"blue-bands" selected:yes

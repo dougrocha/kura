@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
 
 use scuttle_sync::ReplicaId;
 
@@ -25,6 +28,8 @@ impl Marks {
     }
 
     pub(crate) fn raise(&self, replica: ReplicaId, seq: u64) {
+        static RAISING: Mutex<()> = Mutex::new(());
+        let _turn = RAISING.lock().unwrap_or_else(PoisonError::into_inner);
         let path = self.path(replica);
         if read(&path) >= seq {
             return;

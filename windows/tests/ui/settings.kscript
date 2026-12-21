@@ -1,0 +1,64 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+
+key Ctrl+Comma
+wait
+expect role:dialog name:Settings
+expect role:list_row name:General selected:yes
+expect role:list_row name:Devices
+expect role:list_row name:Shortcuts
+
+key Tab
+wait
+expect role:button name:Close focused:yes
+key Tab
+wait
+expect role:button name:"Show in Explorer" focused:yes
+key Tab
+key Tab
+wait
+expect role:toggle name:"Hide After Copying" focused:yes
+key Tab
+wait
+expect role:button name:Auto focused:yes
+key Tab
+key Tab
+key Tab
+wait
+expect role:combo name:"Play GIFs" focused:yes
+key Down
+wait
+expect role:menu_item name:"When Selected"
+key Escape
+wait
+expect role:combo name:"Play GIFs" focused:yes
+key Tab
+key Tab
+key Tab
+key Tab
+wait
+expect role:toggle name:"Start with Windows" focused:yes
+key Tab
+key Tab
+key Tab
+wait
+expect role:button name:Restart focused:yes
+key Tab
+wait
+expect role:list name:Sections focused:yes
+
+key Escape
+wait
+expect role:dialog count:0
+
+click role:button name:Menu
+wait
+click role:menu_item name:"Settings…"
+wait
+expect role:dialog name:Settings
+click role:button name:Close nth:2
+wait
+expect role:dialog count:0

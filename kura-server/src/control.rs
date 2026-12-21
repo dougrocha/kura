@@ -4,24 +4,32 @@
 //! | GET    | /sync/devices                 | every device, with its last sync               |
 //! | DELETE | /sync/devices/{fingerprint}   | remove a device, and keep it out               |
 //! | GET    | /sync/nearby                  | devices on the network, for 1.5 s              |
-//! | POST   | /sync/pairing                 | open a pairing window: `{"code","seconds"}`    |
-//! | POST   | /sync/pair                    | pair with `{"address","code"?}`                |
+//! | POST   | /sync/pairing                 | `{"link"}` on a line; works until you hang up  |
+//! | POST   | /sync/pair                    | pair with `{"address"}`, or a pairing link there |
 //! | POST   | /sync/now                     | run a pull round, then answer as /sync/devices |
 //! | PUT    | /sync/settings                | `{"tailscale": bool}`, answers as /sync/device |
 //!
 //! Every body is JSON, and an error is the usual `{"code", "message"}`, with
 //! `message` for a person: 400 for bad input, 404 for an unknown device, 409 for
-//! a pairing refused or for one that needs a code (`code_needed`), 502 for a
+//! a pairing refused or for one that needs a link (`link_needed`), 502 for a
 //! device that can't be reached (`unreachable`), 504 for a pull round still
-//! running after 30 s, 503 when sync isn't running, and 500 when this device's
-//! own files fail.
+//! running after 30 s, 503 when sync isn't running or this device is on no
+//! network to pair over, and 500 when this device's own files fail. A pairing
+//! link from before links carried a secret is 400 `old_link`.
 
-use std::{collections::HashSet, path::Path as FsPath, sync::Arc};
+use std::{
+    collections::HashSet,
+    net::{IpAddr, SocketAddr},
+    path::Path as FsPath,
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
     extract::State,
     http::StatusCode,
+    response::Response,
     routing::{delete, get, post, put},
 };
 use jiff::Timestamp;
@@ -33,10 +41,13 @@ use crate::{
     discover,
     error::{ApiError, ApiResult, blocking},
     extract::{self, BadRequestJson, Path},
-    pair::{self, Code, OpenedWindow},
+    pair::{self, Invite},
     sync::{Context, RoundNotDone, Seen, SyncStatus},
     tailnet::Tailnet,
 };
+
+const CONNECT_WITHIN: Duration = Duration::from_millis(500);
+const ANSWER_WITHIN: Duration = Duration::from_secs(15);
 
 pub(crate) fn router(ctx: Arc<Context>) -> Router {
     Router::new()
@@ -44,13 +55,15 @@ pub(crate) fn router(ctx: Arc<Context>) -> Router {
         .route("/sync/devices", get(devices))
         .route("/sync/devices/{fingerprint}", delete(unpair))
         .route("/sync/nearby", get(nearby))
-        .route("/sync/pairing", post(open_window))
+        .route("/sync/pairing", post(show_link))
         .route("/sync/pair", post(pair_with))
         .route("/sync/now", post(sync_now))
         .route("/sync/settings", put(settings))
         .fallback(extract::no_route)
         .method_not_allowed_fallback(extract::wrong_method)
         .with_state(ctx)
+        .layer(axum::middleware::from_fn(crate::finish_even_if_the_client_leaves))
+        .layer(axum::middleware::from_fn(crate::return_the_request_id))
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -130,13 +143,13 @@ pub struct Row {
     pub trust: Trust,
 }
 
-/// Why this device syncs with another one. On the wire it is the list of `"code"` and `"tailnet"`
+/// Why this device syncs with another one. On the wire it is the list of `"paired"` and `"tailnet"`
 /// that hold, in that order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(into = "Vec<TrustedBy>", from = "Vec<TrustedBy>")]
 pub struct Trust {
-    /// It was paired with a code.
-    pub code: bool,
+    /// The two were paired.
+    pub paired: bool,
     /// It is one of this account's devices on Tailscale, and Tailscale sync is on.
     pub tailnet: bool,
 }
@@ -144,13 +157,13 @@ pub struct Trust {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum TrustedBy {
-    Code,
+    Paired,
     Tailnet,
 }
 
 impl From<Trust> for Vec<TrustedBy> {
     fn from(trust: Trust) -> Self {
-        [(trust.code, TrustedBy::Code), (trust.tailnet, TrustedBy::Tailnet)]
+        [(trust.paired, TrustedBy::Paired), (trust.tailnet, TrustedBy::Tailnet)]
             .into_iter()
             .filter_map(|(holds, by)| holds.then_some(by))
             .collect()
@@ -159,11 +172,11 @@ impl From<Trust> for Vec<TrustedBy> {
 
 impl From<Vec<TrustedBy>> for Trust {
     fn from(list: Vec<TrustedBy>) -> Self {
-        Self { code: list.contains(&TrustedBy::Code), tailnet: list.contains(&TrustedBy::Tailnet) }
+        Self { paired: list.contains(&TrustedBy::Paired), tailnet: list.contains(&TrustedBy::Tailnet) }
     }
 }
 
-/// Every device this one knows: those paired with a code and those only seen on Tailscale.
+/// Every device this one knows: those paired and those only seen on Tailscale.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Rows {
     #[serde(rename = "paired")]
@@ -201,7 +214,7 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
     let mut rows = Vec::new();
     for d in paired {
         let tailnet = seen.iter().find(|(fingerprint, _)| *fingerprint == d.fingerprint).map(|(_, s)| s);
-        let trust = Trust { code: true, tailnet: tailnet.is_some() && tailscale };
+        let trust = Trust { paired: true, tailnet: tailnet.is_some() && tailscale };
         let address = tailnet.map_or(d.address.clone(), |s| Some(s.address.clone()));
         rows.push(row(Identity::new(&d.name, d.fingerprint), address, tailnet, d.fingerprint, trust));
     }
@@ -209,7 +222,7 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
         if paired.iter().any(|d| d.fingerprint == *fingerprint) || removed(*fingerprint, Some(s)) {
             continue;
         }
-        let trust = Trust { code: false, tailnet: tailscale };
+        let trust = Trust { paired: false, tailnet: tailscale };
         rows.push(row(Identity::new(&s.name, *fingerprint), Some(s.address.clone()), Some(s), *fingerprint, trust));
     }
     rows
@@ -252,7 +265,7 @@ struct NearbyList {
 }
 
 async fn nearby(State(ctx): State<Arc<Context>>) -> ApiResult<Json<NearbyList>> {
-    let found = discover::nearby_devices(ctx.discovery.as_ref(), &ctx.device).await?;
+    let found = discover::nearby_devices(&ctx.discovery, &ctx.device).await?;
     let paired = ctx.device.paired.clone();
     let paired: HashSet<Fingerprint> =
         blocking(move || paired.list()).await?.into_iter().map(|d| d.fingerprint).collect();
@@ -267,22 +280,34 @@ async fn nearby(State(ctx): State<Arc<Context>>) -> ApiResult<Json<NearbyList>> 
     Ok(Json(NearbyList { nearby }))
 }
 
-async fn open_window(State(ctx): State<Arc<Context>>) -> Json<OpenedWindow> {
+async fn show_link(State(ctx): State<Arc<Context>>) -> ApiResult<Response> {
+    let addresses = reachable_at(&ctx).await;
+    if addresses.is_empty() {
+        return Err(ApiError::request(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_network",
+            "this device isn't on a network another device could reach it over",
+        ));
+    }
+    Ok(ctx.pairing.show_link(addresses))
+}
+
+async fn reachable_at(ctx: &Context) -> Vec<SocketAddr> {
+    let bound = ctx.status.address();
+    if !bound.ip().is_unspecified() {
+        return vec![bound];
+    }
     let on_tailnet = match ctx.link.status().await {
-        Tailnet::Running { me, .. } => me.ips.into_iter().find(std::net::IpAddr::is_ipv4),
+        Tailnet::Running { me, .. } => me.ips.into_iter().find(IpAddr::is_ipv4),
         Tailnet::Off { .. } => None,
     };
-    let port = ctx.status.port();
-    let reachable_at: Vec<_> =
-        on_tailnet.into_iter().chain(discover::lan_addresses()).map(|ip| std::net::SocketAddr::new(ip, port)).collect();
-    Json(ctx.pairing.open_window(&reachable_at))
+    let ips = on_tailnet.into_iter().chain(discover::lan_addresses());
+    ips.map(|ip| SocketAddr::new(ip, bound.port())).collect()
 }
 
 #[derive(Deserialize)]
 struct PairRequest {
     address: String,
-    #[serde(default)]
-    code: Option<String>,
 }
 
 async fn pair_with(
@@ -290,8 +315,9 @@ async fn pair_with(
     BadRequestJson(body): BadRequestJson<PairRequest>,
 ) -> ApiResult<Json<Identity>> {
     let address = body.address.trim();
-    if let Some(code) = body.code.as_deref().filter(|code| !code.trim().is_empty()) {
-        let them = pair::pair_with(address, &ctx.device, code.parse::<Code>()?, Some(ctx.status.port())).await?;
+    if let Some(invite) = Invite::read(address) {
+        let invite = invite.map_err(|bad| ApiError::request(StatusCode::BAD_REQUEST, bad.code(), bad.to_string()))?;
+        let them = pair::pair_by_link(&invite, &ctx.device, ctx.status.port()).await?;
         ctx.status.poked_by(them.fingerprint);
         return Ok(Json(Identity::new(&them.name, them.fingerprint)));
     }
@@ -303,8 +329,8 @@ fn tailnet_paired(ctx: &Context, pairing: pair::TailnetPairing, whom: &str) -> A
     let pair::TailnetPairing::Paired(found) = pairing else {
         return Err(ApiError::request(
             StatusCode::CONFLICT,
-            "code_needed",
-            format!("{whom} isn't one of your devices on Tailscale: pair it with the code it shows"),
+            "link_needed",
+            format!("{whom} isn't one of your devices on Tailscale: scan its QR code or paste its pairing link"),
         ));
     };
     let seen = Seen { node: found.node, name: found.name.clone(), dns_name: found.dns_name, address: found.address };
@@ -359,26 +385,81 @@ pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
     method: reqwest::Method,
     path: &str,
 ) -> kura_core::Result<Option<T>> {
-    let unreachable = |why: &dyn std::fmt::Display| Error::Sync(format!("this device's sync server: {why}"));
-    let client = reqwest::Client::builder()
-        .unix_socket(device::socket_path(dir))
-        .no_proxy()
-        .build()
-        .map_err(|e| unreachable(&e))?;
-    let response = match client.request(method, format!("http://kura{path}")).send().await {
+    ask_within(ANSWER_WITHIN, dir, method, path).await
+}
+
+async fn ask_within<T: serde::de::DeserializeOwned>(
+    answer_within: Duration,
+    dir: &FsPath,
+    method: reqwest::Method,
+    path: &str,
+) -> kura_core::Result<Option<T>> {
+    let Some(response) = open(Some(answer_within), dir, method, path).await? else { return Ok(None) };
+    let body = response.bytes().await.map_err(|e| unreachable(&e))?;
+    let body = if body.is_empty() { &b"null"[..] } else { &body };
+    serde_json::from_slice(body).map(Some).map_err(|e| unreachable(&e))
+}
+
+pub(crate) async fn hold(
+    dir: &FsPath,
+    method: reqwest::Method,
+    path: &str,
+) -> kura_core::Result<Option<reqwest::Response>> {
+    open(None, dir, method, path).await
+}
+
+fn unreachable(why: &dyn std::fmt::Display) -> Error {
+    Error::Sync(format!("this device's sync server: {why}"))
+}
+
+async fn open(
+    answer_within: Option<Duration>,
+    dir: &FsPath,
+    method: reqwest::Method,
+    path: &str,
+) -> kura_core::Result<Option<reqwest::Response>> {
+    let published = match std::fs::read_to_string(device::control_path(dir)) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(unreachable(&e)),
+    };
+    let mut client = reqwest::Client::builder().no_proxy();
+    if let Some(within) = answer_within {
+        client = client.timeout(within);
+    }
+    let request = match published {
+        Some(text) => {
+            let (token, port) =
+                loopback(&text).ok_or_else(|| unreachable(&format_args!("{text:?} isn't a control address")))?;
+            let client = client.connect_timeout(CONNECT_WITHIN).build().map_err(|e| unreachable(&e))?;
+            client.request(method, format!("http://127.0.0.1:{port}{path}")).bearer_auth(token)
+        }
+        #[cfg(unix)]
+        None => {
+            let client = client.unix_socket(device::socket_path(dir)).build().map_err(|e| unreachable(&e))?;
+            client.request(method, format!("http://kura{path}"))
+        }
+        #[cfg(not(unix))]
+        None => return Ok(None),
+    };
+    let response = match request.send().await {
         Ok(response) => response,
         Err(e) if e.is_connect() => return Ok(None),
         Err(e) => return Err(unreachable(&e)),
     };
     let status = response.status();
-    let body = response.bytes().await.map_err(|e| unreachable(&e))?;
     if !status.is_success() {
+        let body = response.bytes().await.map_err(|e| unreachable(&e))?;
         let message = serde_json::from_slice::<crate::wire::ErrorBody>(&body)
             .map_or_else(|_| String::from_utf8_lossy(&body).into_owned(), |e| e.message);
         return Err(unreachable(&format_args!("answered {status}: {message}")));
     }
-    let body = if body.is_empty() { &b"null"[..] } else { &body };
-    serde_json::from_slice(body).map(Some).map_err(|e| unreachable(&e))
+    Ok(Some(response))
+}
+
+fn loopback(text: &str) -> Option<(&str, u16)> {
+    let (token, port) = text.strip_prefix("tcp://")?.split_once("@127.0.0.1:")?;
+    Some((token, port.parse().ok()?)).filter(|(token, _)| !token.is_empty())
 }
 
 #[cfg(test)]
@@ -418,7 +499,7 @@ mod tests {
             let rows = rows(&paired, std::slice::from_ref(&removed_node), &status, tailscale);
             rows.into_iter().map(|row| (row.who.name, row.trust)).collect::<Vec<_>>()
         };
-        let trust = |code, tailnet| Trust { code, tailnet };
+        let trust = |paired, tailnet| Trust { paired, tailnet };
         assert_eq!(
             listed(true),
             [("paired".to_owned(), trust(true, true)), ("tailnet2".to_owned(), trust(false, true))]
@@ -427,6 +508,21 @@ mod tests {
             listed(false),
             [("paired".to_owned(), trust(true, false)), ("tailnet2".to_owned(), trust(false, false))]
         );
+    }
+
+    #[tokio::test]
+    async fn a_program_that_took_over_a_crashed_runs_port_and_says_nothing_is_not_waited_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let left_behind = format!("tcp://gone@{}", mute.local_addr().unwrap());
+        std::fs::write(device::control_path(tmp.path()), left_behind).unwrap();
+        let asked = ask_within::<serde_json::Value>(
+            Duration::from_millis(50),
+            tmp.path(),
+            reqwest::Method::GET,
+            "/sync/device",
+        );
+        assert!(matches!(asked.await, Err(Error::Sync(_))));
     }
 
     #[test]
@@ -440,11 +536,11 @@ mod tests {
                 "last_synced": "2025-11-25T15:14:00Z",
                 "last_error": "sync failed: connection refused",
                 "problem": "offline",
-                "trust": ["code", "tailnet"],
+                "trust": ["paired", "tailnet"],
             }]
         });
         let rows: Rows = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(rows.devices[0].trust, Trust { code: true, tailnet: true });
+        assert_eq!(rows.devices[0].trust, Trust { paired: true, tailnet: true });
         assert_eq!(rows.devices[0].problem, Some(Problem::Offline));
         assert_eq!(serde_json::to_value(&rows).unwrap(), json);
     }

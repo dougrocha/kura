@@ -1,5 +1,6 @@
 {
-  "link": "kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&code=007406",
+  "link": "kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_",
   "addresses": ["100.64.0.7:7879", "192.168.1.20:7879"],
-  "code": "007406"
+  "device": "4f1a9c02be77d1f04b3a5566778899aabbccddeeff00112233445566778899aa",
+  "secret": "ABEiM0RVZneImaq7zN3u_w"
 }

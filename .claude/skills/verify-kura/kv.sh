@@ -147,10 +147,9 @@ refuse_real() {
 }
 
 sync_target() {
-  local skip=0 a
+  local a
   for a in "$@"; do
-    ((skip)) && { skip=0; continue; }
-    case "$a" in --code) skip=1 ;; -*) ;; *) echo "$a"; return ;; esac
+    case "$a" in -*) ;; *) echo "$a"; return ;; esac
   done
 }
 
@@ -168,14 +167,40 @@ cmd_cli() {
     "pick "*) die "kura pick copies to the user's real clipboard: it is not verifiable here" ;;
     "tui "*) die "kura tui needs a terminal: run 'kv.sh tui $name'" ;;
     "sync pair" | "sync pull" | "sync repair")
-      local target; target="$(sync_target "${@:3}")"
+      local target link='^kura://pair\?address=([^&]+)&key=[A-Za-z0-9_-]+$'
+      target="$(sync_target "${@:3}")"
+      if [[ "$2" == pair && "$target" =~ $link ]]; then target="${BASH_REMATCH[1]}"; fi
       [[ -z "$target" && "$2" == pair ]] \
         || [[ "$target" =~ ^127\.0\.0\.1:[0-9]+$ && "$target" != *":$REAL_SYNC_PORT" ]] \
-        || die "sync $2 '$target': name the other instance by its KV_SYNC address (127.0.0.1:<port>), never a name or $REAL_SYNC_PORT"
+        || die "sync $2 '$target': name the other instance by its KV_SYNC address (127.0.0.1:<port>), or pair by the link its 'sync pair' shows, never a name or $REAL_SYNC_PORT"
       [[ "$2" != pair ]] || { [[ -n "$KV_SOCK" ]] && ours "$d"; } \
         || die "sync pair needs $name's server running with sync: 'kv.sh up $name --sync'" ;;
   esac
   KURA_CONFIG="$KV_CONFIG" KURA_STATE="$KV_STATE" exec "$KURA" --library "$KV_LIBRARY" "$@"
+}
+
+proof() {
+  echo "\$ cargo $*"
+  cargo "$@" 2>&1
+}
+
+cmd_prove() {
+  local feature="${1:-}" out
+  KV_RUN="${KV_RUN:-r$RANDOM}"
+  out="$(evidence)/$feature/transcript.txt"
+  cd "$REPO"
+  case "$feature" in
+    add-and-list | search | http-api | sync | tui) mkdir -p "$(dirname "$out")" ;;
+    *) die "prove what? add-and-list, search, http-api, sync or tui, not '$feature'" ;;
+  esac
+  case "$feature" in
+    add-and-list) proof test --test cli ;;
+    search) proof nextest run -p kura-server --test api search_answers && proof nextest run --test cli_caption ;;
+    http-api) proof nextest run -p kura-server --test api ;;
+    sync) proof test --test cli_sync ;;
+    tui) proof nextest run --workspace tui:: ;;
+  esac | tee "$out" || die "$feature is not proven (see $out)"
+  echo "$feature proven; evidence in $out"
 }
 
 cmd_ctl() {
@@ -213,6 +238,9 @@ cmd_tui() {
   block="$(rex run --focus=false --shell=none -- env KURA_CONFIG="$KV_CONFIG" KURA_STATE="$KV_STATE" \
     "$KURA" --library "$KV_LIBRARY" tui --sync-bind 127.0.0.1:0)"
   echo "$block" > "$d/tui-block"
+  local i
+  for ((i = 0; i < 75; i++)); do rex capture -b "$block" --trim 2>/dev/null | grep -q Images && break; sleep 0.2; done
+  ((i < 75)) || die "the TUI in Rex $block did not draw its image list in 15 s: see 'kv.sh screen $name'"
   echo "TUI up in Rex $block. Keys: kv.sh keys $name <key>...   Screen: kv.sh screen $name"
 }
 
@@ -289,6 +317,7 @@ usage:
   kv.sh up [name] [--sync]                 start an isolated instance and print its env
   kv.sh bundle [name]                      macOS: build Kura.app, start its bundled server (--sync) as an instance
   kv.sh doctor [name]                      read-only health and isolation check
+  kv.sh prove <feature>                    run the tests that drive add-and-list, search, http-api, sync or tui; keep the output
   kv.sh cli <name> <kura args>             run kura on that instance's library, state and config
   kv.sh ctl <name> <METHOD> <path> [json]  call that instance's sync control socket
   kv.sh tui <name>                         kura tui in a new Rex tab
@@ -307,6 +336,7 @@ case "${1:-}" in
   bundle) shift; cmd_bundle "$@" ;;
   doctor) shift; cmd_doctor "$@" ;;
   cli) shift; cmd_cli "$@" ;;
+  prove) shift; cmd_prove "$@" ;;
   ctl) shift; cmd_ctl "$@" ;;
   tui) shift; cmd_tui "$@" ;;
   keys) shift; cmd_keys "$@" ;;

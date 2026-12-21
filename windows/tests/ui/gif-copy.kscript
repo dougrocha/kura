@@ -1,0 +1,36 @@
+size 760 480
+theme dark
+wait
+tick 1500
+wait
+http add files/counter.gif
+wait
+click role:list_row name:counter
+wait
+click role:image name:counter
+wait
+tick 700
+wait
+expect role:image name:counter text:"GIF, paused"
+key Ctrl+C
+expect role:list_row name:counter
+tick 304
+expect role:notice text:"Copied counter"
+expect role:image name:counter text:"GIF, paused"
+tick 3960
+wait
+expect role:image name:counter text:"GIF, paused"
+
+click role:image name:counter
+tick 850
+key Ctrl+C
+tick 320
+expect role:image name:counter text:"GIF, playing"
+tick 500
+expect role:image name:counter text:"GIF, playing"
+
+click role:list_row name:"Smiley sticker"
+wait
+key Ctrl+C
+tick 304
+expect role:notice text:"Copied Smiley sticker"

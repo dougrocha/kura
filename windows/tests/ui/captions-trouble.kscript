@@ -1,0 +1,92 @@
+size 760 560
+theme dark
+wait
+http add ../data/text/screenshot.png page
+http add ../data/text/frames.gif frames
+wait
+tick 1500
+wait
+click role:list_row name:"frames"
+wait
+
+text-language missing
+click role:pill name:"Scan for Text"
+click role:list_row name:"page"
+click role:pill name:"Scan for Text"
+wait
+expect role:notice text:"Windows can't read text on this PC yet"
+leave
+hover role:pill name:"Scan Again"
+tick 1000
+wait
+expect role:tooltip name:"Add a language with text recognition in Windows Settings"
+click role:button name:"Add a Language"
+wait
+expect-opened ms-settings:regionlanguage
+leave
+tick 4000
+wait
+expect role:notice count:0
+http tag page later
+wait
+expect role:notice count:0
+click role:list_row name:"frames"
+wait
+expect role:pill name:"Scan Again"
+click role:list_row name:"page"
+wait
+expect role:pill name:"Scan Again"
+text-language installed
+
+answer caption error:internal
+click role:pill name:"Scan Again"
+wait
+leave
+hover role:pill name:"Scan Again"
+tick 1000
+wait
+expect role:tooltip name:"Couldn't read text"
+answer off
+click role:pill name:"Scan Again"
+wait
+expect role:pill name:"Show Text"
+
+command edit_caption
+wait
+key Ctrl+A
+key Delete
+key Ctrl+Enter
+wait
+expect role:pill name:"Scan for Text"
+server stop
+wait
+click role:list_row name:"frames"
+wait
+click role:pill name:"Scan Again"
+wait
+expect role:group name:Status text:"14 images"
+server start
+wait
+expect role:pill name:"Show Text"
+
+click role:pill name:"Show Text"
+wait
+replies hold
+click role:button name:"Scan Again"
+tick 400
+expect role:button name:"Scanning…"
+server stop
+replies deliver
+wait
+expect role:button name:"Scanning…" count:0
+expect role:notice text:"Can't reach Kura"
+server start
+wait
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text~"Middle frame"
+key Escape
+wait
+scan-all
+wait
+expect role:group name:Status text:"14 images"

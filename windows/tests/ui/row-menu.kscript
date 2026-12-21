@@ -1,0 +1,57 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+right-click role:list_row name:"Ripples"
+wait
+expect role:list_row name:"Ripples" selected:yes
+expect role:menu name:Image
+expect role:menu_item count:5
+expect role:menu_item name:Copy text:Ctrl+C
+expect role:menu_item name:Rename
+expect role:menu_item name:"Add Tag"
+expect role:menu_item name:"Scan for Text"
+expect role:menu_item name:"Delete…"
+key Escape
+wait
+expect role:menu count:0
+expect role:list name:Library focused:yes
+
+key Down
+wait
+key Shift+F10
+wait
+expect role:list_row name:"This is fine" selected:yes
+expect role:menu_item name:Copy selected:yes
+key Down
+key Down
+wait
+expect role:menu_item name:"Add Tag" selected:yes
+key Up
+key Up
+key Up
+wait
+expect role:menu_item name:"Delete…" selected:yes
+key Escape
+wait
+expect role:menu count:0
+
+right-click role:list_row name:"Smiley sticker"
+wait
+right-click role:list_row name:"Tiny red square"
+wait
+expect role:menu count:1
+expect role:list_row name:"Tiny red square" selected:yes
+click role:list_row name:"Bouncing ball"
+wait
+expect role:menu count:0
+expect role:list_row name:"Tiny red square" selected:yes
+
+right-click role:list_row name:"Bouncing ball"
+wait
+expect role:menu_item name:"Replace with Scan…"
+http delete "Bouncing ball"
+wait
+expect role:list_row name:"Bouncing ball" count:0
+expect role:menu count:0

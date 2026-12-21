@@ -1,0 +1,12 @@
+wait
+size 1 1
+wait
+size 200 50
+wait
+size 4000 300
+wait
+size 900 600
+wait
+expect role:list name:Library
+expect role:text_field name:Search
+expect role:group name:Status text:"12 images"

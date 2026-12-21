@@ -1,0 +1,92 @@
+size 1080 720
+theme dark
+wait
+http add ../data/text/screenshot.png page
+http add ../data/text/frames.gif frames
+http add ../data/text/blank.png blank
+http add files/see-through-words.png sticker
+wait
+tick 1500
+wait
+expect role:group name:Status text:"16 images"
+
+type /
+type "words inside"
+wait
+expect role:list_row count:0
+key Escape
+wait
+click role:list_row name:"page"
+wait
+replies hold
+click role:pill name:"Scan for Text"
+tick 400
+expect role:button name:"Scanning…"
+expect role:group name:Status text:"Scanning text 1 of 1…"
+click role:button name:"Scanning…"
+tick 100
+expect role:group name:Status text:"Scanning text 1 of 1…"
+replies deliver
+wait
+expect role:pill name:"Show Text"
+expect role:group name:Status text:"16 images"
+type /
+type "words inside"
+wait
+expect role:list_row name:"page" text~"words inside"
+expect role:list_row count:1
+key Escape
+wait
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text:"Kura keeps every picture Search finds the words inside Left column Right column Bottom of the page"
+expect role:button name:"Scan Again"
+replies hold
+click role:button name:"Scan Again"
+tick 400
+expect role:popover count:0
+expect role:button name:"Scanning…"
+replies deliver
+wait
+expect role:pill name:"Show Text"
+
+click role:list_row name:"blank"
+wait
+click role:pill name:"Scan for Text"
+wait
+leave
+hover role:pill name:"Scan Again"
+tick 1000
+wait
+expect role:tooltip name:"No text found"
+
+right-click role:list_row name:"frames"
+wait
+click role:menu_item name:"Scan for Text"
+wait
+expect role:list_row name:"frames" selected:yes
+expect role:pill name:"Show Text"
+right-click role:list_row name:"frames"
+wait
+expect role:menu_item name:"Scan Again"
+key Escape
+wait
+click role:list_row name:"sticker"
+wait
+click role:button name:Menu
+wait
+hover role:menu_item name:"Image"
+tick 500
+wait
+click role:menu_item name:"Scan for Text"
+wait
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text:"Every mountain is a slow wave"
+key Escape
+wait
+type /
+type "last frame"
+wait
+expect role:list_row name:"frames" text~"Middle frame Last frame"
+expect role:list_row count:1

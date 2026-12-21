@@ -1,0 +1,31 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+expect role:group name:Status text:"12 images"
+
+press role:list_row name:Ripples
+hover role:group name:Status
+wait
+expect role:list_row name:Ripples selected:yes
+drag-out drop Ripples.jpg
+release
+wait
+drag-out none
+
+press role:image name:Ripples
+hover role:group name:Status
+wait
+drag-out drop Ripples.jpg
+release
+wait
+drag-out none
+
+press role:list_row name:"Loading spinner"
+hover role:group name:Status
+wait
+drag-out drop "Loading spinner.gif"
+release
+wait
+expect role:group name:Status text:"12 images"

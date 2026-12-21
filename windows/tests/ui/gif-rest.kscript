@@ -1,0 +1,51 @@
+size 760 480
+theme light
+wait
+tick 1500
+wait
+http add files/counter.gif
+wait
+click role:list_row name:counter
+wait
+click role:image name:counter
+wait
+expect role:image name:counter text:"GIF, paused"
+key Down
+wait
+expect role:image name:Wave text:"GIF, playing"
+key Down
+wait
+expect role:image name:"Smiley sticker" text:""
+click role:list_row name:"金の星"
+wait
+expect role:image name:"金の星" text:GIF
+key Up
+key Up
+key Up
+key Up
+key Up
+wait
+expect role:image name:counter text:"GIF, playing"
+
+key Tab
+expect role:image name:counter focused:yes
+key Space
+wait
+expect role:image name:counter text:"GIF, paused"
+key Enter
+wait
+expect role:image name:counter text:"GIF, playing"
+
+focus off
+wait
+expect role:image name:counter text:"GIF, paused"
+focus on
+wait
+expect role:image name:counter text:"GIF, playing"
+
+click role:button name:Minimize
+tick 5000
+expect role:image count:0
+command show_main_window
+tick 16
+expect role:image name:counter text:"GIF, playing"

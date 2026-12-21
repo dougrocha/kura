@@ -1,0 +1,23 @@
+size 760 480
+theme dark
+wait
+tick 1500
+wait
+drop "files/The view from the top of the hill at sunset, with everyone from the summer trip.png"
+wait
+expect role:notice name:Notice text~"with-everyone-from-the-summer-trip"
+expect role:button name:"Add Images"
+hover role:notice name:Notice
+tick 700
+wait
+expect role:tooltip name~"with-everyone-from-the-summer-trip"
+leave
+tick 2500
+wait
+expect role:notice count:0
+expect role:tooltip count:0
+
+answer add "error:The disk is full, so the server kept nothing"
+drop files/blue-bands.png
+wait
+expect role:notice name:Notice text~"The disk is full, so the server kept nothing"

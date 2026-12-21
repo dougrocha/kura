@@ -1,0 +1,64 @@
+size 760 480
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:"Ripples"
+wait
+key Delete
+wait
+expect role:dialog name:"Delete “Ripples”?" text:"This removes the image and its tags from your library. This can't be undone."
+expect role:button name:"Cancel" focused:yes
+key Enter
+wait
+expect role:dialog count:0
+expect role:list_row name:"Ripples" selected:yes
+
+key Delete
+wait
+key Escape
+wait
+expect role:dialog count:0
+expect role:list_row name:"Ripples" selected:yes
+
+key Down
+wait
+key Delete
+wait
+expect role:dialog count:1
+click role:button name:"Delete"
+wait
+expect role:dialog count:0
+expect role:group name:"Status" text:"11 images"
+expect role:list_row name:"This is fine" count:0
+expect role:list_row name:"Tiny red square" selected:yes
+
+key End
+wait
+key Delete
+wait
+key Tab
+key Enter
+wait
+expect role:group name:"Status" text:"10 images"
+expect role:list_row name:"Sunset over the hills" count:0
+expect role:list_row name:"Checkerboard" selected:yes
+key Up
+wait
+expect role:list_row name:"Tiny red square" selected:yes
+
+command delete
+wait
+expect role:dialog count:1
+key Escape
+wait
+
+server stop
+wait
+key Delete
+wait
+click role:button name:"Delete"
+wait
+expect role:group name:"Status" text:"10 images"
+expect role:notice name:"Notice" text:"Can't reach Kura"
+expect role:list_row name:"Tiny red square" selected:yes

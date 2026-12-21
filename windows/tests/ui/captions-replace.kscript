@@ -1,0 +1,98 @@
+size 760 560
+theme dark
+wait
+http add ../data/text/screenshot.png page
+wait
+tick 1500
+wait
+click role:list_row name:"page"
+wait
+command edit_caption
+wait
+type My own words about this page
+key Ctrl+Enter
+wait
+click role:button name:Menu
+wait
+hover role:menu_item name:"Image"
+tick 500
+wait
+expect role:menu_item name:"Replace with Scan…"
+key Escape
+key Escape
+wait
+click role:pill name:"Show Text"
+wait
+click role:button name:"Replace with Scan…"
+wait
+expect role:popover count:0
+expect role:dialog name:"Replace your text?" text:"Scanning replaces the text you wrote."
+expect role:button name:"Cancel" focused:yes
+key Enter
+wait
+expect role:dialog count:0
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text:"My own words about this page"
+click role:button name:"Replace with Scan…"
+wait
+key Escape
+wait
+expect role:dialog count:0
+expect role:button name:"Scanning…" count:0
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text:"My own words about this page"
+key Escape
+wait
+
+command scan_text
+wait
+expect role:dialog name:"Replace your text?"
+answer caption error:internal
+click role:button name:"Replace"
+wait
+expect role:dialog count:0
+expect role:pill name:"Show Text"
+expect role:text name:"internal"
+answer off
+
+command scan_text
+wait
+click role:button name:"Replace"
+wait
+expect role:dialog count:0
+expect role:text name:"internal" count:0
+click role:pill name:"Show Text"
+wait
+expect role:text_field name:"Text" text~"Search finds the words inside"
+expect role:button name:"Scan Again"
+key Escape
+wait
+
+command edit_caption
+wait
+key Ctrl+A
+type Mine again
+key Ctrl+Enter
+wait
+command edit_caption
+wait
+key Ctrl+A
+key Delete
+key Ctrl+Enter
+wait
+expect role:pill name:"Show Text" count:0
+click role:button name:Menu
+wait
+hover role:menu_item name:"Image"
+tick 500
+wait
+expect role:menu_item name:"Scan for Text"
+key Escape
+key Escape
+wait
+click role:pill name:"Scan for Text"
+wait
+expect role:dialog count:0
+expect role:pill name:"Show Text"

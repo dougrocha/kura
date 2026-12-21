@@ -55,6 +55,17 @@ async fn add_image(app: &Router, query: &str, body: impl Into<Body>) -> String {
 }
 
 #[tokio::test]
+async fn an_answer_carries_the_id_of_its_request_and_none_when_the_request_had_none() {
+    let (app, _tmp) = app().await;
+    for path in ["/health", "/images", "/nowhere"] {
+        let request = Request::get(path).header("kura-request", "77").body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.headers()["kura-request"], "77", "{path}");
+        assert!(!send(&app, Method::GET, path, "").await.headers.contains_key("kura-request"), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn an_upload_is_found_by_name_conflicts_on_a_taken_name_and_is_deleted() {
     let (app, _tmp) = app().await;
 
@@ -287,4 +298,96 @@ async fn the_change_feed_names_each_kind_and_replays_after_last_event_id() {
 
     let later = feed_events(&app, Some(&parsed[1].0), 1).await;
     assert!(later[0].contains("event: captioned"), "{later:?}");
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_doesnt_cut_an_add_or_a_delete_in_half() {
+    let (app, tmp) = app().await;
+    let names = async || {
+        let listed = get_with(&app, "/images", &[]).await.json();
+        listed.as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let leave_during = async |method: Method, uri: String, body: Vec<u8>, polls: usize| {
+        let request = Request::builder().method(method).uri(uri).body(Body::from(body)).unwrap();
+        let mut asked = Box::pin(app.clone().oneshot(request));
+        for _ in 0..polls {
+            if futures::poll!(&mut asked).is_ready() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let everything_ends_whole = async {
+        for polls in 1..20 {
+            leave_during(Method::POST, "/images?name=cat".into(), png(1), polls).await;
+            while names().await != ["cat"] {
+                tokio::task::yield_now().await;
+            }
+            leave_during(Method::DELETE, "/images/cat".into(), Vec::new(), polls).await;
+            while !names().await.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }
+        let pictures = tmp.path().join("pictures");
+        let left = || {
+            let staged = std::fs::read_dir(pictures.join(".kura-staging")).unwrap().count();
+            staged + std::fs::read_dir(&pictures).unwrap().count() - 1
+        };
+        while left() > 0 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), everything_ends_whole)
+        .await
+        .expect("something was left half done");
+}
+
+#[tokio::test]
+async fn a_running_server_refuses_websites_on_every_route() {
+    let tmp = tempfile::tempdir().unwrap();
+    let args = kura_server::ServeArgs {
+        bind: ([127, 0, 0, 1], 0).into(),
+        allow_host: vec!["kura.example.com".to_owned()],
+        sync: false,
+        sync_bind: kura_server::sync::DEFAULT_BIND,
+        sync_every: 60,
+        exit_with_stdin: false,
+        config_api: true,
+        control_on: kura_server::sync::ControlOn::Loopback,
+    };
+    let config = kura_core::ConfigFile::at(tmp.path().join("config.toml"));
+    let (ready, url) = tokio::sync::oneshot::channel();
+    let paths = LibraryPaths::under(tmp.path());
+    let serving = kura_server::run_reporting(paths, config, args, |line| ready.send(line).unwrap());
+    let asking = async {
+        let ready: Value = serde_json::from_str(&url.await.unwrap()).unwrap();
+        let url = ready["url"].as_str().unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let planted = client.post(format!("{url}/images")).header("origin", "https://evil.example").body(png(1));
+        let planted = planted.send().await.unwrap();
+        assert_eq!(planted.status(), StatusCode::FORBIDDEN);
+        assert_eq!(planted.json::<Value>().await.unwrap()["code"], "cross_site");
+
+        let address: std::net::SocketAddr = url.strip_prefix("http://").unwrap().parse().unwrap();
+        let rebound = || reqwest::Client::builder().no_proxy().resolve("evil.example", address);
+        for client in [rebound().http1_only(), rebound().http2_prior_knowledge()] {
+            let client = client.build().unwrap();
+            for path in ["/images", "/config", "/nowhere"] {
+                let site = format!("http://evil.example:{}{path}", address.port());
+                let renamed = client.get(site).send().await.unwrap();
+                assert_eq!(renamed.status(), StatusCode::FORBIDDEN, "{path}");
+                assert_eq!(renamed.json::<Value>().await.unwrap()["code"], "unknown_host", "{path}");
+            }
+            let direct = client.get(format!("{url}/config")).send().await.unwrap();
+            assert_eq!(direct.status(), StatusCode::OK);
+        }
+
+        let listed = client.get(format!("{url}/images")).header("host", "kura.example.com").send().await.unwrap();
+        assert_eq!(listed.json::<Value>().await.unwrap(), json!([]));
+    };
+    tokio::select! {
+        ended = serving => panic!("the server stopped: {ended:?}"),
+        () = asking => {}
+    }
 }

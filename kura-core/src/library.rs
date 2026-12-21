@@ -1,6 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use directories::{ProjectDirs, UserDirs};
@@ -12,7 +13,7 @@ use jiff::Timestamp;
 use crate::{
     caption::{CaptionEdit, CaptionSource},
     changes::{self, ChangeSeq, WatchEvent},
-    error::{Error, Result, ResultExt},
+    error::{Error, Result, ResultExt, unless_gone},
     health::{self, Findings, Health, KEEP_CHANGES, STALE_STAGING},
     model::{Added, Edited, Image, ImageFilter, ImageHash, ImageName, ImageRef, MediaType, NewName, Tag, TagCount},
     search::{SearchCache, SearchQuery, SearchResults},
@@ -139,6 +140,7 @@ pub struct Limits {
     /// Whether a picture is flushed to disk before it is recorded, so a crash or power
     /// cut can't leave a row without its file. Only tests turn this off, for speed.
     pub flush_pictures: bool,
+    pub give_up_after_silence: Duration,
     /// Reads the wall clock, which stamps every edit for sync and dates an image
     /// added without one. Only tests replace it, so their stamps don't depend on
     /// when they run.
@@ -156,6 +158,7 @@ impl Default for Limits {
             keep_ops: 1000,
             pull_page: 500,
             flush_pictures: true,
+            give_up_after_silence: Duration::from_secs(30),
             now: Timestamp::now,
             replica: None,
         }
@@ -218,7 +221,7 @@ impl Library {
         }
         let lock = LockGuard::shared(&paths.data.join("kura.lock"))?;
 
-        let layout = Layout::new(paths.pictures, limits.flush_pictures);
+        let layout = Layout::new(paths.pictures, limits.flush_pictures, limits.give_up_after_silence);
         layout.create_dirs().await?;
         let upgrading = LockGuard::serialize(paths.data.join("kura.upgrade.lock")).await?;
         let store = Store::open(&paths.data.join("kura.db"), Marks::new(paths.marks)).await?;
@@ -267,7 +270,9 @@ impl Library {
 
     pub async fn open_file(&self, id: impl Into<ImageRef>) -> Result<ImageFile> {
         let image = self.image(id).await?;
-        let file = tokio::fs::File::open(self.path_of(&image)).await.internal("opening image file")?;
+        let file = tokio::fs::File::open(self.path_of(&image))
+            .await
+            .map_err(|e| unless_gone(&image.hash, "opening image file", e))?;
         let len = file.metadata().await.internal("reading image file")?.len();
         Ok(ImageFile { file, len, media_type: image.media_type(), hash: image.hash })
     }
@@ -283,14 +288,14 @@ impl Library {
         let hint = source.hint.clone();
         let staged = self.inner.layout.stage(source, self.inner.limits.max_image_bytes).await?;
 
-        if let Some(existing) = self.inner.store.images(Query::by_hash(&staged.hash)).await?.pop() {
-            return Ok(Added::Existing(existing));
-        }
-
         let hash = staged.hash.clone();
         let extension = staged.media_type.extension();
         let mut tx = self.inner.store.begin_write().await?;
         if let Some(existing) = tx.images(Query::by_hash(&hash)).await?.pop() {
+            if !tokio::fs::try_exists(self.path_of(&existing)).await.internal("looking for the image file")? {
+                self.inner.layout.promote_as(staged, &existing.extension).await?;
+                self.inner.layout.sync_pictures_dir().await;
+            }
             return Ok(Added::Existing(existing));
         }
 
@@ -479,7 +484,7 @@ impl Library {
         let inner = &self.inner;
         let rows = inner.store.stored_files().await?;
         let scan = inner.layout.scan().await?;
-        let thumbnails = inner.thumbs.files().await?;
+        let thumbnails = inner.thumbs.files(STALE_STAGING).await?;
         let stale = inner.layout.stale_staging(STALE_STAGING).await?;
         let old_changes = inner.store.trimmable_changes(KEEP_CHANGES).await?;
         Ok(health::compare(rows, scan, thumbnails, stale, old_changes, |hash, ext| inner.layout.image_path(hash, ext)))

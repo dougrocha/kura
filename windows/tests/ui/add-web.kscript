@@ -1,0 +1,31 @@
+size 900 600
+theme dark
+wait
+drop-url http://240.0.0.1/misty-pines.jpg?width=640
+wait
+expect role:notice text:"Added misty-pines"
+expect role:group name:Status text:"13 images"
+
+clipboard http://240.0.0.1/misty-pines.jpg?width=640
+key ctrl+v
+wait
+expect role:notice text:"misty-pines is already in Kura"
+
+drop-url http://240.0.0.1/gallery files/blue-bands.png
+wait
+expect role:notice text:"Added gallery"
+expect role:group name:Status text:"14 images"
+
+drop-url http://240.0.0.1/gallery
+wait
+expect role:notice text:"Couldn't add gallery: not a supported image (png, jpeg, gif or webp)"
+drop-url http://240.0.0.1/moved.png
+wait
+expect role:notice text:"Couldn't add moved.png: HTTP 302"
+drop-url http://240.0.0.1/big.png
+wait
+expect role:notice text:"Couldn't add big.png: Kura stores images up to 50 MB"
+drop-url http://127.0.0.1:9/secret.png
+wait
+expect role:notice text:"Couldn't add secret.png: destination is not a public address"
+expect role:group name:Status text:"14 images"

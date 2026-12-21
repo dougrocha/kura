@@ -1,0 +1,44 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+
+saves full
+command open_settings
+wait
+wheel role:scroll_area 0 -20
+wait
+click role:toggle name:"Restore Window Position"
+wait
+key Escape
+wait
+expect role:notice name:Notice text:"Can't save settings, the disk is full"
+tick 60000
+expect role:notice name:Notice text:"Can't save settings, the disk is full"
+click role:button name:"Try Again"
+wait
+expect role:notice name:Notice text:"Can't save settings, the disk is full"
+saves work
+click role:button name:"Try Again"
+wait
+expect role:notice count:0
+
+saves full
+http tag Wave blue
+wait
+expect role:notice name:Notice text:"Can't save, the disk is full"
+saves refused
+http tag Wave green
+wait
+expect role:notice name:Notice text:"Can't save Kura's data"
+drop files/blue-bands.png
+wait
+expect role:notice name:Notice text:"Added blue-bands"
+tick 2100
+wait
+expect role:notice name:Notice text:"Can't save Kura's data"
+saves work
+http tag Wave red
+wait
+expect role:notice count:0

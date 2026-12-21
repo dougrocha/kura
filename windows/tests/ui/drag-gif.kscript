@@ -1,0 +1,40 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+http add files/counter.gif
+wait
+click role:list_row name:Checkerboard
+wait
+
+press role:list_row name:counter
+hover role:group name:Status
+wait
+drag-out drop counter.gif
+release
+leave
+wait
+expect role:image name:counter text:"GIF, playing"
+
+press role:image name:counter
+hover role:group name:Status
+wait
+drag-out drop counter.gif
+release
+wait
+expect role:image name:counter text:"GIF, playing"
+
+press role:image name:counter
+hover role:group name:Status
+hover role:image name:counter
+wait
+release
+wait
+drag-out none
+expect role:image name:counter text:"GIF, playing"
+
+drag role:image name:counter by 2 1
+wait
+drag-out none
+expect role:image name:counter text:"GIF, paused"

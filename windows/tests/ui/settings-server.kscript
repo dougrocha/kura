@@ -1,0 +1,77 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+key Ctrl+Comma
+wait
+
+hover role:group name:Location
+tick 1000
+wait
+expect role:tooltip name~\library\pictures
+
+click role:button name:"Show in Explorer"
+expect-opened \library\pictures
+pick-folder cancel
+click role:button name:"Change…"
+wait
+expect role:notice count:0
+expect role:button name:"Use Default Folder" count:0
+
+pick-folder Memes
+click role:button name:"Change…"
+wait
+expect role:notice name:"Couldn't Save That Setting" text:"Try again. Your other settings didn't change."
+
+pick-folder "C:\\Kura Script Library"
+replies hold
+click role:button name:"Change…"
+replies deliver
+wait
+expect role:notice count:0
+expect role:group name:Status text:"12 images"
+tick 1500
+wait
+expect role:button name:"Use Default Folder"
+click role:button name:"Use Default Folder"
+wait
+tick 1500
+wait
+expect role:button name:"Use Default Folder" count:0
+
+wheel role:scroll_area 0 -20
+wait
+tick 60000
+wait
+expect role:group name:"Kura Server" text:"Running for 1 min"
+click role:button name:Restart
+wait
+expect role:dialog name:"Restart Kura Server?"
+key Escape
+wait
+expect role:dialog count:1
+expect role:group name:"Kura Server" text:"Running for 1 min"
+click role:button name:Restart
+wait
+click role:button name:Restart nth:2
+wait
+expect role:dialog count:1
+expect role:group name:"Kura Server" text:"Just started"
+expect role:group name:Status text:"12 images"
+
+server stop
+wait
+expect role:group name:"Kura Server" text:Stopped
+expect role:list_row name:General text:Stopped
+wheel role:scroll_area 0 -20
+wait
+click role:button name:Restart
+wait
+key Enter
+wait
+expect role:group name:"Kura Server" text:"Just started"
+expect role:list_row name:General text:""
+key Escape
+wait
+expect role:dialog count:0

@@ -1,0 +1,29 @@
+size 1080 720
+theme dark
+wait
+http add files/photos/alps.jpg
+wait
+http rename alps "Alps from the train"
+wait
+tick 1500
+wait
+click role:list_row name:"Alps from the train"
+wait
+
+key Ctrl+C
+tick 650
+expect role:pill name:Copied
+expect-clipboard "Alps from the train.jpg"
+tick 2000
+expect role:pill name:Copied count:0
+expect role:pill name:Copy
+
+command open_settings
+wait
+click role:toggle name:"Disable Animations"
+wait
+key Escape
+wait
+key Ctrl+C
+tick 300
+expect role:pill name:Copied

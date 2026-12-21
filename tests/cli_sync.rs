@@ -1,8 +1,6 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    os::unix::net::UnixStream,
-    path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
 };
 
@@ -12,6 +10,18 @@ struct Server {
     _stdout: BufReader<ChildStdout>,
     sync_address: String,
     url: String,
+}
+
+struct Shown {
+    child: Child,
+    link: String,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 struct Kura {
@@ -69,6 +79,7 @@ impl Kura {
             .arg("--state")
             .arg(dir.path().join("state"))
             .env("KURA_CONFIG", dir.path().join("config.toml"))
+            .env("KURA_LOOPBACK_ONLY", "1")
             .env_remove("KURA_STATE");
         command
     }
@@ -80,22 +91,39 @@ impl Kura {
         stdout
     }
 
+    fn show_link(&self) -> Shown {
+        let mut child = Self::command(&self.dir).args(["sync", "pair"]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
+        let line = lines.find(|line| line.contains("kura://")).expect("`kura sync pair` prints its link");
+        Shown { child, link: line.split('\'').nth(1).unwrap().to_owned() }
+    }
+
+    fn run_until_refused(&self, args: &[&str]) {
+        while Self::command(&self.dir).args(args).output().unwrap().status.success() {}
+    }
+
     fn png(&self, name: &str, seed: u8) -> String {
         let path = self.dir.path().join(name);
         image::RgbImage::from_pixel(4, 4, image::Rgb([seed, 7, 0])).save(&path).unwrap();
         path.to_str().unwrap().to_owned()
     }
 
-    fn socket(&self) -> PathBuf {
-        self.dir.path().join("state/device/sync.sock")
+    #[cfg(unix)]
+    fn control(&self, method: &str, path: &str) -> String {
+        let socket = self.dir.path().join("state/device/sync.sock");
+        exchange(std::os::unix::net::UnixStream::connect(socket).unwrap(), method, path, None)
     }
 
+    #[cfg(not(unix))]
     fn control(&self, method: &str, path: &str) -> String {
-        exchange(UnixStream::connect(self.socket()).unwrap(), method, path)
+        let published = std::fs::read_to_string(self.dir.path().join("state/device/sync.control")).unwrap();
+        let (token, port) = published.strip_prefix("tcp://").unwrap().split_once("@127.0.0.1:").unwrap();
+        let stream = TcpStream::connect(("127.0.0.1", port.parse::<u16>().unwrap())).unwrap();
+        exchange(stream, method, path, Some(token))
     }
 
     fn images(&self) -> String {
-        exchange(TcpStream::connect(&self.server().url).unwrap(), "GET", "/images")
+        exchange(TcpStream::connect(&self.server().url).unwrap(), "GET", "/images", None)
     }
 
     fn replica(&self) -> String {
@@ -125,8 +153,10 @@ impl Drop for Kura {
     }
 }
 
-fn exchange(mut stream: impl Read + Write, method: &str, path: &str) -> String {
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: kura\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").unwrap();
+fn exchange(mut stream: impl Read + Write, method: &str, path: &str, token: Option<&str>) -> String {
+    let auth = token.map(|token| format!("Authorization: Bearer {token}\r\n")).unwrap_or_default();
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: kura\r\n{auth}Connection: close\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
     let (head, body) = response.split_once("\r\n\r\n").unwrap();
@@ -149,7 +179,7 @@ fn only_device(body: &str, address: &str, last_synced: &str) -> String {
     assert!(!row.contains("},{"), "one device: {body}");
     assert!(
         row.ends_with(&format!(
-            "\"address\":\"{address}\",\"last_synced\":{last_synced},\"last_error\":null,\"problem\":null,\"trust\":[\"code\"]"
+            "\"address\":\"{address}\",\"last_synced\":{last_synced},\"last_error\":null,\"problem\":null,\"trust\":[\"paired\"]"
         )),
         "{body}"
     );
@@ -186,14 +216,16 @@ fn pairing_and_pulling_two_real_instances_print_what_the_verify_kura_recipe_expe
     b.serve();
     let (a_address, b_address) = (a.sync_address(), b.sync_address());
 
-    let window = a.control("POST", "/sync/pairing");
-    let code = field(&window, "code");
-    assert!(window.starts_with(&format!("{{\"code\":\"{code}\",\"seconds\":120")), "{window}");
-    assert!(code.len() == 7 && code.as_bytes()[3] == b' ' && code.bytes().filter(u8::is_ascii_digit).count() == 6);
+    let shown = a.show_link();
+    let link = shown.link.clone();
+    assert!(link.starts_with(&format!("kura://pair?address={a_address}&key=")), "{link}");
 
     let a_here = a.control("GET", "/sync/device");
-    let paired = b.run(&["sync", "pair", &a_address, "--code", &code]);
+    let paired = b.run(&["sync", "pair", &link]);
     assert_eq!(paired, format!("Paired with {} ({}).\n", field(&a_here, "name"), field(&a_here, "short")));
+
+    drop(shown);
+    b.run_until_refused(&["sync", "pair", &link]);
 
     let b_here = b.control("GET", "/sync/device");
     let on_a = only_device(&a.control("GET", "/sync/devices"), &b_address, "null");

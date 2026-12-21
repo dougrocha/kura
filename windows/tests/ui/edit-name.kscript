@@ -1,0 +1,76 @@
+size 760 480
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:"Ripples"
+wait
+key F2
+wait
+expect role:text_field name:"Name" text:"Ripples" focused:yes
+type Checkerboard
+wait
+key Enter
+wait
+expect role:text name:"Another image is already named “Checkerboard”."
+expect role:text_field name:"Name" text:"Checkerboard" focused:yes
+expect role:list_row name:"Ripples" selected:yes
+
+key Backspace
+wait
+expect role:text name:"Another image is already named “Checkerboard”." count:0
+key Ctrl+A
+type "  Rings on a pond  "
+key Enter
+wait
+expect role:text_field name:"Name" count:0
+expect role:button name:"Name" text:"Rings on a pond"
+expect role:list_row name:"Rings on a pond" selected:yes focused:no
+expect role:list_row name:"Ripples" count:0
+key Down
+key Up
+wait
+expect role:button name:"Name" text:"Rings on a pond"
+
+key F2
+wait
+key Delete
+wait
+expect role:text_field name:"Name" text:""
+key Enter
+wait
+expect role:button name:"Name" text:"Rings on a pond"
+
+click role:button name:"Name"
+wait
+expect role:text_field name:"Name" focused:yes
+type Something else
+key Escape
+wait
+expect role:button name:"Name" text:"Rings on a pond"
+expect role:list_row name:"Something else" count:0
+
+click role:button name:"Name"
+wait
+type Pond
+click role:text_field name:"Search"
+wait
+expect role:button name:"Name" text:"Pond"
+expect role:text_field name:"Search" focused:yes
+
+click role:button name:"Name"
+wait
+type Lake
+click role:list_row name:"Portrait de Zoë"
+wait
+expect role:list_row name:"Lake"
+expect role:button name:"Name" text:"Portrait de Zoë"
+
+click role:button name:"Name"
+wait
+type Lake
+click role:list_row name:"Lake"
+wait
+expect role:list_row name:"Portrait de Zoë"
+expect role:notice name:"Notice" text:"That name is already taken."
+expect role:button name:"Name" text:"Lake"

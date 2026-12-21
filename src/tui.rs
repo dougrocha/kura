@@ -306,6 +306,8 @@ fn opener(in_rex: bool) -> (&'static str, &'static [&'static str]) {
         ("rex", &["open"])
     } else if cfg!(target_os = "macos") {
         ("open", &[])
+    } else if cfg!(windows) {
+        ("explorer.exe", &[])
     } else {
         ("xdg-open", &[])
     }

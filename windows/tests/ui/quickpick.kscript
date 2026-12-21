@@ -1,0 +1,24 @@
+theme dark
+wait
+command quick_pick
+window quick_pick
+wait
+expect role:dialog name:"Quick Pick"
+expect role:grid_cell count:12
+expect role:text_field name:"Search Images" focused:yes
+key Ctrl+K
+wait
+expect role:menu name:Actions
+key Escape
+wait
+expect role:menu count:0
+expect role:dialog name:"Quick Pick"
+
+type zzzz
+wait
+expect role:text name:"No Matches"
+expect role:grid_cell count:0
+click role:button name:"Clear Search"
+wait
+expect role:grid_cell count:12
+expect role:text_field name:"Search Images" text:""

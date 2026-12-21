@@ -1,0 +1,87 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+key Ctrl+Comma
+wait
+
+expect role:toggle name:"Hide After Copying" checked:yes
+click role:toggle name:"Hide After Copying"
+wait
+expect role:toggle name:"Hide After Copying" checked:no
+expect role:group name:"Hide After Copying" text:"Kura stays open when you copy an image."
+
+expect role:button name:Auto selected:yes
+click role:button name:Light
+wait
+expect role:button name:Light selected:yes
+expect role:group name:Theme text:"Kura stays light."
+key Right
+wait
+expect role:button name:Dark selected:yes
+expect role:button name:Dark focused:yes
+key Left
+key Left
+wait
+expect role:button name:Auto selected:yes
+click role:button name:Light
+wait
+
+click role:toggle name:"Use System Accent Color"
+click role:toggle name:"Disable Animations"
+expect role:toggle name:"Use System Accent Color" checked:no
+expect role:toggle name:"Disable Animations" checked:yes
+
+click role:combo name:"Play GIFs"
+wait
+expect role:menu_item name:"When Selected" checked:yes
+click role:menu_item name:Always
+wait
+expect role:combo name:"Play GIFs" text:Always
+expect role:group name:"Play GIFs" text:"Every GIF moves."
+
+wheel role:scroll_area 0 -20
+wait
+click role:toggle name:"Restore Window Position"
+click role:toggle name:"Start with Windows"
+click role:toggle name:"Minimize to Tray on Quit"
+click role:toggle name:"Show Tray Icon"
+click role:toggle name:"Install Updates Automatically"
+wait
+expect role:toggle name:"Restore Window Position" checked:no
+expect role:toggle name:"Start with Windows" checked:yes
+expect role:toggle name:"Show Tray Icon" checked:no
+expect role:toggle name:"Minimize to Tray on Quit" checked:no disabled:yes
+expect role:toggle name:"Install Updates Automatically" checked:no
+expect role:group name:"Kura 1.2.3" text:"Not checked yet"
+click role:button name:"Check for Updates"
+update none
+wait
+expect role:group name:"Kura 1.2.3" text:"Up to date · checked just now"
+
+tick 120000
+wait
+expect role:group name:"Kura 1.2.3" text:"Up to date · checked 2 min ago"
+expect role:group name:"Kura Server" text:"Running for 2 min"
+
+key Escape
+wait
+expect role:dialog count:0
+command open_settings
+wait
+tick 100
+expect role:toggle name:"Hide After Copying" checked:no
+expect role:button name:Light selected:yes
+expect role:toggle name:"Use System Accent Color" checked:no
+expect role:toggle name:"Disable Animations" checked:yes
+expect role:combo name:"Play GIFs" text:Always
+expect role:toggle name:"Show Tray Icon" checked:no
+expect role:toggle name:"Start with Windows" checked:yes
+
+update found
+wait
+wheel role:scroll_area 0 -20
+wait
+expect role:group name:"An Update Is Ready"
+expect role:button name:Relaunch

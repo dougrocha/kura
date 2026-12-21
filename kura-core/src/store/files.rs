@@ -22,12 +22,13 @@ pub(crate) struct Layout {
     pictures: PathBuf,
     staging: PathBuf,
     flush: bool,
+    silence: Duration,
 }
 
 impl Layout {
-    pub(crate) fn new(pictures: PathBuf, flush: bool) -> Self {
+    pub(crate) fn new(pictures: PathBuf, flush: bool, silence: Duration) -> Self {
         let staging = pictures.join(STAGING_DIR);
-        Self { pictures, staging, flush }
+        Self { pictures, staging, flush, silence }
     }
 
     pub(crate) async fn create_dirs(&self) -> Result<()> {
@@ -42,6 +43,7 @@ impl Layout {
 
     pub(crate) async fn stage(&self, source: Source, limit: u64) -> Result<Staged> {
         let Source { mut reader, origin, .. } = source;
+        self.create_dirs().await?;
         let temp = TempFile(self.staging.join(unique_name()));
         let mut file = tokio::fs::File::create(&temp.0).await.internal("creating staging file")?;
 
@@ -52,7 +54,10 @@ impl Layout {
         let mut buf = vec![0; 64 * 1024];
 
         loop {
-            let n = reader.read(&mut buf).await.map_err(|e| origin.read_error(e))?;
+            let n = tokio::time::timeout(self.silence, reader.read(&mut buf))
+                .await
+                .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "it stopped arriving")))
+                .map_err(|e| origin.read_error(e))?;
             if n == 0 {
                 break;
             }
@@ -77,6 +82,7 @@ impl Layout {
             Some(m) => m,
             None => sniff(&head)?,
         };
+        file.flush().await.internal("writing staging file")?;
         if self.flush {
             file.sync_all().await.internal("syncing staging file")?;
         }
@@ -102,13 +108,7 @@ impl Layout {
         let mut stale = Vec::new();
         let mut entries = tokio::fs::read_dir(&self.staging).await.internal("reading staging dir")?;
         while let Some(entry) = entries.next_entry().await.internal("reading staging dir")? {
-            let age = entry
-                .metadata()
-                .await
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| SystemTime::now().duration_since(t).ok());
-            if age.is_some_and(|age| age > max_age) {
+            if is_older_than(&entry, max_age).await {
                 stale.push(entry.path());
             }
         }
@@ -186,6 +186,11 @@ pub(crate) struct PictureScan {
     pub(crate) foreign: Vec<PathBuf>,
 }
 
+pub(crate) async fn is_older_than(entry: &tokio::fs::DirEntry, max_age: Duration) -> bool {
+    let modified = entry.metadata().await.and_then(|m| m.modified());
+    modified.is_ok_and(|at| SystemTime::now().duration_since(at).is_ok_and(|age| age > max_age))
+}
+
 fn sniff(head: &[u8]) -> Result<MediaType> {
     MediaType::from_bytes(head).map_err(|_| Error::UnsupportedMedia)
 }
@@ -202,9 +207,23 @@ pub(crate) struct Staged {
     temp: TempFile,
 }
 
-struct TempFile(PathBuf);
+pub(crate) struct TempFile(PathBuf);
 
 impl TempFile {
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(crate) fn rename_to(self, target: &Path) -> std::io::Result<()> {
+        std::fs::rename(&self.0, target)?;
+        self.forget();
+        Ok(())
+    }
+
     fn forget(mut self) {
         self.0 = PathBuf::new();
     }
@@ -216,6 +235,13 @@ impl Drop for TempFile {
             let _ = std::fs::remove_file(&self.0);
         }
     }
+}
+
+pub(crate) fn replace_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = TempFile(target.with_extension(unique_name()));
+    std::fs::write(&temp.0, bytes)?;
+    File::options().write(true).open(&temp.0)?.sync_all()?;
+    temp.rename_to(target)
 }
 
 pub(crate) struct LockGuard {

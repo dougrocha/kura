@@ -1,0 +1,65 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+
+press role:list_row name:Ripples
+hover role:group name:Status
+wait
+drag-out cancel Ripples.jpg
+release
+wait
+drag-out none
+
+press role:list_row name:Ripples
+hover role:group name:Status
+key Escape
+wait
+drag-out none
+release
+leave
+wait
+
+press role:list_row name:Ripples
+hover role:group name:Status
+release
+wait
+drag-out none
+
+click role:list_row name:Checkerboard
+wait
+drag role:list_row name:Ripples by 12 6
+wait
+drag-out none
+expect role:list_row name:Ripples selected:yes
+expect role:list_row name:Checkerboard selected:no
+
+press role:list_row name:Checkerboard
+hover role:group name:Status
+wait
+drag-out own Checkerboard.png
+release
+wait
+expect role:group name:Status text:"12 images"
+expect role:notice count:0
+
+replies hold
+http delete Wave
+press role:list_row name:Wave
+hover role:group name:Status
+replies deliver
+wait
+expect role:notice text:"Couldn't drag Wave"
+drag-out none
+release
+wait
+
+server stop
+wait
+press role:list_row name:Ripples
+hover role:group name:Status
+wait
+expect role:notice text:"Can't reach Kura"
+drag-out none
+release

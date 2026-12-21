@@ -1,0 +1,43 @@
+size 760 480
+theme dark
+wait
+http add files/cut-short.png
+wait
+click role:list_row name:"cut-short"
+wait
+expect role:text name:"Can't Load Preview"
+expect role:text name:"PNG, 480 × 320"
+
+click role:text_field name:"Search"
+type zzzz
+wait
+tick 1000
+wait
+expect role:list_row count:0
+expect role:text name:"No Image Selected"
+http add files/green-bands.png
+http add files/tall-strip.png
+wait
+replies hold
+click role:text_field name:"Search"
+key Ctrl+A
+key Delete
+tick 100
+click role:list_row name:"tall-strip"
+tick 100
+expect role:text name:"No Image Selected" count:0
+expect role:progress count:0
+tick 300
+expect role:progress
+replies deliver
+wait
+expect role:progress count:0
+
+server stop
+wait
+click role:list_row name:"Loading spinner"
+wait
+expect role:text name:"Can't Load Preview"
+server start
+wait
+expect role:text name:"Can't Load Preview" count:0

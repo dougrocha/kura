@@ -1,0 +1,6 @@
+size 900 600
+theme dark
+wait
+tick 1500
+wait
+expect role:group name:Status text:"12 images"

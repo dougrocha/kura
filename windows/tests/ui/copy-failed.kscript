@@ -1,0 +1,44 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+click role:list_row name:Ripples
+wait
+
+clipboard "What was there"
+clipboard-held yes
+key Ctrl+C
+wait
+expect-clipboard "What was there"
+expect role:notice text:"Couldn't copy Ripples"
+expect role:pill name:Copied count:0
+tick 4100
+double-click role:list_row name:Ripples
+wait
+expect role:list_row name:Ripples
+expect-clipboard "What was there"
+clipboard-held no
+key Ctrl+C
+wait
+expect-clipboard Ripples.jpg
+expect role:notice text:"Copied Ripples"
+
+clipboard "What was there"
+replies hold
+http delete Ripples
+key Ctrl+C
+replies deliver
+wait
+expect-clipboard "What was there"
+expect role:notice text:"Couldn't copy Ripples"
+
+click role:list_row name:Checkerboard
+wait
+server stop
+wait
+key Ctrl+C
+wait
+expect-clipboard "What was there"
+expect role:notice text:"Can't reach Kura"
+expect role:pill name:Copied count:0

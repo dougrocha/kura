@@ -1,0 +1,57 @@
+theme dark
+wait
+window quick_pick
+clipboard "the text from before"
+clipboard-held yes
+command quick_pick
+wait
+key Enter
+wait
+expect role:dialog name:"Quick Pick"
+expect role:text name:"Paste failed: Couldn't copy Wave"
+expect-clipboard "the text from before"
+clipboard-held no
+key Enter
+wait
+expect role:dialog count:0
+expect-clipboard Wave.webp
+expect-told ""
+
+front-app administrator
+command quick_pick
+wait
+key Enter
+wait
+expect role:dialog count:0
+expect-clipboard Wave.webp
+expect-told "Copied. That app runs as administrator, so paste it there yourself."
+
+front-app stuck
+command quick_pick
+wait
+key Enter
+wait
+expect role:dialog count:0
+expect-told "Couldn't paste, but the image is copied. Press Ctrl+V."
+
+front-app normal
+clipboard-held yes
+command quick_pick
+wait
+replies hold
+key Enter
+key Escape
+expect role:dialog count:0
+command quick_pick
+wait
+clipboard-held no
+clipboard "the text from before"
+replies deliver
+wait
+expect role:dialog name:"Quick Pick"
+expect-clipboard "the text from before"
+expect-told "Couldn't paste, but the image is copied. Press Ctrl+V."
+key Escape
+wait
+window main
+expect role:notice count:0

@@ -1,0 +1,107 @@
+{
+  "paired": [
+    {
+      "name": "Alex's iPhone",
+      "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+      "short": "1111-1111",
+      "address": "100.64.0.9:7879",
+      "tailscale_name": "alexs-iphone.tail1234.ts.net",
+      "last_synced": "2025-12-31T23:59:20Z",
+      "last_error": null,
+      "problem": null,
+      "trust": [
+        "paired",
+        "tailnet"
+      ]
+    },
+    {
+      "name": "Alex's MacBook Pro",
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+      "short": "2222-2222",
+      "address": "192.168.1.20:7879",
+      "tailscale_name": null,
+      "last_synced": "2025-12-31T23:48:00Z",
+      "last_error": null,
+      "problem": null,
+      "trust": [
+        "paired"
+      ]
+    },
+    {
+      "name": "Studio Mac",
+      "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "short": "3333-3333",
+      "address": "192.168.1.30:7879",
+      "tailscale_name": null,
+      "last_synced": "2025-12-29T00:00:00Z",
+      "last_error": "can't reach it",
+      "problem": "offline",
+      "trust": [
+        "paired"
+      ]
+    },
+    {
+      "name": "Alex's iPad",
+      "fingerprint": "4444444444444444444444444444444444444444444444444444444444444444",
+      "short": "4444-4444",
+      "address": "100.64.0.11:7879",
+      "tailscale_name": "alexs-ipad.tail1234.ts.net",
+      "last_synced": "2025-12-30T12:00:00Z",
+      "last_error": "refused",
+      "problem": "refused",
+      "trust": [
+        "paired"
+      ]
+    },
+    {
+      "name": "Den PC",
+      "fingerprint": "5555555555555555555555555555555555555555555555555555555555555555",
+      "short": "5555-5555",
+      "address": "192.168.1.40:7879",
+      "tailscale_name": null,
+      "last_synced": "2025-12-31T20:00:00Z",
+      "last_error": "the histories differ",
+      "problem": "diverged",
+      "trust": [
+        "paired"
+      ]
+    },
+    {
+      "name": "Attic Server",
+      "fingerprint": "6666666666666666666666666666666666666666666666666666666666666666",
+      "short": "6666-6666",
+      "address": "192.168.1.50:7879",
+      "tailscale_name": null,
+      "last_synced": "2025-12-31T21:00:00Z",
+      "last_error": "disk is full",
+      "problem": "other",
+      "trust": [
+        "paired"
+      ]
+    },
+    {
+      "name": "New Laptop",
+      "fingerprint": "7777777777777777777777777777777777777777777777777777777777777777",
+      "short": "7777-7777",
+      "address": "192.168.1.60:7879",
+      "tailscale_name": null,
+      "last_synced": null,
+      "last_error": null,
+      "problem": null,
+      "trust": [
+        "paired"
+      ]
+    },
+    {
+      "name": "Work PC",
+      "fingerprint": "8888888888888888888888888888888888888888888888888888888888888888",
+      "short": "8888-8888",
+      "address": "192.168.1.70:7879",
+      "tailscale_name": null,
+      "last_synced": "2025-11-03T09:00:00Z",
+      "last_error": null,
+      "problem": null,
+      "trust": []
+    }
+  ]
+}

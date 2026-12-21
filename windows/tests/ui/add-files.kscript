@@ -1,0 +1,40 @@
+size 900 600
+theme dark
+wait
+expect role:group name:Status text:"12 images"
+
+pick-files cancel
+click role:button name:"Add Images"
+wait
+expect role:notice count:0
+expect role:group name:Status text:"12 images"
+
+pick-files files/photos/alps.jpg files/photos/dunes.jpg
+click role:button name:"Add Images"
+wait
+expect role:group name:Status text:"14 images"
+expect role:notice text:"Added 2 images"
+expect role:list_row name:"dunes" selected:yes
+
+pick-files files/add/harbour.bmp
+key ctrl+o
+wait
+expect role:notice text:"Added harbour"
+expect role:list_row name:"harbour" selected:yes
+
+drop files/add/lagoon.png files/add/pier.tif files/add/lagoon.bmp files/add/notes.txt
+wait
+expect role:group name:Status text:"17 images"
+expect role:notice text:"Added 2 images · 1 already in Kura · Couldn't add notes.txt: Kura stores PNG, JPEG, GIF and WebP images"
+expect role:list_row name:"lagoon" selected:yes
+hover role:notice name:Notice
+tick 700
+wait
+expect role:tooltip name~"Kura stores PNG, JPEG, GIF and WebP images"
+
+drop files/add/lagoon.png
+wait
+expect role:notice text:"lagoon is already in Kura"
+drop files/photos
+wait
+expect role:notice text:"Couldn't add photos: Kura adds files, not folders"

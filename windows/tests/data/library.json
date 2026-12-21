@@ -1,0 +1,14 @@
+[
+	{"file": "sunset.png", "name": "Sunset over the hills", "tags": ["landscape", "warm"]},
+	{"file": "checker.png", "name": "Checkerboard", "tags": ["pattern", "transparent"]},
+	{"file": "tiny.png", "name": "Tiny red square", "tags": []},
+	{"file": "this-is-fine.png", "name": "This is fine", "tags": ["reaction", "classic"], "caption": {"text": "THIS IS FINE", "source": "ocr", "engine": "winocr:1"}},
+	{"file": "ripples.jpg", "name": "Ripples", "tags": ["abstract"]},
+	{"file": "portrait.jpg", "name": "Portrait de Zoë", "tags": ["people"]},
+	{"file": "monday.jpg", "name": "Monday again", "tags": ["reaction", "mood"], "caption": {"text": "monday again", "source": "manual"}},
+	{"file": "star.gif", "name": "金の星", "tags": ["award"]},
+	{"file": "spinner.gif", "name": "Loading spinner", "tags": ["animated", "loading"]},
+	{"file": "bounce.gif", "name": "Bouncing ball", "tags": ["animated", "sports"], "caption": {"text": "a red ball bouncing on grass", "source": "manual"}},
+	{"file": "smile.webp", "name": "Smiley sticker", "tags": ["sticker", "happy"]},
+	{"file": "wave.webp", "name": "Wave", "tags": ["animated", "sticker"]}
+]

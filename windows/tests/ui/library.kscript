@@ -1,0 +1,96 @@
+size 1080 720
+theme dark
+wait
+http add files/photos/night-traffic.jpg
+http add files/photos/red-canyon.jpg
+http add files/photos/dunes.jpg
+http add files/photos/autumn-lake.jpg
+http add files/photos/milky-way.jpg
+http add files/photos/misty-pines.jpg
+http add files/photos/dusk-sea.jpg
+http add files/photos/alps.jpg
+wait
+http rename night-traffic "Night traffic from the bridge"
+http rename red-canyon "Red canyon"
+http rename dunes "Dunes at noon, day three of the long walk south"
+http rename autumn-lake "Autumn lake"
+http rename milky-way "Milky Way over the ridge"
+http rename misty-pines "Misty pines"
+http rename dusk-sea "Dusk at sea"
+http rename alps "Alps from the train"
+wait
+http tag "Night traffic from the bridge" city
+http tag "Red canyon" desert
+http tag "Red canyon" wallpaper
+http tag "Dunes at noon, day three of the long walk south" desert
+http tag "Autumn lake" reflection
+http tag "Autumn lake" wallpaper
+http tag "Milky Way over the ridge" stars
+http tag "Misty pines" forest
+http tag "Misty pines" fog
+http tag "Misty pines" "morning walk"
+http tag "Dusk at sea" sunset
+http tag "Alps from the train" mountains
+wait
+tick 1500
+wait
+expect role:list name:Library text:"20"
+click role:list_row name:"Misty pines"
+wait
+expect role:pill name:"morning walk"
+
+wheel role:list_row name:"Autumn lake" 0 -4
+wait
+expect role:list_row name:"Alps from the train" count:0
+
+key End
+wait
+expect role:list_row name:"Sunset over the hills" selected:yes
+key Home
+wait
+expect role:list_row name:"Alps from the train" selected:yes
+key Down
+key Down
+wait
+expect role:list_row name:"Misty pines" selected:yes
+expect role:list name:Library focused:yes
+
+right-click role:list_row name:"Autumn lake"
+wait
+expect role:list_row name:"Autumn lake" selected:yes
+key Escape
+wait
+click role:list_row name:"Misty pines"
+
+click role:button name:Menu
+wait
+expect role:menu_item name:"Add Images…"
+expect role:menu_item name:"Settings…"
+hover role:menu_item name:Image
+tick 400
+wait
+expect role:menu_item name:Rename
+key Escape
+wait
+key Escape
+wait
+expect role:menu count:0
+
+drag role:splitter by 60 0
+wait
+expect role:splitter text:"320"
+drag role:splitter by -200 0
+wait
+expect role:splitter text:"220"
+double-click role:splitter
+wait
+expect role:splitter text:"260"
+
+size 760 480
+wait
+drag role:splitter by 60 0
+wait
+expect role:splitter text:"302"
+size 1080 720
+wait
+expect role:splitter text:"302"

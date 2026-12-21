@@ -39,7 +39,7 @@ impl SyncNote {
             Self::Event(SyncEvent::Recovered { .. }) => return Footer::Clear,
             Self::Event(SyncEvent::Joined { device }) => format!("Now syncing with {device} (Tailscale)"),
             Self::Event(SyncEvent::TailscaleOff { .. }) => {
-                "Tailscale isn't running: syncing code pairs only".to_owned()
+                "Tailscale isn't running: syncing paired devices only".to_owned()
             }
             Self::Off(why) => format!("sync is off: {why}"),
         })
@@ -72,14 +72,22 @@ pub fn open(library: Library, device: PathBuf, bind: SocketAddr, link: Link) -> 
 }
 
 async fn run(library: Library, device: PathBuf, bind: SocketAddr, link: Link, notes: UnboundedSender<SyncNote>) {
-    let mut syncing =
-        match sync::start(library, &device, bind, sync::DEFAULT_PULL_INTERVAL, link, sync::ControlOn::Socket).await {
-            Ok(syncing) => syncing,
-            Err(e) => {
-                let _ = notes.send(SyncNote::Off(e.to_string()));
-                return;
-            }
-        };
+    let mut syncing = match sync::start(
+        library,
+        &device,
+        bind,
+        sync::DEFAULT_PULL_INTERVAL,
+        link,
+        sync::ControlOn::default(),
+    )
+    .await
+    {
+        Ok(syncing) => syncing,
+        Err(e) => {
+            let _ = notes.send(SyncNote::Off(e.to_string()));
+            return;
+        }
+    };
     while let Some(event) = syncing.next_event().await {
         if notes.send(SyncNote::Event(event)).is_err() {
             return;

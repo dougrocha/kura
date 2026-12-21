@@ -1,0 +1,38 @@
+size 900 600
+theme dark
+wait
+expect role:group name:Status text:"12 images"
+
+drag-over
+drag-leave
+drop files/blue-bands.png
+wait
+expect role:group name:Status text:"13 images"
+expect role:notice text~Added
+
+http add files/green-bands.png "From outside.png"
+wait
+expect role:group name:Status text:"14 images"
+http rename from-outside Renamed
+wait
+expect role:list_row name:Renamed
+http delete Renamed
+wait
+expect role:list_row name:Renamed count:0
+expect role:group name:Status text:"13 images"
+
+clipboard hello
+expect-clipboard hello
+
+tick 5000
+expect role:notice count:0
+server stop
+wait
+expect role:notice name:Notice text:"Can't reach Kura"
+expect role:group name:Status text:"13 images"
+server start
+wait
+command reload
+wait
+expect role:notice count:0
+expect role:group name:Status text:"13 images"

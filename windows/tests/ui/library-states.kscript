@@ -1,0 +1,33 @@
+size 1080 720
+theme dark
+replies hold
+tick 100
+expect role:group name:Status text:"Starting…"
+expect role:group name:"Opening library…" count:0
+tick 1000
+expect role:group name:"Opening library…"
+expect role:button name:"Add Images" disabled:yes
+expect role:text_field name:Search disabled:yes
+replies deliver
+wait
+expect role:group name:Status text:"12 images"
+expect role:text_field name:Search disabled:no
+tick 1500
+wait
+
+server stop
+wait
+expect role:notice name:Notice text:"Can't reach Kura"
+expect role:group name:Status text:"12 images"
+type /
+type sticker
+wait
+expect role:group name:Status text:"2 of 12"
+expect role:list_row count:2
+key Escape
+wait
+expect role:list_row count:12
+click role:button name:"Try Again"
+wait
+expect role:notice count:0
+expect role:group name:Status text:"12 images"

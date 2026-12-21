@@ -1,0 +1,3 @@
+# sqlx checksums the raw bytes, so a library only opens if every build has the same line endings.
+*.sql text eol=lf
+*.sh text eol=lf

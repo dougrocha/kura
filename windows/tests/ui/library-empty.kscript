@@ -1,0 +1,32 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+http delete "Sunset over the hills"
+http delete Checkerboard
+http delete "Tiny red square"
+http delete "This is fine"
+http delete Ripples
+http delete "Portrait de Zoë"
+http delete "Monday again"
+http delete 金の星
+http delete "Loading spinner"
+http delete "Bouncing ball"
+http delete "Smiley sticker"
+wait
+expect role:group name:Status text:"1 image"
+http delete Wave
+wait
+expect role:group name:Status text:"0 images"
+expect role:group name:"No Images Yet" text:"Drop, paste or choose images to add them."
+expect role:button name:"Add Images…"
+hover role:button name:"Add Images" nth:1
+tick 700
+wait
+expect role:tooltip name:"Add images. You can also drop or paste them."
+
+drop files/photos/dusk-sea.jpg
+wait
+expect role:group name:Status text:"1 image"
+expect role:list_row name:"dusk-sea" selected:yes

@@ -1,0 +1,248 @@
+size 1080 720
+theme dark
+answer device files/devices/this.json
+answer devices files/devices/rows.json
+answer pairing files/devices/pairing.json
+wait
+command open_settings
+wait
+click role:list_row name:Devices
+wait
+expect role:group name:"Desk PC" text:"desk-pc.tail1234.ts.net"
+expect role:list_row name:"Alex's iPhone" text:"alexs-iphone.tail1234.ts.net"
+expect role:list_row name:"Alex's MacBook Pro" text:"Synced 12 min ago"
+expect role:list_row name:"Studio Mac" text:"Offline, synced 3 days ago"
+expect role:list_row name:"Alex's iPad" text:"Unpaired. Pair again to sync."
+expect role:list_row name:"Den PC" text:"Sync failed"
+expect role:list_row name:"Attic Server" text:"Sync failed"
+expect role:list_row name:"New Laptop" text:"Not synced yet"
+expect role:list_row name:"Work PC" text:"Not paired"
+expect role:button name:"Try Again" count:2
+wait
+key Tab
+key Tab
+key Tab
+key Tab
+wait
+expect role:list_row name:"Alex's iPhone" focused:yes
+
+click role:list_row name:"Den PC"
+wait
+expect role:dialog name:"Den PC"
+click role:button name:Done
+wait
+expect role:dialog name:"Den PC" count:0
+
+click role:list_row name:"Alex's iPhone"
+wait
+click role:text_field name:Name
+wait
+type "Pocket Phone"
+click role:combo name:Icon
+wait
+click role:menu_item name:iPad
+wait
+click role:button name:Done
+wait
+expect role:list_row name:"Pocket Phone" text:"alexs-iphone.tail1234.ts.net"
+expect role:list_row name:"Alex's iPhone" count:0
+
+click role:list_row name:"Pocket Phone"
+wait
+click role:button name:"Remove…"
+wait
+expect role:dialog name:"Remove Pocket Phone?" text~"It stops syncing"
+click role:button name:"Open Tailscale Admin"
+wait
+expect-opened login.tailscale.com/admin/machines
+click role:button name:"Remove…"
+wait
+key Enter
+wait
+expect role:dialog name:"Remove Pocket Phone?" count:0
+expect role:dialog name:"Pocket Phone"
+key Escape
+wait
+expect role:dialog name:"Pocket Phone" count:0
+
+answer devices files/devices/rows-few.json
+replies hold
+click role:button name:Pair
+tick 480
+expect role:group name:"Getting a QR code"
+replies deliver
+wait
+expect role:image name:"Pairing QR code"
+tick 60000
+wait
+expect role:image name:"Pairing QR code"
+click role:button name:"Copy Link"
+expect-clipboard kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_
+expect role:button name:"Link Copied"
+
+click role:button name:"Set Up Manually"
+wait
+expect role:dialog name:"Set Up Manually"
+type "10.0.0.5"
+answer pair error:link_needed
+key Enter
+wait
+expect role:notice name:"Not One of Your Devices on Tailscale"
+key Escape
+wait
+expect role:dialog name:"Pair a Device"
+answer devices files/devices/rows-joined.json
+tick 2000
+wait
+expect role:text name:"Paired with Pocket Phone"
+expect role:image name:"Pairing QR code"
+click role:button name:Done
+wait
+expect role:dialog name:"Pair a Device" count:0
+
+answer pairing error:internal
+click role:button name:Pair
+wait
+expect role:notice name:"Couldn't Show a QR Code"
+answer pairing files/devices/pairing.json
+click role:button name:"Try Again"
+wait
+expect role:image name:"Pairing QR code"
+key Enter
+wait
+expect role:dialog name:"Pair a Device" count:0
+
+answer devices files/devices/rows-few.json
+answer device files/devices/this-sync-off.json
+answer settings files/devices/this.json
+tick 5000
+wait
+expect role:group name:"Tailscale sync is off" text:"Signed in as alex@example.com"
+click role:button name:"Turn On"
+answer device files/devices/this.json
+wait
+expect role:group name:Tailscale text:"Signed in as alex@example.com"
+answer device files/devices/this-off.json
+tick 5000
+wait
+expect role:group name:"Tailscale is off"
+expect role:button name:Open
+answer device files/devices/this-not-installed.json
+answer devices files/devices/rows-none.json
+tick 5000
+wait
+expect role:group name:"No devices yet"
+wait
+click role:button name:Get
+wait
+expect-opened tailscale.com/download
+answer devices error:internal
+tick 5000
+wait
+expect role:notice name:"Couldn't Update Devices"
+
+answer devices files/devices/rows-few.json
+tick 5000
+wait
+expect role:notice name:Notice text:"Paired with Studio Mac"
+key Escape
+wait
+expect role:dialog name:Settings count:0
+tick 4500
+wait
+link "kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&key=abc"
+wait
+expect role:dialog name:"Pair with This Device?"
+expect role:text name:Address text:"100.64.0.7:7879, 192.168.1.20:7879"
+expect role:button name:"Not Now" focused:yes
+expect role:notice count:0
+answer pair error:refused
+replies hold
+click role:button name:Pair
+tick 480
+expect role:button name:Close
+replies deliver
+wait
+expect role:dialog name:"That Link Is Closed"
+expect role:button name:"Try Again" count:0
+key Enter
+wait
+expect role:dialog count:0
+link "kura://pair?address=192.168.1.20:7879&key=abc"
+wait
+expect role:dialog name:"Pair with Alex's MacBook Pro?"
+answer pair done
+answer devices files/devices/rows-joined.json
+click role:button name:Pair
+wait
+expect role:dialog count:0
+expect role:notice name:Notice text:"Paired with Pocket Phone"
+tick 4500
+wait
+expect role:notice count:0
+link "kura://pair?key=abc"
+wait
+expect role:dialog name:"Couldn't Use That Address or Link"
+key Escape
+wait
+expect role:dialog count:0
+
+answer pair error:unreachable
+link "kura://pair?address=192.168.1.20:7879&key=abc"
+wait
+click role:button name:Pair
+wait
+expect role:dialog name:"Can't Reach That Device"
+answer pair done
+click role:button name:"Try Again"
+wait
+expect role:dialog count:0
+
+tick 4500
+wait
+answer pair error:unreachable
+link "kura://pair?address=192.168.1.20:7879&key=abc"
+wait
+replies hold
+click role:button name:Pair
+tick 100
+click role:button name:Close nth:2
+wait
+expect role:dialog count:0
+expect role:notice count:0
+replies deliver
+wait
+expect role:notice name:Notice text:"Couldn't pair with 192.168.1.20:7879"
+tick 4500
+wait
+
+answer device files/devices/this-long.json
+answer devices files/devices/rows-long.json
+command open_settings
+wait
+click role:list_row name:Devices
+wait
+click role:button name:"Copy Tailscale Name"
+expect-clipboard the-workstation-by-the-window-upstairs-in-the-studio.tail1234567890.ts.net
+wait
+click role:list_row name~"Alexandra"
+wait
+click role:button name:"Copy Tailscale Name" nth:2
+expect-clipboard alexandra-and-christophers-shared-family-laptop.tail1234567890.ts.net
+key Escape
+wait
+click role:button name:Pair
+wait
+click role:button name:"Copy Tailscale Name" nth:2
+expect-clipboard the-workstation-by-the-window-upstairs-in-the-studio.tail1234567890.ts.net
+click role:button name:Done
+wait
+key Escape
+wait
+expect role:dialog count:0
+
+server stop
+wait
+command open_settings
+wait
+expect role:group name:"Sync Isn't Available"

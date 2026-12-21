@@ -1,0 +1,43 @@
+size 1080 720
+theme light
+wait
+tick 1500
+wait
+http add files/counter.gif
+wait
+click role:list_row name:"Bouncing ball"
+wait
+expect role:image name:"Bouncing ball" text:"GIF, playing"
+
+key Ctrl+Comma
+wait
+click role:combo name:"Play GIFs"
+wait
+click role:menu_item name:Always
+wait
+expect role:group name:"Play GIFs" text:"Every GIF moves."
+key Escape
+wait
+expect role:dialog count:0
+expect role:image name:"Bouncing ball" text:"GIF, playing"
+
+key Ctrl+Comma
+wait
+click role:combo name:"Play GIFs"
+wait
+click role:menu_item name:Never
+wait
+expect role:group name:"Play GIFs" text:"GIFs stay still."
+key Escape
+wait
+expect role:dialog count:0
+expect role:image name:"Bouncing ball" text:"GIF, paused"
+click role:image name:"Bouncing ball"
+wait
+expect role:image name:"Bouncing ball" text:"GIF, playing"
+tick 1000
+wait
+expect role:list_row name:"Bouncing ball" selected:yes
+click role:list_row name:counter
+wait
+expect role:image name:counter text:"GIF, paused"

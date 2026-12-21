@@ -1,0 +1,100 @@
+size 1080 720
+theme dark
+wait
+tick 1500
+wait
+
+replies hold
+drop files/blue-bands.png
+leave
+tick 400
+expect role:notice name:Notice text:"Adding 1…"
+expect role:progress
+tick 9000
+expect role:notice name:Notice text:"Adding 1…"
+replies deliver
+wait
+expect role:notice name:Notice text:"Added blue-bands"
+tick 1600
+expect role:notice name:Notice text:"Added blue-bands"
+tick 500
+expect role:notice count:0
+
+drop files/blue-bands.png
+wait
+expect role:notice name:Notice text:"blue-bands is already in Kura"
+tick 2100
+expect role:notice count:0
+
+answer add "error:The image is too large"
+drop files/blue-bands.png
+wait
+answer off
+wait
+leave
+wait
+expect role:notice name:Notice text~"Couldn't add blue-bands"
+tick 3600
+expect role:notice name:Notice text~"Couldn't add blue-bands"
+tick 500
+expect role:notice count:0
+
+command check_for_updates
+update none
+wait
+expect role:notice name:Notice text:"Kura is up to date"
+tick 2100
+expect role:notice count:0
+
+drop files/blue-bands.png
+wait
+tick 1000
+answer add "error:The image is too large"
+drop files/blue-bands.png
+wait
+answer off
+wait
+expect role:notice count:1
+expect role:notice name:Notice text~"Couldn't add blue-bands"
+tick 1500
+expect role:notice name:Notice text~"Couldn't add blue-bands"
+tick 2600
+expect role:notice count:0
+
+update found
+wait
+expect role:notice name:Notice text:"Kura was updated"
+expect role:button name:Relaunch
+hover role:button name:Hide
+tick 1000
+wait
+expect role:tooltip name:Hide
+leave
+wait
+tick 60000
+expect role:notice name:Notice text:"Kura was updated"
+drop files/blue-bands.png
+wait
+expect role:notice name:Notice text:"blue-bands is already in Kura"
+expect role:button name:Relaunch count:0
+tick 2100
+wait
+expect role:notice name:Notice text:"Kura was updated"
+click role:button name:Hide
+wait
+expect role:notice count:0
+tick 5000
+expect role:notice count:0
+
+command open_settings
+wait
+command check_for_updates
+wait
+expect role:notice count:1
+expect role:notice name:Notice text:"Kura was updated"
+click role:notice name:Notice
+expect role:dialog name:Settings
+key Escape
+wait
+expect role:dialog count:0
+expect role:notice count:1
