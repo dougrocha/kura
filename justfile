@@ -46,6 +46,10 @@ mac:
 bundle:
     mac/bundle.sh
 
+# Build mac/build/kura-macos-arm64.dmg, the disk image people download
+dmg build="":
+    mac/dmg.sh {{build}}
+
 # Build the iPhone app and run it in the simulator (on a phone: ios/README.md)
 ios:
     ios/build.sh --run
@@ -140,6 +144,11 @@ lint:
 # Every check this computer can run. It must say "ready" before a change is called ready
 check *args:
     ./check.sh {{args}}
+
+# Add the Mac app to this commit's GitHub release. Without the build number it only says what it would do
+[macos]
+publish-preview build="":
+    mac/publish-preview.sh {{build}}
 
 # Put a new version of the Windows app on GitHub. Without the build number it only says what it would do
 [windows]
