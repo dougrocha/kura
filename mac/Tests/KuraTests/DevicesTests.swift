@@ -149,9 +149,10 @@ struct PairedNoticeTests {
         let devices = Devices(Self.row("mac"))
         try await withModel(devices) { model in
             _ = NSApplication.shared
-            let window = NSWindow(contentViewController: NSHostingController(rootView: DevicesPane(model: model)))
+            let window = UnseenWindow(contentViewController: NSHostingController(rootView: DevicesPane(model: model)))
             window.isReleasedWhenClosed = false
             window.alphaValue = 0
+            window.ignoresMouseEvents = true
             window.orderBack(nil)
             defer { window.close() }
             try await eventually("the Pair window never opened") {
@@ -166,6 +167,16 @@ struct PairedNoticeTests {
             try await eventually("the Pair window stayed open") { window.attachedSheet == nil }
             #expect(model.joined?.notice == "Paired with pc")
         }
+    }
+}
+
+private final class UnseenWindow: NSWindow {
+    override func beginSheet(_ sheet: NSWindow, completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        sheet.alphaValue = 0
+        sheet.ignoresMouseEvents = true
+        sheet.animationBehavior = .none
+        super.beginSheet(sheet, completionHandler: completionHandler)
+        sheet.alphaValue = 0
     }
 }
 
