@@ -32,7 +32,7 @@ MEDIA_ON_FIRST_USE :: "-extra-linker-flags:/DELAYLOAD:mfplat.dll /DELAYLOAD:mfre
 
 SYSTEM_DLLS_ONLY :: "-extra-linker-flags:/DEPENDENTLOADFLAG:0x800"
 
-STATIC_RUNTIME :: "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static"
+FILE_NAMES_ONLY :: "-source-code-locations:filename"
 
 SHORT_WAITS := []string{"-define:KURA_EVENTS_RETRY_MS=50", "-define:ODIN_TEST_THREADS=64"}
 
@@ -373,7 +373,7 @@ build_app :: proc(cfg: Config) -> (exe: string, ok: bool) {
 
 build_uninstaller :: proc(cfg: Config, exe: string) -> bool {
 	rc := write_resources(cfg, path(root(), "build", "gen", "setup"), "setup", "Kura Setup") or_return
-	return run_command({"odin", "build", "tools/setup", fmt.tprintf("-out:%s", exe), "-subsystem:windows", "-o:speed", SYSTEM_DLLS_ONLY, fmt.tprintf("-resource:%s", rc), fmt.tprintf("-define:KURA_VERSION=%s", cfg.version)})
+	return run_command({"odin", "build", "tools/setup", fmt.tprintf("-out:%s", exe), "-subsystem:windows", "-o:speed", SYSTEM_DLLS_ONLY, FILE_NAMES_ONLY, fmt.tprintf("-resource:%s", rc), fmt.tprintf("-define:KURA_VERSION=%s", cfg.version)})
 }
 
 build_server :: proc(resources, server: string) -> bool {
@@ -383,7 +383,7 @@ build_server :: proc(resources, server: string) -> bool {
 	res := path(root(), "build", "gen", "release", "server.res")
 	if os.write_entire_file(res, icon_and_version) != nil do return false
 	cargo := []string{"cargo", "rustc", "--release", "-p", "kura", "--bin", "kura", "--manifest-path", path(root(), "..", "Cargo.toml"), "--", "-C", fmt.tprintf("link-arg=%s", res)}
-	run_command(cargo, environment(STATIC_RUNTIME)) or_return
+	run_command(cargo, release_environment()) or_return
 	if !os.exists(server) {
 		fmt.eprintln("cargo left no server at", server)
 		return false
@@ -400,7 +400,7 @@ release :: proc(cfg: Config) -> bool {
 	gen := path(root(), "build", "gen", "release")
 	os.remove_all(out_dir)
 	if os.make_directory_all(out_dir) != nil do return false
-	compile_app(cfg, path(out_dir, APP_NAME + ".exe"), gen, "-subsystem:windows", {"-o:speed", "-define:VEIL_VALIDATION=false", MEDIA_ON_FIRST_USE}) or_return
+	compile_app(cfg, path(out_dir, APP_NAME + ".exe"), gen, "-subsystem:windows", {"-o:speed", "-define:VEIL_VALIDATION=false", MEDIA_ON_FIRST_USE, FILE_NAMES_ONLY}) or_return
 	build_uninstaller(cfg, path(out_dir, setup.UNINSTALL_EXE)) or_return
 	server := server_built("release")
 	build_server(path(gen, APP_NAME + ".res"), server) or_return
@@ -414,6 +414,10 @@ check_release :: proc(exe: string, windowed: bool) -> bool {
 	data, err := os.read_entire_file(exe, context.temp_allocator)
 	if err != nil {
 		fmt.eprintln("missing", exe)
+		return false
+	}
+	if names_home(data) {
+		fmt.eprintfln("error: %s contains the path of your home folder", exe)
 		return false
 	}
 	image, ok := pe.read(data)
@@ -632,6 +636,21 @@ probe_command :: proc(cfg: Config, name: string) -> (exe: string, compile: []str
 environment :: proc(extra: ..string) -> []string {
 	env, _ := os.environ(context.temp_allocator)
 	return command_line(env, extra)
+}
+
+release_environment :: proc() -> []string {
+	home := os.get_env("USERPROFILE", context.temp_allocator)
+	return environment(
+		fmt.tprintf("CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+crt-static\x1f--remap-path-prefix=%s=~", home),
+		fmt.tprintf("CFLAGS=/d1trimfile:%s\\", home),
+	)
+}
+
+names_home :: proc(data: []u8) -> bool {
+	home := os.get_env("USERPROFILE", context.temp_allocator)
+	if home == "" do return false
+	slashed, _ := strings.replace_all(home, "\\", "/", context.temp_allocator)
+	return strings.contains(string(data), home) || strings.contains(string(data), slashed)
 }
 
 main :: proc() {

@@ -79,7 +79,7 @@ takes only images. Shortcuts are in the menus.
 ### Windows app
 
 Download [Kura-Setup.exe](https://github.com/dougrocha/kura/releases/download/preview/Kura-Setup.exe).
-It follows `main`: every push is built, and the installed app updates itself.
+The installed app updates itself when a new preview is published.
 
 To build it you need Rust, `just`, Git for Windows, the Visual Studio C++ Build
 Tools with the Windows SDK, [Odin](https://odin-lang.org) `dev-2026-10` on your
