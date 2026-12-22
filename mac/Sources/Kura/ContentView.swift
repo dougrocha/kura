@@ -97,7 +97,7 @@ struct ContentView: View {
                 }
             }
             .overlay { status }
-            .notice(library.notice, at: .top) { library.dismissNotice() }
+            .notice(library.selected == nil ? library.notice : nil, at: .top) { library.dismissNotice() }
         }
         .environment(flights)
         .onChange(of: library.selection) { old, new in flights.move(from: old, to: new) }

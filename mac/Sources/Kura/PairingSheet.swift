@@ -11,29 +11,30 @@ struct PairingSheet: View {
     @State private var paired: String?
     @State private var copied = false
     @State private var manual = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private struct Offer {
         let qr: QRCode
         let link: String
     }
 
-    private static let width: CGFloat = 360
-    private static let side = width - 2 * Box.inset
+    private static let side: CGFloat = 328
+    private static let margin: CGFloat = 24
 
     var body: some View {
         Group {
             if manual {
                 ManualEntry(model: model, back: { manual = false }, paired: { dismiss() })
             } else {
-                VStack(spacing: Box.gap) {
+                VStack(spacing: Self.margin) {
                     code
                     words
                     buttons
                 }
             }
         }
-        .padding(Box.inset)
-        .frame(width: Self.width)
+        .frame(width: codeWidth)
+        .padding(Self.margin)
         .task(id: attempt) { await show() }
         .task { await watchForDevices() }
         .onChange(of: model.joined) { _, joined in
@@ -45,18 +46,23 @@ struct PairingSheet: View {
         .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showManual)) { _ in manual = true }
     }
 
+    private var codeWidth: CGFloat { (offer?.qr.side ?? 313) - 2 * overhang }
+
+    private var overhang: CGFloat { colorScheme == .dark ? 0 : offer?.qr.quietZone ?? 27 }
+
     @ViewBuilder private var code: some View {
         if let offer {
             offer.qr
                 .clipShape(.rect(cornerRadius: Box.corner, style: .continuous))
+                .padding(-overhang)
                 .accessibilityLabel("Pairing QR code")
         } else if let failure {
             ProblemView(problem: failure) {
                 Button("Try Again") { attempt += 1 }
             }
-            .frame(minHeight: Self.side)
+            .frame(minHeight: codeWidth)
         } else {
-            ProgressView().frame(width: Self.side, height: Self.side)
+            ProgressView().frame(width: codeWidth, height: codeWidth)
         }
     }
 
@@ -121,13 +127,17 @@ struct PairingSheet: View {
 }
 
 private struct QRCode: View {
+    private static let addedQuietModules = 4
+    private static let generatedQuietModules = 1
     private let image: CGImage
+    let quietZone: CGFloat
+    var side: CGFloat { CGFloat(image.width) / 2 }
 
     init?(_ text: String, fitting limit: CGFloat) {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.insettingQuietZone(),
+        guard let output = filter.outputImage?.surrounded(by: CGFloat(Self.addedQuietModules)),
             let modules = CIContext().createCGImage(output, from: output.extent)
         else { return nil }
         let scale = max(1, Int(2 * limit) / modules.width)
@@ -141,6 +151,7 @@ private struct QRCode: View {
         context.draw(modules, in: CGRect(x: 0, y: 0, width: side, height: side))
         guard let sharp = context.makeImage() else { return nil }
         image = sharp
+        quietZone = CGFloat((Self.addedQuietModules + Self.generatedQuietModules) * scale) / 2
     }
 
     var body: some View {
@@ -149,9 +160,8 @@ private struct QRCode: View {
 }
 
 private extension CIImage {
-    func insettingQuietZone() -> CIImage {
-        let quietZoneModules: CGFloat = 4
-        let white = CIImage(color: .white).cropped(to: extent.insetBy(dx: -quietZoneModules, dy: -quietZoneModules))
+    func surrounded(by modules: CGFloat) -> CIImage {
+        let white = CIImage(color: .white).cropped(to: extent.insetBy(dx: -modules, dy: -modules))
         return composited(over: white)
     }
 }
@@ -166,28 +176,23 @@ private struct ManualEntry: View {
     @State private var icon: DeviceIcon?
     @State private var working = false
     @State private var failure: Problem?
-    @FocusState private var focus: Field?
-
-    private enum Field { case name, address }
+    @FocusState private var focused: Bool
 
     private var target: String? { DevicesModel.target(from: address) }
 
     var body: some View {
         VStack(spacing: Box.gap) {
             VStack(spacing: Box.small) {
-                FieldBox(title: "Name", tapped: { focus = .name }) {
-                    TextField("Name", text: $name, prompt: Text("Optional"))
-                        .focused($focus, equals: .name)
-                        .onSubmit(pair)
-                }
-                FieldBox(title: "Address", tapped: { focus = .address }) {
+                NameBox(
+                    name: $name, prompt: "Optional", icon: $icon,
+                    automatic: DeviceRow.symbol(for: name.isEmpty ? address : name), submit: pair)
+                FieldBox(title: "Address", tapped: { focused = true }) {
                     TextField("Address", text: $address, prompt: Text("Address or pairing link"))
-                        .focused($focus, equals: .address)
+                        .focused($focused)
                         .onSubmit(pair)
                         .onChange(of: address) { failure = nil }
                 }
             }
-            IconRow(icon: $icon, automatic: DeviceIcon(rawValue: DeviceRow.symbol(for: name.isEmpty ? address : name)))
             if let failure {
                 ProblemView(problem: failure, compact: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,12 +209,12 @@ private struct ManualEntry: View {
             }
         }
         .disabled(working)
-        .onAppear { focus = .address }
+        .onAppear { focused = true }
     }
 
     private func pair() {
         guard !working else { return }
-        guard let target else { return focus = .address }
+        guard let target else { return focused = true }
         working = true
         failure = nil
         Task {

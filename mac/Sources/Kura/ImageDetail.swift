@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct ImageDetail: View {
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
@@ -7,12 +6,12 @@ struct ImageDetail: View {
     @Environment(PictureFlights.self) private var flights
     let image: KuraImage
     @State private var renaming: String?
-    @State private var belowHeight: CGFloat = 190
+    @State private var belowHeight: CGFloat = 86
 
     private static let margin: CGFloat = 24
     private static let top: CGFloat = 10
-    private static let bottom: CGFloat = 20
-    private static let column: ClosedRange<CGFloat> = 300...560
+    private static let bottom: CGFloat = 24
+    private static let column: CGFloat = 560
 
     private var facts: ImageFacts? { library.facts[image.hash] }
 
@@ -26,7 +25,7 @@ struct ImageDetail: View {
     var body: some View {
         GeometryReader { pane in
             let picture = pictureSize(in: pane.size)
-            let column = min(min(max(picture.width, Self.column.lowerBound), Self.column.upperBound), pane.size.width - 2 * Self.margin)
+            let column = min(Self.column, pane.size.width - 2 * Self.margin)
             ScrollView {
                 VStack(spacing: Box.gap) {
                     preview.frame(width: picture.width, height: picture.height)
@@ -40,6 +39,7 @@ struct ImageDetail: View {
                 .frame(maxWidth: .infinity, minHeight: pane.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .notice(library.notice, at: .top, inset: pictureTop(picture, in: pane.size)) { library.dismissNotice() }
         }
         .onChange(of: library.renameRequests) { renaming = library.selected?.hash }
         .task(id: image.hash) { _ = await library.facts(for: image) }
@@ -50,6 +50,11 @@ struct ImageDetail: View {
         let height = max(pane.height - belowHeight - Box.gap - Self.top - Self.bottom, 140)
         let width = max(min(pane.width - 2 * Self.margin, height * ratio), 1)
         return CGSize(width: width.rounded(), height: (width / ratio).rounded())
+    }
+
+    private func pictureTop(_ picture: CGSize, in pane: CGSize) -> CGFloat {
+        let content = Self.top + picture.height + Box.gap + belowHeight + Self.bottom
+        return Self.top + max(pane.height - content, 0) / 2
     }
 
     private var preview: some View {
@@ -69,23 +74,13 @@ struct ImageDetail: View {
     }
 
     private var details: some View {
-        VStack(spacing: Box.gap) {
-            VStack(alignment: .leading, spacing: 0) {
-                NameField(image: image, editing: Binding(
-                    get: { renaming == image.hash },
-                    set: { renaming = $0 ? image.hash : nil }
-                ))
-                Text(info)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, Box.inset)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(spacing: Box.small) {
-                TagBox(image: image)
-                TextBox(image: image)
-            }
-            ImageActions(image: image)
+        VStack(spacing: 0) {
+            NameField(image: image, editing: Binding(
+                get: { renaming == image.hash },
+                set: { renaming = $0 ? image.hash : nil }
+            ))
+            Text(info).font(.subheadline).foregroundStyle(.secondary)
+            DetailPills(image: image).padding(.top, Box.gap)
         }
         .id(image.hash)
     }
@@ -121,45 +116,5 @@ struct Picture: View {
     private func cached(_ size: ThumbnailSize) -> CGImage? {
         guard let source = library.thumbnail(image, size: size) else { return nil }
         return ThumbnailLoader.cached(source, maxPixel: size == .preview ? source.pixels : Thumbnail.pixels)
-    }
-}
-
-private struct ImageActions: View {
-    @Environment(LibraryModel.self) private var library
-    let image: KuraImage
-
-    var body: some View {
-        HStack(spacing: Box.small) {
-            RoundButton(symbol: "trash", label: "Delete") { library.requestDelete() }
-            Button("Copy") { Task { await library.copy(image) } }
-                .wideButton(prominent: true)
-                .help("Copy the image (⌘C)")
-            ShareLink(item: SharedImage(client: library.client, image: image), preview: SharePreview(image.name)) {
-                RoundSymbol(symbol: "square.and.arrow.up")
-            }
-            .roundButton()
-            .disabled(library.client == nil)
-            .help("Share")
-            .accessibilityLabel("Share")
-        }
-    }
-}
-
-private struct SharedImage: Transferable {
-    let client: KuraClient?
-    let image: KuraImage
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .image) { shared in
-            guard let client = shared.client else { throw URLError(.cannotConnectToHost) }
-            let data = try await client.file(shared.image)
-            let type = shared.image.mimeType.flatMap { UTType(mimeType: $0) } ?? .image
-            let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let name = shared.image.name.replacing("/", with: "-")
-            let file = folder.appending(path: type.preferredFilenameExtension.map { "\(name).\($0)" } ?? name)
-            try data.write(to: file)
-            return SentTransferredFile(file, allowAccessingOriginalFile: false)
-        }
     }
 }

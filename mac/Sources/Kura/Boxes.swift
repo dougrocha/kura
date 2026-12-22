@@ -6,11 +6,6 @@ enum Box {
     static let row: CGFloat = 40
     static let corner: CGFloat = 20
     static let inset: CGFloat = 16
-    static let chip: CGFloat = 28
-
-    static let chipFill = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.14) : .white
-    })
 }
 
 extension View {
@@ -81,43 +76,47 @@ struct FieldBox<Content: View>: View {
     }
 }
 
-struct IconRow: View {
+struct NameBox: View {
+    @Binding var name: String
+    let prompt: String
     @Binding var icon: DeviceIcon?
-    let automatic: DeviceIcon?
+    let automatic: String
+    var submit: () -> Void = {}
+    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(DeviceIcon.allCases) { choice in
-                if choice != DeviceIcon.allCases.first { Spacer(minLength: 4) }
-                IconChoice(choice: choice, selected: choice == icon ?? automatic) {
-                    withAnimation(.snappy(duration: 0.25)) { icon = choice }
+        FieldBox(title: "Name", tapped: { focused = true }) {
+            HStack(spacing: Box.small) {
+                TextField("Name", text: $name, prompt: Text(prompt))
+                    .focused($focused)
+                    .onSubmit {
+                        focused = false
+                        submit()
+                    }
+                Menu {
+                    Picker("Icon", selection: $icon) {
+                        Label("Automatic", systemImage: automatic).tag(DeviceIcon?.none)
+                        Divider()
+                        ForEach(DeviceIcon.allCases) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: icon?.symbol ?? automatic).font(.system(size: 15))
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    }
+                    .frame(height: Box.row)
+                    .contentShape(.rect)
                 }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Choose Icon")
+                .accessibilityLabel("Icon")
             }
         }
-        .animation(.snappy(duration: 0.25), value: automatic)
-    }
-}
-
-private struct IconChoice: View {
-    let choice: DeviceIcon
-    let selected: Bool
-    let choose: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: choose) {
-            Image(systemName: choice.symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(selected ? Color(nsColor: .textBackgroundColor) : .primary)
-                .frame(width: Box.row, height: Box.row)
-                .background(selected ? Color.primary : Color(nsColor: hovering ? .tertiarySystemFill : .quaternarySystemFill), in: .circle)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(choice.title)
-        .accessibilityLabel(choice.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

@@ -44,6 +44,14 @@ struct SearchFallbackLine: View {
 }
 
 private struct NoticeBar: View {
+    #if os(macOS)
+    private static let inside = EdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 18)
+    private static let around: CGFloat = 16
+    #else
+    private static let inside = EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14)
+    private static let around: CGFloat = 12
+    #endif
+
     let notice: Notice
     let dismiss: () -> Void
 
@@ -65,18 +73,18 @@ private struct NoticeBar: View {
                 .foregroundStyle(Color.accentColor)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(Self.inside)
         .glassEffect(.regular, in: .capsule)
-        .padding(12)
+        .padding(Self.around)
     }
 }
 
 extension View {
-    func notice(_ notice: Notice?, at edge: VerticalEdge, dismiss: @escaping () -> Void) -> some View {
+    func notice(_ notice: Notice?, at edge: VerticalEdge, inset: CGFloat = 0, dismiss: @escaping () -> Void) -> some View {
         overlay(alignment: edge == .top ? .top : .bottom) {
             if let notice {
                 NoticeBar(notice: notice, dismiss: dismiss)
+                    .padding(edge == .top ? .top : .bottom, inset)
                     .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
             }
         }

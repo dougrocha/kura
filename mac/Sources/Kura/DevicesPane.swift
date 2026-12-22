@@ -179,7 +179,6 @@ private struct DevicePage: View {
     let device: DeviceRow
     let remove: () -> Void
     @State private var name: String
-    @FocusState private var naming: Bool
 
     init(model: DevicesModel, device: DeviceRow, remove: @escaping () -> Void) {
         self.model = model
@@ -190,17 +189,12 @@ private struct DevicePage: View {
 
     var body: some View {
         BoxPage(spacing: Box.small) {
-            FieldBox(title: "Name", tapped: { naming = true }) {
-                TextField("Name", text: $name, prompt: Text(device.name))
-                    .focused($naming)
-                    .onSubmit { naming = false }
-            }
+            NameBox(name: $name, prompt: device.name, icon: icon, automatic: DeviceRow.symbol(for: device.name))
             if let address = device.tailscaleName ?? device.address {
                 FieldBox(title: "Address") {
                     Text(address).foregroundStyle(.secondary).nameLine().textSelection(.enabled)
                 }
             }
-            IconRow(icon: icon, automatic: automatic).padding(.vertical, 6)
             FieldBox(title: "Status") {
                 HStack {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -233,13 +227,11 @@ private struct DevicePage: View {
         }
     }
 
-    private var automatic: DeviceIcon? { DeviceIcon(rawValue: DeviceRow.symbol(for: device.name)) }
-
     private var icon: Binding<DeviceIcon?> {
         Binding {
             device.label.icon.flatMap(DeviceIcon.init(rawValue:))
         } set: { new in
-            save(DeviceLabel(name: device.label.name, icon: new == automatic ? nil : new?.symbol))
+            save(DeviceLabel(name: device.label.name, icon: new?.symbol))
         }
     }
 
