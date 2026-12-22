@@ -1,47 +1,65 @@
 ---
 name: verify-kura
-description: Drive the real Kura app (the `kura` CLI, the HTTP API and its change feed, device sync between two instances, and the terminal UI) in isolated throwaway instances on this machine, macOS or Linux, and capture proof. Use when you need to show a Kura change works in the real binary rather than in unit tests, or to check sync, search, the API or the TUI. On Windows it also takes before and after pictures of the app. The Mac and iPhone apps are not driven.
+description: Drive the real Kura (the kura command line, search, the HTTP API and change feed, sync between two instances, the terminal UI and the Windows app) in throwaway instances, and keep proof. Use to show that a Kura change works in the real program rather than only in tests, to reproduce a bug, or to take before and after pictures of the Windows app for a pull request. Works on Windows, macOS and Linux; the Mac and iPhone apps are not driven.
 ---
 
 # Verify Kura
 
-`.claude/skills/verify-kura/kv.sh` with no arguments prints its usage.
+Run everything from the repo root through one script, `python .claude/skills/verify-kura/kura.py`. Without arguments it lists its commands.
 
-- **A feature with tests** (add-and-list, search, http-api, sync, tui): `kv.sh prove <feature>`.
-- **Anything else:** `kv.sh up`, export the `KV_RUN` it prints, then `kv.sh doctor` until it exits 0. Drive it with `cli`, `ctl`, `tui`, or `curl` on the `KV_URL` in `/tmp/kv-$KV_RUN/<name>/env`. Run `kv.sh down` after every attempt, including failed ones.
-- **The Mac app's bundled server:** `kv.sh bundle`, then `kv.sh doctor app`.
+```sh
+python .claude/skills/verify-kura/kura.py doctor            # is this PC ready, and is a started run healthy?
+python .claude/skills/verify-kura/kura.py prove sync        # build, drive the feature, check it, clean up
+python .claude/skills/verify-kura/kura.py prove all         # every feature this system can run
+```
 
-## Never touch the user's real Kura
+Pick the feature from [features/README.md](features/README.md). `prove` exits 0 only when every check held. Read its `FAIL` lines: each says what should have been true and what it got.
 
-It runs on this machine, on port 7879, with its own library.
+`prove` shows that the app works; it doesn't replace the tests. `just check` runs those, and decides whether a change is ready (AGENTS.md). On Windows it also plays every script that `prove windows-app` plays, so after a `just check` that printed `ready`, don't run that feature again.
 
-- Run the CLI only through `kv.sh cli`. A bare `kura` reads and writes the real library.
-- Stop only what this run started. Never `pkill -f` or `pgrep -f` a pattern: it matches your own shell and the user's processes.
-- Never write the database directly, and never call `POST /imports`: it fetches from the network.
+After changing `kura-core/src/sync/session.rs` or `kura-core/src/sync/doc.rs`, also run `just spec`. If the change alters how sync works, update `kura-core/spec/CopySync.tla` to match. It needs `mise`: `mise: command not found` means that nothing was checked, although the lines after it say FAIL.
+
+## Drive it by hand
+
+For a change that no feature covers:
+
+```sh
+python .claude/skills/verify-kura/kura.py up a b                       # two instances with sync on
+python .claude/skills/verify-kura/kura.py png target/one.png 1         # a picture to add; each seed gives another one
+python .claude/skills/verify-kura/kura.py cli a add target/one.png -n alpha -t cat
+python .claude/skills/verify-kura/kura.py http a GET '/search?q=alph'
+python .claude/skills/verify-kura/kura.py pair a b
+python .claude/skills/verify-kura/kura.py doctor                       # when anything looks off
+python .claude/skills/verify-kura/kura.py down                         # always, also after a failure
+```
+
+`up` is done when it prints the addresses: the server has answered by then. In Git Bash, put `MSYS_NO_PATHCONV=1` before an `http` command, or it turns `/search` into a Windows path.
+
+Save what you drive by hand, commands and output, in `target/verify/`. Show the action and a second look at the result: after an upload, `cli a list` or the file in the instance's library.
+
+## Never touch the user's own Kura
+
+It runs on this machine at ports 7878 and 7879, with the user's real library.
+
+- Run `kura` only through this script. A bare `kura` opens the real library.
+- Stop only what the script started, with `down`. Never stop a process by its name: the user's has the same one.
+- The script refuses what reaches outside its instances: `kura pick` and Enter on the terminal UI's list (the user's clipboard), `add <url>` (the internet), and the user's ports. Don't work around it.
 
 ## Evidence
 
-- Save each command you drive by hand, with its output and exit code, under `/tmp/kura-verify/$KV_RUN/<feature>/`.
-- For an effect, add a second, read-only view of the stored result, such as the same data over HTTP or the file in `$KV_LIBRARY/pictures`.
-- If you can't reach a precondition, report a failure with the command you tried. Never report one entry point as verified through another.
+`prove` keeps a transcript, the server logs and the terminal screens in `target/verify/<run>/<time>/<feature>/`. `down` never removes them.
 
-Not covered: the SwiftUI apps, `/config`, and Tailscale trust, because two instances on one machine are one tailnet node.
+## Pictures for a pull request
 
-## The Windows app
+Pictures are never a test and never committed. Take them only when a pull request needs a before and after for a visible change; otherwise skip them.
 
-`kv.sh` needs macOS or Linux. On Windows, from `windows`, in Git Bash:
+1. Before editing, or with the change stashed: `python .claude/skills/verify-kura/kura.py pictures before`
+2. With the change: `python .claude/skills/verify-kura/kura.py pictures after`. It lists what changed and writes each side by side into `windows/build/shots/changed`.
+3. Look at every picture in `changed`, and tell the user which screens you looked at and what you saw.
+4. The agent that opens the pull request attaches the ones that show the change: `gh pr create ... --attach 'windows/build/shots/changed/NAME.png#Before and after: settings page'`, or `gh pr comment NUMBER --attach ...` on an open one. If nothing visible changed, write `No visible change: <reason>` instead.
 
-- Server: `cargo build -p kura`, in the main checkout, once and again after any Rust change. Tests and pictures need it. A git worktree uses that server and refuses one built in the worktree, so test Rust changes in the main checkout.
-- Tests: `odin run build.odin -file -- check`
-- Pictures: `odin run build.odin -file -- verify -- --screens` writes them to `build/screens`. Run it before editing, keep that set with `rm -rf build/before && cp -r build/screens build/before`, then run it again after.
-- Compare: `python ../.claude/skills/verify-kura/before_after.py build/before build/screens build/changed` (needs Pillow)
+Push or open a pull request only when the user asked for it. It works on Windows only.
 
-After any visual change, read every picture in `build/changed` and tell the user which screens you looked at and what you saw. No test judges looks.
+## Not covered
 
-## In a pull request
-
-The agent that opens the pull request adds the pictures itself. Attach the side-by-side files from `build/changed`, only the ones that show the change:
-
-`gh pr create --title "..." --body-file body.md --attach 'build/changed/NAME.png#Before and after: settings page'`
-
-For an open pull request use `gh pr comment NUMBER --attach ...`. GitHub hosts the files, so nothing is committed. Up to 50 per command. If nothing visible changed, write `No visible change: <reason>` instead. Only push or open a pull request when the user asked for it.
+The Mac and iPhone apps, reading text out of pictures on them, Tailscale, finding devices on the network, and adding a link from the internet.
