@@ -2,6 +2,7 @@ size 760 560
 theme dark
 answer device files/devices/this.json
 answer devices files/devices/rows.json
+answer pairing files/devices/pairing.json
 wait
 tick 1500
 wait
@@ -36,13 +37,15 @@ command open_settings
 wait
 click role:list_row name:Devices
 wait
-click role:list_row name:"Alex's iPhone"
+click role:button name:"Pair a Device"
+wait
+click role:button name:"Enter Address"
 wait
 click role:combo name:Icon
 wait
 drag role:scrollbar nth:4 by 0 200
 wait
-expect role:menu name:"Choose Icon"
+expect role:menu name:Icon
 click role:menu_item name:iPad
 wait
 expect role:menu count:0

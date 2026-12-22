@@ -160,7 +160,7 @@ an_old_server_with_an_error_is_other_and_without_one_is_fine :: proc(t: ^testing
 }
 
 @(test)
-each_state_has_its_words_tone_action_and_explanation :: proc(t: ^testing.T) {
+each_state_has_its_words_tone_action_and_advice :: proc(t: ^testing.T) {
 	now := i64(1_796_000_000)
 	never := row("pi", "a")
 	never.last_error = "x"
@@ -169,14 +169,14 @@ each_state_has_its_words_tone_action_and_explanation :: proc(t: ^testing.T) {
 	offline := never
 	offline.last_synced = now - 180
 	testing.expect_value(t, model.device_state_words(model.device_state(offline), now), "Offline, synced 3 min ago")
-	testing.expect_value(t, model.device_state_explanation(model.device_state(offline)), "Kura syncs again when it can reach it.")
+	testing.expect_value(t, model.device_state_tone(model.device_state(offline)), model.Device_Tone.Orange)
 
 	refused := row("Studio", "b")
 	refused.problem = .Refused
 	state := model.device_state(refused)
 	testing.expect_value(t, model.device_state_words(state, now), "Unpaired. Pair again to sync.")
-	testing.expect_value(t, model.device_state_explanation(state), "Studio removed this PC, so syncing stopped. Pair again from Studio to resume.")
-	testing.expect_value(t, model.device_state_tone(state), model.Device_Tone.Grey)
+	testing.expect_value(t, model.device_state_advice(state), "")
+	testing.expect_value(t, model.device_state_tone(state), model.Device_Tone.Orange)
 	testing.expect(t, !model.device_state_can_try_again(state))
 
 	diverged := row("pi", "c")
@@ -185,11 +185,12 @@ each_state_has_its_words_tone_action_and_explanation :: proc(t: ^testing.T) {
 	state = model.device_state(diverged)
 	testing.expect_value(t, model.device_state_words(state, now), "Sync failed")
 	testing.expect_value(t, model.device_state_tone(state), model.Device_Tone.Red)
+	testing.expect(t, strings.contains(model.device_state_advice(state), "kura sync repair"))
 	testing.expect(t, model.device_state_can_try_again(state))
 
 	fresh := row("pi", "d")
 	testing.expect_value(t, model.device_state_words(model.device_state(fresh), now), "Not synced yet")
-	testing.expect_value(t, model.device_state_explanation(model.device_state(fresh)), "")
+	testing.expect_value(t, model.device_state_advice(model.device_state(fresh)), "")
 	fresh.last_synced = now - 3600
 	testing.expect_value(t, model.device_state_words(model.device_state(fresh), now), "Synced 1 hr ago")
 	testing.expect_value(t, model.device_state_tone(model.device_state(fresh)), model.Device_Tone.Green)
@@ -235,7 +236,12 @@ a_name_and_icon_given_here_replace_the_devices_own_until_cleared :: proc(t: ^tes
 	_, persisted := m.effects[len(m.effects) - 1].(model.Fx_Persist)
 	testing.expect(t, persisted)
 
+	model.devices_set_label(&m, "f1", m.devices.labels["f1"].name, model.Device_Icon.Phone)
+	testing.expect_value(t, model.device_title(&m, studio), "Render Box")
+	testing.expect_value(t, model.device_icon_chosen(&m, "f1"), model.Device_Icon.Phone)
+
 	model.devices_set_label(&m, "f1", "   ", nil)
+	testing.expect_value(t, model.device_icon_chosen(&m, "f1"), nil)
 	testing.expect_value(t, model.device_title(&m, studio), "Studio Mac")
 	testing.expect_value(t, model.device_icon(&m, studio), model.Device_Icon.Laptop)
 	testing.expect_value(t, len(m.devices.labels), 0)
@@ -512,6 +518,32 @@ pairing_by_address_closes_the_sheet_or_says_why_not :: proc(t: ^testing.T) {
 	testing.expect(t, !has_sheet(&m, .Pairing))
 	testing.expect(t, !has_sheet(&m, .Enter_Address))
 	testing.expect_value(t, len(http_calls(&m)), 2)
+}
+
+@(test)
+the_name_and_icon_typed_with_an_address_go_to_the_device_that_answers :: proc(t: ^testing.T) {
+	paired :: proc(m: ^model.Model, tag: model.Request_Tag, fingerprint: string) {
+		model.update(m, model.Device_Paired{tag = tag, arena = fresh_arena(), fingerprint = fingerprint}, 0)
+	}
+	m := synced_model()
+	defer teardown(&m)
+	model.pairing_open(&m)
+	model.sheet_push(&m, {kind = .Enter_Address})
+	model.pairing_join_address(&m, "studio", "  Workshop ", model.Device_Icon.Mac_Mini)
+	fx, _ := last_http(&m)
+	paired(&m, fx.tag, "f1")
+	testing.expect_value(t, m.devices.labels["f1"].name, "Workshop")
+	testing.expect_value(t, model.device_icon_chosen(&m, "f1"), model.Device_Icon.Mac_Mini)
+	testing.expect_value(t, m.devices.join.phase, model.Join_Phase.Idle)
+	testing.expect(t, !has_sheet(&m, .Pairing))
+
+	model.pairing_join_address(&m, "den", "", nil)
+	fx, _ = last_http(&m)
+	paired(&m, fx.tag, "f1")
+	testing.expect_value(t, m.devices.labels["f1"].name, "Workshop")
+
+	paired(&m, fx.tag, "f2")
+	testing.expect(t, "f2" not_in m.devices.labels)
 }
 
 @(test)

@@ -25,6 +25,7 @@ Reply :: enum u8 {
 	This_Device,
 	Devices,
 	Pairing,
+	Paired,
 }
 
 Request :: struct {
@@ -187,7 +188,7 @@ build :: proc(r: ^Request, args: model.Http_Args) {
 		r.method, r.path, r.reply = .POST, "/sync/pairing", .Pairing
 	case model.Post_Sync_Pair:
 		r.patience = .Other_Devices
-		r.method, r.path, r.reply = .POST, "/sync/pair", .Done
+		r.method, r.path, r.reply = .POST, "/sync/pair", .Paired
 		json_body(r, Pair_Body{a.address})
 	case model.Delete_Sync_Device:
 		r.method, r.reply = .DELETE, .Done

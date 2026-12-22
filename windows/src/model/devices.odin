@@ -4,8 +4,6 @@ import "core:fmt"
 import "core:strings"
 import "core:time"
 
-THIS_DEVICE_WORDS :: "this PC"
-
 DEVICES_REFRESH_SECONDS :: 5.0
 PAIRING_REFRESH_SECONDS :: 2.0
 JOINED_NOTICE_SECONDS :: 4.0
@@ -26,9 +24,7 @@ Device_Offline :: struct {
 
 Device_Unpaired :: struct {}
 
-Device_Refused :: struct {
-	by: string,
-}
+Device_Refused :: struct {}
 
 Device_Diverged :: struct {}
 
@@ -48,8 +44,8 @@ Device_State :: union #no_nil {
 
 Device_Tone :: enum u8 {
 	Green,
+	Orange,
 	Red,
-	Grey,
 }
 
 Device_Icon :: enum u8 {
@@ -181,7 +177,7 @@ device_state :: proc(row: Device_Row) -> Device_State {
 	if !device_is_syncing(row) do return Device_Unpaired{}
 	switch device_issue(row) {
 	case .Refused:
-		return Device_Refused{by = row.name}
+		return Device_Refused{}
 	case .Diverged:
 		return Device_Diverged{}
 	case .Other:
@@ -221,26 +217,22 @@ device_state_tone :: proc(state: Device_State) -> Device_Tone {
 	case Device_Diverged, Device_Failed:
 		return .Red
 	case Device_Never_Synced, Device_Offline, Device_Unpaired, Device_Refused:
-		return .Grey
+		return .Orange
 	}
-	return .Grey
+	return .Orange
 }
 
 device_state_can_try_again :: proc(state: Device_State) -> bool {
 	return device_state_tone(state) == .Red
 }
 
-device_state_explanation :: proc(state: Device_State, allocator := context.temp_allocator) -> string {
-	switch s in state {
-	case Device_Synced, Device_Never_Synced, Device_Unpaired:
-	case Device_Refused:
-		return fmt.aprintf("%s removed %s, so syncing stopped. Pair again from %s to resume.", s.by, THIS_DEVICE_WORDS, s.by, allocator = allocator)
+device_state_advice :: proc(state: Device_State) -> string {
+	switch _ in state {
+	case Device_Synced, Device_Never_Synced, Device_Offline, Device_Unpaired, Device_Refused:
 	case Device_Diverged:
 		return "Both devices changed the same images. Kura paused syncing with this device. Run kura sync repair on a computer, then try again."
 	case Device_Failed:
 		return "Open Kura on that device. Kura keeps trying."
-	case Device_Offline:
-		return "Kura syncs again when it can reach it."
 	}
 	return ""
 }
@@ -295,6 +287,15 @@ device_icon :: proc(m: ^Model, row: Device_Row) -> Device_Icon {
 	return device_icon_for_name(row.name)
 }
 
+device_icon_chosen :: proc(m: ^Model, fingerprint: string) -> Maybe(Device_Icon) {
+	icon, known := device_icon_from_symbol(m.devices.labels[fingerprint].icon)
+	return known ? icon : nil
+}
+
+device_address :: proc(row: Device_Row) -> string {
+	return row.tailscale_name != "" ? row.tailscale_name : row.address
+}
+
 device_icon_from_symbol :: proc(symbol: string) -> (Device_Icon, bool) {
 	for name, icon in DEVICE_ICON_SYMBOLS {
 		if name == symbol do return icon, true
@@ -342,15 +343,17 @@ devices_tailnet :: proc(m: ^Model) -> Tailnet_Status {
 }
 
 devices_set_label :: proc(m: ^Model, fingerprint, name: string, icon: Maybe(Device_Icon)) {
+	trimmed := strings.clone(strings.trim_space(name))
 	label_forget(m, fingerprint)
-	trimmed := strings.trim_space(name)
 	symbol := ""
 	if chosen, ok := icon.?; ok do symbol = DEVICE_ICON_SYMBOLS[chosen]
 	if trimmed != "" || symbol != "" {
 		m.devices.labels[strings.clone(fingerprint)] = Device_Label {
-			name = strings.clone(trimmed),
+			name = trimmed,
 			icon = symbol,
 		}
+	} else {
+		delete(trimmed)
 	}
 	emit(m, Fx_Persist{target = .Settings})
 }
@@ -482,7 +485,7 @@ pairing_hang_up :: proc(m: ^Model) {
 	p.attempt = attempt + 1
 }
 
-pairing_join_address :: proc(m: ^Model, address: string) {
+pairing_join_address :: proc(m: ^Model, address: string, name := "", icon: Maybe(Device_Icon) = nil) {
 	target := strings.trim_space(address)
 	j := &m.devices.join
 	if target == "" || j.phase == .Working do return
@@ -490,6 +493,8 @@ pairing_join_address :: proc(m: ^Model, address: string) {
 	join_clear(j)
 	j.attempt = attempt
 	j.target = strings.clone(target)
+	j.name = strings.clone(strings.trim_space(name))
+	j.icon = icon
 	join_start(m)
 }
 
@@ -559,6 +564,7 @@ pairing_clear :: proc(p: ^Pairing) {
 @(private = "file")
 join_clear :: proc(j: ^Join) {
 	delete(j.target)
+	delete(j.name)
 	j^ = {}
 }
 
@@ -644,6 +650,12 @@ pairing_refresh_due :: proc(m: ^Model) {
 	if m.devices.pairing.phase != .Showing do return
 	devices_refresh(m)
 	emit(m, Fx_Timer{timer = .Pairing_Refresh, delay = PAIRING_REFRESH_SECONDS})
+}
+
+devices_on_paired :: proc(m: ^Model, v: Device_Paired) {
+	j := &m.devices.join
+	if v.tag.generation == j.attempt && joining(m) && (j.name != "" || j.icon != nil) do devices_set_label(m, v.fingerprint, j.name, j.icon)
+	devices_on_request_done(m, v.tag)
 }
 
 devices_on_request_done :: proc(m: ^Model, tag: Request_Tag) {

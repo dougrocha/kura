@@ -434,6 +434,8 @@ Join :: struct {
 	opened:  bool,
 	problem: Sync_Problem,
 	attempt: u64,
+	name:    string,
+	icon:    Maybe(Device_Icon),
 }
 
 Devices :: struct {
@@ -524,16 +526,14 @@ Settings_Pane :: enum u8 {
 Sheet_Kind :: enum u8 {
 	Pairing,
 	Enter_Address,
-	Device_Details,
 	Edit_Caption,
 	Confirm_Delete,
 	Replace_Text,
 }
 
 Sheet :: struct {
-	kind:        Sheet_Kind,
-	key:         Image_Key,
-	fingerprint: string,
+	kind: Sheet_Kind,
+	key:  Image_Key,
 }
 
 Popups :: struct {
@@ -892,6 +892,12 @@ Pairing_Started :: struct {
 	link:  string,
 }
 
+Device_Paired :: struct {
+	tag:         Request_Tag,
+	arena:       ^virtual.Arena,
+	fingerprint: string,
+}
+
 Link_Opened :: struct {
 	arena: ^virtual.Arena,
 	url:   string,
@@ -977,6 +983,7 @@ Msg :: union {
 	This_Device_Loaded,
 	Devices_Loaded,
 	Pairing_Started,
+	Device_Paired,
 	Link_Opened,
 
 	Ocr_Done,

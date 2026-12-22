@@ -1,12 +1,13 @@
 package app
 
-import "core:fmt"
 import "../model"
 import "veil:draw"
 import "veil:input"
 import "veil:ui"
 
 SETTINGS := ui.id_root("settings")
+
+GLYPH_BACK :: "\uE72B"
 
 @(private = "file")
 SECTIONS := ui.id_child(SETTINGS, "sections")
@@ -27,29 +28,34 @@ SETTINGS_SIDEBAR :: 196
 SETTINGS_HEADER :: 48
 
 @(private = "file")
-SECTION_HEIGHT :: 40
+SECTION_HEIGHT :: 32
 
 @(private = "file")
-TILE_SIDE :: 22
+ROUND_BUTTON :: 30
+
+SETTINGS_INSET :: 12
+
+SETTINGS_RADIUS :: 8
 
 Settings_Section :: struct {
 	title: string,
-	glyph: string,
-	tile:  draw.Color,
 	view:  View,
 }
 
 @(rodata)
 SETTINGS_SECTIONS := [model.Settings_Pane]Settings_Section {
-	.General   = {"General", ui.ICON_SETTINGS, {0x71, 0x77, 0x7D, 0xFF}, general_pane},
-	.Devices   = {"Devices", ui.ICON_DEVICE, {0x2F, 0x9E, 0x5B, 0xFF}, devices_pane},
-	.Shortcuts = {"Shortcuts", ui.ICON_KEYBOARD, {0x2B, 0x7D, 0xE0, 0xFF}, keys_pane},
+	.General   = {"General", general_pane},
+	.Devices   = {"Devices", devices_pane},
+	.Shortcuts = {"Shortcuts", keys_pane},
 }
 
 settings_card :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	m := &app.model
 	if ui.overlay_dismissed(c, SETTINGS) != .None do model.settings_close(m)
 	if m.popups.settings_open != m.devices.watching do model.devices_watch(m, m.popups.settings_open)
+	_, paged := device_page_row(app)
+	if !m.popups.settings_open || m.popups.pane != .Devices || !paged do device_page_close(app)
+	paged &&= m.popups.settings_open && m.popups.pane == .Devices
 	if !m.popups.settings_open {
 		ui.overlay_close(c, SETTINGS)
 		return
@@ -60,7 +66,7 @@ settings_card :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	}
 
 	style := ui.Overlay_Style {
-		dismiss  = {.Escape, .Outside},
+		dismiss  = paged ? {.Outside} : {.Escape, .Outside},
 		scrim    = c.theme.colors.scrim,
 		focus_id = SECTIONS,
 	}
@@ -75,7 +81,7 @@ settings_card :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	defer ui.overlay_end(c)
 	ui.box_describe(card, .Dialog, "Settings")
 	pane := m.popups.pane
-	settings_sidebar(m, c)
+	settings_sidebar(app, c)
 	line := ui.box(c)
 	line.width, line.height = ui.hairline(c), ui.fill()
 	line.paint.fill = c.theme.colors.divider
@@ -83,7 +89,8 @@ settings_card :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 }
 
 @(private = "file")
-settings_sidebar :: proc(m: ^model.Model, c: ^ui.Context) {
+settings_sidebar :: proc(app: ^App, c: ^ui.Context) {
+	m := &app.model
 	round := c.theme.metrics.popup_radius - 1
 	side := ui.column(c, ui.id(c, "sidebar"), {width = ui.dip(SETTINGS_SIDEBAR), height = ui.fill(), pad = {8, 0, 8, 8}})
 	side.paint = {
@@ -99,7 +106,7 @@ settings_sidebar :: proc(m: ^model.Model, c: ^ui.Context) {
 		selected = int(m.popups.pane),
 	}
 	list := ui.list_begin(c, SECTIONS, "Sections", items, {width = ui.fill(), height = ui.fill(), gap = 2, row_height = SECTION_HEIGHT})
-	for i in list.first ..= list.last do section_row(m, c, &list, model.Settings_Pane(i))
+	for i in list.first ..= list.last do section_row(app, c, &list, model.Settings_Pane(i))
 	result := ui.list_end(&list)
 	if chosen, ok := result.select.?; ok {
 		m.popups.pane = model.Settings_Pane(chosen)
@@ -108,27 +115,16 @@ settings_sidebar :: proc(m: ^model.Model, c: ^ui.Context) {
 }
 
 @(private = "file")
-section_row :: proc(m: ^model.Model, c: ^ui.Context, list: ^ui.List, pane: model.Settings_Pane) {
+section_row :: proc(app: ^App, c: ^ui.Context, list: ^ui.List, pane: model.Settings_Pane) {
 	section := SETTINGS_SECTIONS[pane]
-	note := section_note(m, pane)
+	note := section_note(&app.model, pane)
 	item := ui.list_row(list, int(pane))
 	ui.box_describe(item.box, .List_Row, section.title, note, item.selected ? {.Selected} : {})
-	item.box.pad = ui.pad_xy(8, 0)
+	item.box.pad = ui.pad_xy(10, 0)
 	item.box.gap = 10
-	tile := ui.box(c)
-	tile.width, tile.height = ui.dip(TILE_SIDE), ui.dip(TILE_SIDE)
-	tile.paint = {
-		fill  = section.tile,
-		radii = 6,
-	}
-	ui.box_text(c, tile, section.glyph, c.theme.text[.Icon_Small], draw.WHITE, {align = .Center})
-	{
-		ui.column(c, 0, {width = ui.fill()})
-		plain(c, section.title, .Body, item.ink)
-		if note != "" do plain(c, note, .Caption, item.soft)
-	}
-	if pane != .Devices do return
-	if waiting := devices_needing_you(m); waiting > 0 do ui.badge(c, fmt.tprintf("%d", waiting), .Accent)
+	plain(c, section.title, .Body, item.ink, ui.fill())
+	if note != "" do plain(c, note, .Caption, item.soft)
+	if item.clicked && item.selected do device_page_close(app)
 }
 
 @(private = "file")
@@ -137,7 +133,7 @@ section_note :: proc(m: ^model.Model, pane: model.Settings_Pane) -> string {
 	case .General:
 		return server_problem(m)
 	case .Devices:
-		return ""
+		return devices_failing(m) ? "Sync failed" : ""
 	case .Shortcuts:
 		return model.key_taken(m, .Quick_Pick) ? "In use" : ""
 	}
@@ -148,13 +144,19 @@ section_note :: proc(m: ^model.Model, pane: model.Settings_Pane) -> string {
 settings_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In, pane: model.Settings_Pane) {
 	ui.column(c, ui.id(c, "pane"), {width = ui.fill(), height = ui.fill()})
 	{
-		ui.row(c, 0, {width = ui.fill(), height = ui.dip(SETTINGS_HEADER), gap = 12, pad = {20, 0, 10, 0}})
-		ui.label(c, SETTINGS_SECTIONS[pane].title, .Title, .Strong)
+		row, paged := device_page_row(app)
+		ui.row(c, 0, {width = ui.fill(), height = ui.dip(SETTINGS_HEADER), gap = 8, pad = {paged ? 14 : 20, 0, 10, 0}})
+		if paged && ui.icon_button(c, DEVICE_BACK, GLYPH_BACK, "Back", combo = input.Key_Combo{key = .Escape}, glyph_size = 14).clicked do device_page_leave(app, c)
+		title := paged ? model.device_title(&app.model, row) : SETTINGS_SECTIONS[pane].title
+		ui.label(c, title, .Title, .Strong, {trim = .Ellipsis})
 		{
 			ui.row(c, 0, {width = ui.fill(), justify = .Center})
 			notice_strip(app, c, SECTIONS, ui.fit())
 		}
-		if ui.icon_button(c, ui.id(c, "close"), ui.ICON_CLOSE, "Close", combo = input.Key_Combo{key = .Escape}, glyph_size = 14).clicked do model.settings_close(&app.model)
+		if pane == .Devices && !paged && devices_can_pair(&app.model) && pair_button(c) do model.command(&app.model, .Pair_Device, app.now)
+		combo: Maybe(input.Key_Combo)
+		if !paged do combo = input.Key_Combo{key = .Escape}
+		if ui.icon_button(c, ui.id(c, "close"), ui.ICON_CLOSE, "Close", combo = combo, glyph_size = 14).clicked do model.settings_close(&app.model)
 	}
 	scroll := ui.id(c, "scroll", int(pane))
 	line := ui.box(c)
@@ -164,9 +166,22 @@ settings_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In, pane: model.Set
 	SETTINGS_SECTIONS[pane].view(app, c, frame)
 }
 
-devices_needing_you :: proc(m: ^model.Model) -> (count: int) {
-	for row in m.devices.rows do if model.device_state_can_try_again(model.device_state(row)) do count += 1
-	return
+devices_failing :: proc(m: ^model.Model) -> bool {
+	for row in m.devices.rows do if model.device_state_can_try_again(model.device_state(row)) do return true
+	return false
+}
+
+@(private = "file")
+pair_button :: proc(c: ^ui.Context) -> bool {
+	s := ui.icon_button(c, ui.id(c, "pair"), GLYPH_QR, "Pair a Device", size = ROUND_BUTTON, glyph_size = 14)
+	colors := &c.theme.colors
+	s.box.paint = {
+		fill         = ui.color_mix(ui.color_mix(colors.control, colors.control_hover, s.hot_t), colors.control_down, s.down_t),
+		stroke       = colors.control_border,
+		stroke_width = 1,
+		radii        = ROUND_BUTTON / 2,
+	}
+	return s.clicked
 }
 
 server_problem :: proc(m: ^model.Model) -> string {
@@ -190,14 +205,31 @@ settings_group :: proc(c: ^ui.Context, title: string, heading := true) -> Settin
 		ui.label(c, title, .Strong, .Strong)
 	}
 	group.rows = ui.stack_box(c, ui.id(c, "rows"), .Column, {width = ui.fill()})
-	group.rows.paint = {
+	group.rows.paint = settings_box_paint(c)
+	ui.push(c, group.rows)
+	return group
+}
+
+settings_box_open :: proc(c: ^ui.Context, id: ui.Id, style: ui.Stack_Style) -> ^ui.Box {
+	line := ui.stack_box(c, id, .Row, style)
+	line.paint = settings_box_paint(c)
+	ui.push(c, line)
+	return line
+}
+
+@(deferred_out = ui.pop)
+settings_box :: proc(c: ^ui.Context, id: ui.Id, style: ui.Stack_Style) -> ^ui.Box {
+	return settings_box_open(c, id, style)
+}
+
+@(private = "file")
+settings_box_paint :: proc(c: ^ui.Context) -> ui.Paint {
+	return {
 		fill         = settings_group_fill(c),
 		stroke       = c.theme.colors.divider,
 		stroke_width = 1,
-		radii        = c.theme.metrics.pane_radius,
+		radii        = SETTINGS_RADIUS,
 	}
-	ui.push(c, group.rows)
-	return group
 }
 
 settings_group_fill :: proc(c: ^ui.Context) -> draw.Color {
@@ -213,9 +245,9 @@ settings_rule :: proc(c: ^ui.Context) {
 	if ui.parent_box(c).first != nil do ui.separator(c)
 }
 
-settings_toggle :: proc(c: ^ui.Context, title, detail: string, on: bool, disabled := false) -> (next: bool, changed: bool) {
+settings_toggle :: proc(c: ^ui.Context, title: string, on: bool, disabled := false) -> (next: bool, changed: bool) {
 	settings_rule(c)
-	ui.settings_row(c, ui.id(c, title), title, detail, disabled = disabled)
+	ui.settings_row(c, ui.id(c, title), title, disabled = disabled)
 	next = on
 	changed = ui.toggle(c, ui.id(c, "toggle"), &next)
 	return
@@ -226,21 +258,19 @@ problem_icon :: proc(c: ^ui.Context, tone: ui.Tone) {
 	ui.icon(c, ui.ICON_WARNING, 14, tone)
 }
 
-settings_problem :: proc(c: ^ui.Context, title, detail: string, icon_column: f32 = 0) {
+settings_problem :: proc(c: ^ui.Context, title, detail: string) {
 	settings_rule(c)
-	note := ui.row(c, ui.id(c, title), {width = ui.fill(), gap = icon_column > 0 ? 12 : 10, pad = ui.pad_xy(12, 10), align = .Start})
+	note := ui.row(c, ui.id(c, title), {width = ui.fill(), gap = 10, pad = ui.pad_xy(SETTINGS_INSET, 10), align = .Start})
 	ui.box_describe(note, .Notice, title, detail)
-	{
-		ui.row(c, 0, {width = ui.fit(min = icon_column), justify = .Center})
-		problem_icon(c, .Warning)
-	}
+	problem_icon(c, .Warning)
 	ui.column(c, 0, {width = ui.fill(), gap = 2})
 	ui.label(c, title, .Strong, .Text)
 	ui.label(c, detail, .Caption, .Muted, {wrap = .Word}, ui.fill())
 }
 
 @(private = "file")
-plain :: proc(c: ^ui.Context, str: string, role: ui.Text_Role, color: draw.Color) {
+plain :: proc(c: ^ui.Context, str: string, role: ui.Text_Role, color: draw.Color, width := ui.Size{}) {
 	b := ui.box(c)
+	b.width = width
 	ui.box_text(c, b, str, c.theme.text[role], color, {trim = .Ellipsis})
 }

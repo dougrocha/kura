@@ -25,7 +25,7 @@ COPIED_SECONDS :: 1.4
 SPINNER_DELAY :: 0.25
 
 @(private = "file")
-PAD :: ui.Edges{32, 28, 32, 36}
+PAD :: ui.Edges{32, 32, 32, 32}
 
 @(private = "file")
 PICTURE_RADIUS :: 8
@@ -34,7 +34,7 @@ PICTURE_RADIUS :: 8
 PICTURE_LEAST :: 64
 
 @(private = "file")
-PICTURE_GAP :: 16
+PICTURE_GAP :: 12
 
 @(private = "file")
 INFO_HEIGHT :: 16
@@ -43,7 +43,7 @@ INFO_HEIGHT :: 16
 INFO_GAP :: 2
 
 @(private = "file")
-PILLS_GAP :: 16
+PILLS_GAP :: 18
 
 @(private = "file")
 PILLS_WIDTH :: 560

@@ -78,6 +78,11 @@ Wire_Pairing :: struct {
 }
 
 @(private = "file")
+Wire_Paired :: struct {
+	fingerprint: string,
+}
+
+@(private = "file")
 Wire_Error :: struct {
 	code:    string,
 	message: string,
@@ -234,6 +239,10 @@ decode_success :: proc(r: ^Request, response: Response, arena: ^virtual.Arena) -
 		wire: Wire_Pairing
 		if !read_answer(body, &wire) || wire.link == "" do return nil, BAD_RESPONSE, false
 		return model.Pairing_Started{tag = r.tag, arena = arena, link = wire.link}, {}, true
+	case .Paired:
+		wire: Wire_Paired
+		if !read_answer(body, &wire) || wire.fingerprint == "" do return nil, BAD_RESPONSE, false
+		return model.Device_Paired{tag = r.tag, arena = arena, fingerprint = wire.fingerprint}, {}, true
 	}
 	return model.Request_Done{tag = r.tag}, {}, true
 }

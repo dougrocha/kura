@@ -9,7 +9,7 @@ wait
 click role:list_row name:Devices
 wait
 expect role:group name:"Desk PC" text:"desk-pc.tail1234.ts.net"
-expect role:list_row name:"Alex's iPhone" text:"alexs-iphone.tail1234.ts.net"
+expect role:list_row name:"Alex's iPhone" text:"Synced just now"
 expect role:list_row name:"Alex's MacBook Pro" text:"Synced 12 min ago"
 expect role:list_row name:"Studio Mac" text:"Offline, synced 3 days ago"
 expect role:list_row name:"Alex's iPad" text:"Unpaired. Pair again to sync."
@@ -17,7 +17,8 @@ expect role:list_row name:"Den PC" text:"Sync failed"
 expect role:list_row name:"Attic Server" text:"Sync failed"
 expect role:list_row name:"New Laptop" text:"Not synced yet"
 expect role:list_row name:"Work PC" text:"Not paired"
-expect role:button name:"Try Again" count:2
+expect role:list_row name:Devices text:"Sync failed"
+expect role:button name:"Try Again" count:0
 wait
 key Tab
 key Tab
@@ -25,49 +26,126 @@ key Tab
 key Tab
 wait
 expect role:list_row name:"Alex's iPhone" focused:yes
+key Enter
+wait
+expect role:text name:Status text:"Synced just now"
+expect role:button name:Back focused:yes
+expect role:button name:"Pair a Device" count:0
+key Escape
+wait
+expect role:dialog name:Settings
+expect role:list_row name:"Alex's iPhone" focused:yes
 
 click role:list_row name:"Den PC"
 wait
-expect role:dialog name:"Den PC"
-click role:button name:Done
+expect role:text name:Address text:"192.168.1.40:7879"
+expect role:text name:Status text:"Sync failed"
+expect role:text name~"Both devices changed the same images."
+answer now files/devices/rows.json
+replies hold
+click role:button name:"Try Again"
+tick 480
+expect role:button name:"Try Again"
+replies deliver
 wait
-expect role:dialog name:"Den PC" count:0
+click role:button name:Back
+wait
+expect role:text name:Status count:0
+right-click role:list_row name:"Attic Server"
+wait
+expect role:menu_item name:"Remove Device…"
+click role:menu_item name:"Try Again"
+wait
+expect role:menu_item count:0
 
 click role:list_row name:"Alex's iPhone"
 wait
 click role:text_field name:Name
-wait
+key Ctrl+A
 type "Pocket Phone"
+wait
+expect role:text_field name:Name text:"Pocket Phone" focused:yes
+expect role:combo name:Icon text:Automatic
 click role:combo name:Icon
 wait
+expect role:menu_item name:Automatic checked:yes
+expect role:menu_item count:8
 click role:menu_item name:iPad
 wait
-click role:button name:Done
+expect role:combo name:Icon text:iPad focused:yes
+key Down
 wait
-expect role:list_row name:"Pocket Phone" text:"alexs-iphone.tail1234.ts.net"
+expect role:menu_item name:iPad checked:yes
+key Down
+key Enter
+wait
+expect role:menu_item count:0
+key Down
+wait
+key Escape
+wait
+expect role:menu_item count:0
+expect role:text_field name:Name text:"Pocket Phone"
+click role:list_row name:Devices
+wait
+expect role:list_row name:"Pocket Phone" text:"Synced just now"
 expect role:list_row name:"Alex's iPhone" count:0
 
 click role:list_row name:"Pocket Phone"
 wait
-click role:button name:"Remove…"
+click role:text_field name:Name
+key Ctrl+A
+key Delete
+wait
+click role:list_row name:General
+wait
+click role:list_row name:Devices
+wait
+expect role:text name:Status count:0
+click role:list_row name:"Alex's iPhone"
+wait
+expect role:text_field name:Name text:"Alex's iPhone"
+click role:text_field name:Name
+key Ctrl+A
+type "Pocket Phone"
+key Escape
+wait
+
+click role:list_row name:"Pocket Phone"
+wait
+hover role:text name:Address
+wait
+click role:button name:"Copy Address"
+expect-clipboard alexs-iphone.tail1234.ts.net
+click role:button name:"Remove Device…"
 wait
 expect role:dialog name:"Remove Pocket Phone?" text~"It stops syncing"
 click role:button name:"Open Tailscale Admin"
 wait
 expect-opened login.tailscale.com/admin/machines
-click role:button name:"Remove…"
+click role:button name:"Remove Device…"
 wait
 key Enter
 wait
 expect role:dialog name:"Remove Pocket Phone?" count:0
-expect role:dialog name:"Pocket Phone"
+expect role:text name:Status text:"Synced just now"
 key Escape
 wait
-expect role:dialog name:"Pocket Phone" count:0
+expect role:text name:Status count:0
+expect role:dialog name:Settings
+right-click role:list_row name:"Work PC"
+wait
+expect role:menu_item name:"Try Again" count:0
+click role:menu_item name:"Remove Device…"
+wait
+expect role:dialog name:"Remove Work PC?"
+key Escape
+wait
+expect role:dialog count:1
 
 answer devices files/devices/rows-few.json
 replies hold
-click role:button name:Pair
+click role:button name:"Pair a Device"
 tick 480
 expect role:group name:"Getting a QR code"
 replies deliver
@@ -78,11 +156,13 @@ wait
 expect role:image name:"Pairing QR code"
 click role:button name:"Copy Link"
 expect-clipboard kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_
-expect role:button name:"Link Copied"
+expect role:button name:Copied
 
-click role:button name:"Set Up Manually"
+click role:button name:"Enter Address"
 wait
-expect role:dialog name:"Set Up Manually"
+expect role:dialog name:"Enter Address"
+expect role:text_field name:Address focused:yes
+expect role:button name:Pair disabled:yes
 type "10.0.0.5"
 answer pair error:link_needed
 key Enter
@@ -101,7 +181,7 @@ wait
 expect role:dialog name:"Pair a Device" count:0
 
 answer pairing error:internal
-click role:button name:Pair
+click role:button name:"Pair a Device"
 wait
 expect role:notice name:"Couldn't Show a QR Code"
 answer pairing files/devices/pairing.json
@@ -133,6 +213,38 @@ tick 5000
 wait
 expect role:group name:"No devices yet"
 wait
+click role:button name:Pair
+wait
+expect role:dialog name:"Pair a Device"
+click role:button name:"Enter Address"
+wait
+type "studio.tail1234.ts.net"
+click role:text_field name:Name
+type "Workshop Mac"
+wait
+expect role:combo name:Icon text:Automatic
+click role:combo name:Icon
+wait
+click role:menu_item name:"Mac mini"
+wait
+answer pair files/devices/paired.json
+answer devices files/devices/rows-joined.json
+click role:button name:Pair nth:2
+wait
+expect role:dialog name:"Enter Address" count:0
+expect role:dialog name:"Pair a Device" count:0
+expect role:list_row name:"Workshop Mac"
+click role:list_row name:"Workshop Mac"
+wait
+expect role:combo name:Icon text:"Mac mini"
+click role:text_field name:Name
+key Ctrl+A
+type "Pocket Phone"
+key Escape
+answer devices files/devices/rows-none.json
+tick 5000
+wait
+expect role:group name:"No devices yet"
 click role:button name:Get
 wait
 expect-opened tailscale.com/download
@@ -171,7 +283,7 @@ expect role:dialog count:0
 link "kura://pair?address=192.168.1.20:7879&key=abc"
 wait
 expect role:dialog name:"Pair with Alex's MacBook Pro?"
-answer pair done
+answer pair files/devices/paired.json
 answer devices files/devices/rows-joined.json
 click role:button name:Pair
 wait
@@ -193,7 +305,7 @@ wait
 click role:button name:Pair
 wait
 expect role:dialog name:"Can't Reach That Device"
-answer pair done
+answer pair files/devices/paired.json
 click role:button name:"Try Again"
 wait
 expect role:dialog count:0
@@ -222,19 +334,17 @@ command open_settings
 wait
 click role:list_row name:Devices
 wait
-click role:button name:"Copy Tailscale Name"
+click role:button name:"Copy Address"
 expect-clipboard the-workstation-by-the-window-upstairs-in-the-studio.tail1234567890.ts.net
 wait
 click role:list_row name~"Alexandra"
 wait
-click role:button name:"Copy Tailscale Name" nth:2
+click role:button name:"Copy Address"
 expect-clipboard alexandra-and-christophers-shared-family-laptop.tail1234567890.ts.net
 key Escape
 wait
-click role:button name:Pair
+click role:button name:"Pair a Device"
 wait
-click role:button name:"Copy Tailscale Name" nth:2
-expect-clipboard the-workstation-by-the-window-upstairs-in-the-studio.tail1234567890.ts.net
 click role:button name:Done
 wait
 key Escape

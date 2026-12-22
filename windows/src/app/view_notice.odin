@@ -36,7 +36,7 @@ notice_strip :: proc(app: ^App, c: ^ui.Context, back: ui.Id, width: ui.Size) -> 
 
 	colors := &c.theme.colors
 	acts := notice.action != .None
-	strip := ui.row(c, id, {width = width, height = ui.dip(NOTICE_HEIGHT), gap = 8, pad = {10, 0, acts ? 2 : 12, 0}})
+	strip := ui.row(c, id, {width = width, height = ui.dip(NOTICE_HEIGHT), gap = 8, pad = {14, 0, acts ? 2 : 16, 0}})
 	strip.region = .Client
 	strip.opacity = opacity
 	strip.paint = {

@@ -10,7 +10,7 @@ wait
 expect role:group name:"No devices yet"
 expect role:group name:"Tailscale isn't installed"
 
-click role:button name:Pair
+click role:button name:"Pair a Device"
 wait
 expect role:image name:"Pairing QR code"
 peer pair
@@ -21,7 +21,6 @@ expect role:image name:"Pairing QR code"
 key Enter
 wait
 expect role:dialog name:"Pair a Device" count:0
-expect role:button name:Details count:1
 command sync_now
 images 13
 wait
@@ -35,18 +34,17 @@ peer remove
 command sync_now
 wait
 expect role:list_row text:"Unpaired. Pair again to sync."
-click role:button name:Details
+click role:list_row text:"Unpaired. Pair again to sync."
 wait
-click role:button name:"Remove…"
+click role:button name:"Remove Device…"
 wait
 key Enter
 wait
 expect role:text name:Status text:"Unpaired. Pair again to sync."
-click role:button name:"Remove…"
+click role:button name:"Remove Device…"
 wait
 click role:button name:Remove
 wait
-expect role:button name:Details count:0
 expect role:group name:"No devices yet"
 key Escape
 wait
@@ -97,9 +95,9 @@ peer stop
 command sync_now
 wait
 expect role:list_row text:"Offline, synced just now"
-click role:button name:Details
+click role:list_row text:"Offline, synced just now"
 wait
-click role:button name:"Remove…"
+click role:button name:"Remove Device…"
 wait
 click role:button name:Remove
 wait

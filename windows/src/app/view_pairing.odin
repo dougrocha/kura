@@ -12,8 +12,6 @@ import "veil:ui"
 
 SCAN_HINT :: "Scan with Kura on your other device"
 
-ADDRESS_HINT :: "Enter your other device's Tailscale name or address, or paste its pairing link."
-
 LINK_MESSAGE :: "A link asks to pair this PC with the device below. They will share all of their images. Pair only if you opened this link yourself."
 
 @(private = "file")
@@ -23,13 +21,16 @@ PAIR := ui.id_root("pair")
 LINK := ui.id_root("pairing link")
 
 @(private = "file")
-STAGE_SIDE :: 230
+SHEET_WIDTH :: 348
 
 @(private = "file")
-STAGE_GAP :: 14
+STAGE_SIDE :: 285
 
 @(private = "file")
-STAGE_WORDS :: 78
+STAGE_PAD :: 20
+
+@(private = "file")
+STAGE_WORDS :: 16
 
 @(private = "file")
 QUIET_MODULES :: 4
@@ -43,9 +44,7 @@ BUTTON :: ui.Size {
 @(private = "file")
 Stage :: struct {
 	code:   Maybe(qr.Code),
-	link:   string,
 	paired: string,
-	detail: string,
 }
 
 pairing_follow :: proc(app: ^App, c: ^ui.Context) {
@@ -57,11 +56,10 @@ pairing_follow :: proc(app: ^App, c: ^ui.Context) {
 		code_forget(s)
 	}
 	if !model.sheet_shown(m, .Enter_Address) {
-		if s.address_open do text.edit_destroy(&s.address)
+		if s.address_open do for field in ([?]^text.Edit{&s.address, &s.new_name}) do text.edit_destroy(field)
 		s.address_open = false
 		if !d.join.opened && d.join.phase != .Idle do model.pairing_join_dismiss(m)
 	}
-	if !model.sheet_shown(m, .Device_Details) && s.details_open do device_details_close(app)
 	if d.pairing.phase != .Idle && !d.comparing && !d.loading && d.problem == .None do model.devices_refresh(m)
 }
 
@@ -74,18 +72,17 @@ pairing_sheet :: proc(app: ^App, c: ^ui.Context) {
 	}
 	done := ui.id_child(PAIR, "done")
 	ui.overlay_open(c, PAIR)
-	if !ui.modal_begin(c, PAIR, "Pair a Device", {width = ui.fill(max = 340), gap = STAGE_GAP, focus_id = done, sticky = true}) do return
+	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = SHEET_WIDTH), pad = ui.Edges{STAGE_PAD, 28, STAGE_PAD, STAGE_PAD}, focus_id = done, sticky = true}) do return
 	defer ui.modal_end(c)
-	closed := !ui.overlay_is_open(c, PAIR)
+	ui.box_describe(ui.parent_box(c).parent, .Dialog, "Pair a Device")
 
 	ui.parent_box(c).align = .Center
 	p := &m.devices.pairing
-	tailnet := model.devices_tailnet(m)
 	switch p.phase {
 	case .Idle, .Requesting:
-		pairing_stage(app, c, {detail = tailnet.name})
+		pairing_stage(c, {})
 	case .Showing:
-		pairing_stage(app, c, {code = code_for(app, p.link), link = p.link, paired = p.paired, detail = tailnet.name})
+		pairing_stage(c, {code = code_for(app, p.link), paired = p.paired})
 	case .Failed:
 		if pairing_failed(c, model.SYNC_PROBLEMS[p.problem]) {
 			model.pairing_start(m)
@@ -94,59 +91,48 @@ pairing_sheet :: proc(app: ^App, c: ^ui.Context) {
 	}
 
 	ui.modal_footer(c)
-	if ui.button(c, ui.id(c, "address"), "Set Up Manually").clicked {
-		model.sheet_push(m, {kind = .Enter_Address})
+	if ui.button(c, ui.id(c, "address"), "Enter Address", width = ui.fill()).clicked do model.sheet_push(m, {kind = .Enter_Address})
+	copy := ui.id(c, "copy link")
+	if ui.button(c, copy, copy_shown(app, c, copy) ? "Copied" : "Copy Link", disabled = p.phase != .Showing, width = ui.fill()).clicked {
+		copy_text(app, c, copy, p.link)
 	}
-	ui.spacer(c, ui.fill())
-	if ui.button(c, done, "Done", .Primary, width = BUTTON).clicked || ui.shortcut(c, {key = .Enter}) do closed = true
-	if !closed do return
+	if !ui.button(c, done, "Done", .Primary, width = ui.fill()).clicked && !ui.shortcut(c, {key = .Enter}) do return
 	model.pairing_close(m)
 	m.revision += 1
 }
 
 @(private = "file")
-pairing_stage :: proc(app: ^App, c: ^ui.Context, stage: Stage) {
-	card := ui.stack_box(c, ui.id(c, "stage"), .Column, {width = ui.dip(STAGE_SIDE), height = ui.dip(STAGE_SIDE), align = .Center, justify = .Center})
-	card.paint.radii = 16
+pairing_stage :: proc(c: ^ui.Context, stage: Stage) {
+	plate := ui.stack_box(c, ui.id(c, "stage"), .Column, {width = ui.dip(STAGE_SIDE), height = ui.dip(STAGE_SIDE), align = .Center, justify = .Center})
 	{
-		ui.within(c, card)
+		ui.within(c, plate)
 		if code, showing := stage.code.?; showing {
-			card.paint.fill = draw.WHITE
-			card.paint.stroke = c.theme.colors.divider
-			card.paint.stroke_width = 1
-			card.draw_data = ui.frame_new(c, qr.Code)
-			(^qr.Code)(card.draw_data)^ = code
-			card.draw = code_draw
-			ui.box_describe(card, .Image, "Pairing QR code")
+			plate.paint = {
+				fill  = c.theme.dark ? draw.WHITE : c.theme.colors.popup,
+				radii = 12,
+			}
+			plate.draw_data = ui.frame_new(c, qr.Code)
+			(^qr.Code)(plate.draw_data)^ = code
+			plate.draw = code_draw
+			ui.box_describe(plate, .Image, "Pairing QR code")
 		} else {
-			card.paint.fill = ui.color_alpha(c.theme.colors.text, 0.05)
-			ui.box_describe(card, .Group, "Getting a QR code")
+			ui.box_describe(plate, .Group, "Getting a QR code")
 			ui.spinner(c, 24)
 		}
 	}
-	ui.column(c, 0, {width = ui.fill(), height = ui.fit(min = STAGE_WORDS), gap = 2, align = .Center})
+	if c.theme.dark do ui.spacer(c, ui.dip(STAGE_PAD))
 	if stage.paired == "" {
-		ui.label(c, SCAN_HINT, options = {align = .Center, wrap = .Word}, width = ui.fill())
-	} else {
-		ui.row(c, 0, {width = ui.fill(), gap = 6, justify = .Center, align = .Center})
-		ui.icon(c, ui.ICON_DONE, 16, .Success)
-		ui.label(c, fmt.tprintf("Paired with %s", stage.paired), .Strong, .Text, {trim = .Ellipsis})
+		ui.label(c, SCAN_HINT, .Strong, .Text, {align = .Center, wrap = .Word}, ui.fill())
+		return
 	}
-	if stage.detail != "" {
-		ui.row(c, 0, {width = ui.fill(), gap = 2, justify = .Center})
-		ui.label(c, stage.detail, .Caption, .Muted, {align = .Center, wrap = .Word})
-		tailscale_copy(app, c, stage.detail, COPY_SMALL)
-	}
-	if stage.link == "" do return
-	ui.spacer(c, ui.dip(4))
-	id := ui.id(c, "copy link")
-	copied := copy_shown(app, c, id)
-	if ui.button(c, id, copied ? "Link Copied" : "Copy Link", glyph = copied ? ui.ICON_CHECK : ui.ICON_COPY).clicked do copy_text(app, c, id, stage.link)
+	ui.row(c, 0, {width = ui.fill(), gap = 6, justify = .Center})
+	ui.icon(c, ui.ICON_DONE, 14, .Success)
+	ui.label(c, fmt.tprintf("Paired with %s", stage.paired), .Strong, .Text, {trim = .Ellipsis})
 }
 
 @(private = "file")
 stage_style :: proc(gap: f32) -> ui.Stack_Style {
-	return {width = ui.fill(), height = ui.fit(min = STAGE_SIDE + STAGE_GAP + STAGE_WORDS), align = .Center, justify = .Center, gap = gap}
+	return {width = ui.fill(), height = ui.fit(min = STAGE_SIDE + STAGE_WORDS), align = .Center, justify = .Center, gap = gap}
 }
 
 @(private = "file")
@@ -205,46 +191,53 @@ address_sheet :: proc(app: ^App, c: ^ui.Context) {
 		address_back(app)
 		return
 	}
-	field := ui.id_child(PAIR, "field")
+	field, name := ui.id_child(PAIR, "field"), ui.id_child(PAIR, "name")
 	if !s.address_open {
 		s.address_open = true
-		text.edit_init(&s.address, allocator = runtime.heap_allocator())
+		s.new_icon = nil
+		for edit in ([?]^text.Edit{&s.address, &s.new_name}) do text.edit_init(edit, allocator = runtime.heap_allocator())
 		ui.focus(c, field)
 	}
 	ui.overlay_open(c, PAIR)
-	if !ui.modal_begin(c, PAIR, "Set Up Manually", {width = ui.fill(max = 340), gap = 8, focus_id = field, sticky = true}) do return
+	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = SHEET_WIDTH), gap = DEVICE_GAP, focus_id = field, sticky = true}) do return
 	defer ui.modal_end(c)
-	if !ui.overlay_is_open(c, PAIR) {
-		model.pairing_close(m)
-		m.revision += 1
-		return
-	}
+	ui.box_describe(ui.parent_box(c).parent, .Dialog, "Enter Address")
 
 	j := &m.devices.join
 	mine := !j.opened
 	working := mine && j.phase == .Working
-	entry := ui.text_field(c, field, &s.address, {name = "Address", placeholder = "Address or pairing link", disabled = working})
+	typed := strings.trim_space(text.edit_text(&s.new_name))
+	target := strings.trim_space(text.edit_text(&s.address))
+	automatic := model.device_icon_for_name(typed != "" ? typed : target)
+	label, icon, chosen := name_box(c, name, &s.new_name, s.new_icon, automatic, "Optional", disabled = working)
+	if chosen do s.new_icon = icon
+	entry: ui.Field_Signal
+	{
+		field_box(c, "Address", field)
+		entry = ui.text_field(c, field, &s.address, {name = "Address", placeholder = "Address or pairing link", look = .Bare, disabled = working})
+	}
 	if entry.changed && mine && j.phase == .Failed {
 		model.pairing_join_dismiss(m)
 		m.revision += 1
 	}
-	ui.label(c, ADDRESS_HINT, .Caption, .Muted, {wrap = .Word}, ui.fill())
 	if mine && j.phase == .Failed {
-		ui.column(c, 0, {width = ui.fill(), pad = {0, 6, 0, 0}})
+		ui.column(c, 0, {width = ui.fill(), pad = {SETTINGS_INSET, 6, SETTINGS_INSET, 0}})
 		address_problem(c, model.SYNC_PROBLEMS[j.problem])
 	}
 
 	ui.modal_footer(c)
-	empty := strings.trim_space(text.edit_text(&s.address)) == ""
-	back := ui.button(c, ui.id(c, "back"), "Show QR Code").clicked || entry.cancelled || ui.shortcut(c, {key = .Escape})
-	ui.spacer(c, ui.fill())
-	pair := ui.button(c, ui.id(c, "pair"), "Pair", .Primary, disabled = empty, busy = working, width = BUTTON).clicked
+	back := ui.button(c, ui.id(c, "back"), "QR Code", width = ui.fill()).clicked || entry.cancelled || label.cancelled || ui.shortcut(c, {key = .Escape})
+	cancel := ui.button(c, ui.id(c, "cancel"), "Cancel", width = ui.fill()).clicked
+	pair := ui.button(c, ui.id(c, "pair"), "Pair", .Primary, disabled = target == "", busy = working, width = ui.fill()).clicked
 	switch {
+	case cancel:
+		model.pairing_close(m)
+		m.revision += 1
 	case back:
 		address_back(app)
 		ui.focus(c, ui.id_child(PAIR, "done"))
-	case (pair || entry.submitted) && !empty && !working:
-		model.pairing_join_address(m, text.edit_text(&s.address))
+	case (pair || entry.submitted || label.submitted) && target != "" && !working:
+		model.pairing_join_address(m, target, typed, s.new_icon)
 		m.revision += 1
 	}
 }
