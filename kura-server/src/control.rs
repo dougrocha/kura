@@ -188,7 +188,20 @@ pub struct Rows {
 async fn devices(State(ctx): State<Arc<Context>>) -> ApiResult<Json<Rows>> {
     let device = ctx.device.clone();
     let (paired, blocked) = blocking(move || Ok::<_, Error>((device.paired.list()?, device.blocked.list()?))).await?;
-    Ok(Json(Rows { devices: rows(&paired, &blocked, &ctx.status, ctx.link.enabled_off_thread().await) }))
+    let mut devices = rows(&paired, &blocked, &ctx.status, ctx.link.enabled_off_thread().await);
+    if devices.iter().any(|row| row.tailscale_name.is_none()) {
+        name_by_address(&mut devices, &ctx.link.status().await);
+    }
+    Ok(Json(Rows { devices }))
+}
+
+fn name_by_address(rows: &mut [Row], tailnet: &Tailnet) {
+    let Tailnet::Running { peers, .. } = tailnet else { return };
+    for row in rows.iter_mut().filter(|row| row.tailscale_name.is_none()) {
+        let Some(at) = row.address.as_deref().and_then(|address| address.parse::<SocketAddr>().ok()) else { continue };
+        let node = peers.iter().find(|node| node.ips.contains(&at.ip().to_canonical()));
+        row.tailscale_name = node.map(|node| node.dns_name.clone().unwrap_or_else(|| node.name.clone()));
+    }
 }
 
 pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, tailscale: bool) -> Vec<Row> {
@@ -480,7 +493,7 @@ fn loopback(text: &str) -> Option<(&str, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tailnet::NodeId;
+    use crate::tailnet::{Node, NodeId, UserId};
 
     fn fp(n: u8) -> Fingerprint {
         format!("{n:02x}").repeat(32).parse().unwrap()
@@ -523,6 +536,31 @@ mod tests {
             listed(false),
             [("paired".to_owned(), trust(true, false)), ("tailnet2".to_owned(), trust(false, false))]
         );
+    }
+
+    #[test]
+    fn a_phone_that_cannot_tell_its_tailscale_name_gets_it_from_the_address_it_was_paired_at() {
+        let node = |id: &str, ip: &str| Node {
+            id: NodeId(id.into()),
+            user: UserId(1),
+            name: id.into(),
+            dns_name: Some(format!("{id}.tail1234.ts.net")),
+            ips: vec![ip.parse().unwrap()],
+            tagged: false,
+            online: false,
+        };
+        let paired = |n: u8, address: &str| PairedDevice {
+            fingerprint: fp(n),
+            name: format!("device{n}"),
+            paired_at: Timestamp::UNIX_EPOCH,
+            address: Some(address.into()),
+        };
+        let devices = [paired(1, "100.64.0.7:7879"), paired(2, "192.168.0.9:7879")];
+        let mut rows = rows(&devices, &[], &SyncStatus::default(), true);
+        let (me, peers) = (node("pc", "100.64.0.1"), vec![node("phone", "100.64.0.7")]);
+        name_by_address(&mut rows, &Tailnet::Running { me, login: "me@example.com".into(), peers });
+        let names: Vec<_> = rows.iter().map(|row| row.tailscale_name.as_deref()).collect();
+        assert_eq!(names, [Some("phone.tail1234.ts.net"), None]);
     }
 
     #[tokio::test]
