@@ -117,6 +117,19 @@ final class AppTests: KuraTestCase {
             eventually("the keyboard goes away") { !keyboard.exists }
             eventually("the search bar returns to the bottom") { search.frame.minY > app.frame.height * 0.85 }
         }
+        step("Every image keeps its own shape, two side by side with even gaps") {
+            for (name, shape) in ["Galaxy brain": 800.0 / 500, "Distracted boyfriend": 500.0 / 700, "Doge": 600.0 / 800] {
+                let frame = images[name].frame
+                XCTAssertEqual(frame.width / frame.height, shape, accuracy: 0.02, "\(name) is cropped")
+            }
+            let newestFirst = ["Dancing banana", "Cat typing", "Surprised pikachu", "Success kid", "Stonks", "Monkey puppet"].map { images[$0].frame.minY }
+            XCTAssertEqual(newestFirst, newestFirst.sorted(), "an image is above a newer one")
+            let columns = Dictionary(grouping: images.allElementsBoundByIndex.map(\.frame).sorted { $0.minY < $1.minY }, by: \.minX)
+            XCTAssertEqual(columns.count, 2)
+            for column in columns.values {
+                for (above, below) in zip(column, column.dropFirst()) { XCTAssertEqual(below.minY - above.maxY, 8, accuracy: 0.5) }
+            }
+        }
         step("The images fill the screen after every turn") {
             for turn in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
                 XCUIDevice.shared.orientation = turn

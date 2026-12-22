@@ -48,6 +48,7 @@ final class LibraryModel {
     private(set) var isRefreshing = false
     private(set) var thumbnailFolder: URL?
     private(set) var facts: [String: ImageFacts] = [:]
+    private(set) var unreadable: Set<String> = []
     @ObservationIgnored private var learning: Task<Void, Never>?
     private(set) var hasLibrary = false
     private(set) var lastCopy: CopyStamp?
@@ -531,16 +532,29 @@ final class LibraryModel {
         return found
     }
 
+    func shape(of image: KuraImage) -> CGFloat? {
+        if let size = facts[image.hash]?.size { return size.width / max(size.height, 1) }
+        return unreadable.contains(image.hash) ? 1 : nil
+    }
+
     private func learnFacts() {
         learning?.cancel()
         let missing = images.filter { facts[$0.hash] == nil }
         guard !missing.isEmpty, let client else { return }
         learning = Task { [weak self] in
-            for image in missing {
-                guard !Task.isCancelled else { return }
-                guard let data = try? await client.file(image) else { continue }
-                let found = await Task.detached(priority: .utility) { ImageFacts.read(data) }.value
-                self?.facts[image.hash] = found
+            for start in stride(from: 0, to: missing.count, by: 8) {
+                let found = await withTaskGroup(of: (String, ImageFacts?).self) { group in
+                    for image in missing[start..<min(start + 8, missing.count)] {
+                        group.addTask { (image.hash, (try? await client.file(image)).flatMap(ImageFacts.read)) }
+                    }
+                    var found: [(hash: String, facts: ImageFacts?)] = []
+                    for await one in group { found.append(one) }
+                    return found
+                }
+                guard let self, !Task.isCancelled else { return }
+                for (hash, facts) in found {
+                    if let facts { self.facts[hash] = facts } else { unreadable.insert(hash) }
+                }
             }
             self?.saveSnapshot()
         }
