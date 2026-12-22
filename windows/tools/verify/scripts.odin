@@ -84,6 +84,11 @@ run_script :: proc(r: ^Report, b: ^Bench, c: ^Case, name, binary: string) -> boo
 	slow := false
 	if code != 0 {
 		text, _ := os.read_entire_file_from_path(log, context.temp_allocator)
+		if crash := crash_record(string(text)); crash != "" {
+			fail(r, "%s: the app crashed; %s says", name, log)
+			print_lines(crash)
+			return false
+		}
 		slow = log_is_only_slow(string(text))
 		if slow && b.screens do return true
 		if slow do r.slow += 1
@@ -139,8 +144,17 @@ run_app :: proc(app: string, args: []string, extra_env: []string, log_path: stri
 print_tail :: proc(path: string) {
 	data, err := os.read_entire_file_from_path(path, context.temp_allocator)
 	if err != nil || len(data) == 0 do return
-	tail := string(data[max(0, len(data) - LOG_TAIL):])
-	for line in strings.split_lines_iterator(&tail) do note("| %s", line)
+	print_lines(string(data[max(0, len(data) - LOG_TAIL):]))
+}
+
+print_lines :: proc(text: string) {
+	rest := text
+	for line in strings.split_lines_iterator(&rest) do note("| %s", line)
+}
+
+crash_record :: proc(text: string) -> string {
+	at := strings.index(text, sys.CRASH_MARK)
+	return at < 0 ? "" : text[at:]
 }
 
 parse_stats :: proc(data: []u8) -> (stats: Stats, missing: string) {

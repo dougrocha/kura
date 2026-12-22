@@ -239,10 +239,11 @@ run :: proc(c: ^Client, r: ^Request) {
 	msg, err, ok := perform(c, r, arena)
 	if ok && r.reply == .Pairing {
 		deliver(c, msg, arena)
+		arena = reply_arena(c)
+		context.allocator = virtual.arena_allocator(arena)
 		sync.atomic_sub(&c.pending, 1)
 		_, _, _ = read_body(&r.exchange, r.target, context.temp_allocator, within = max(time.Duration))
 		sync.atomic_add(&c.pending, 1)
-		arena = reply_arena(c)
 		err, ok = HUNG_UP, false
 	}
 	cancelled := finish(c, r)
