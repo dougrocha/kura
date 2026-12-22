@@ -123,6 +123,10 @@ struct KuraPane: View {
 
             if library.configError != nil { ProblemView(problem: .settings, compact: true) }
 
+            BoxSection(title: "Quick Pick") {
+                PasteForMeRows()
+            }
+
             BoxSection(title: "Server") {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     BoxLine(title: "Kura Server", subtitle: running(now: context.date)) {

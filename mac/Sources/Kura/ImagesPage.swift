@@ -58,15 +58,18 @@ final class ImagesPage: LauncherPage {
     }
 
     func actions(for item: LauncherItem) -> [LauncherAction] {
-        guard let image = library.image(hash: item.id) else { return [] }
-        return [
-            LauncherAction(title: "Paste", systemImage: "doc.on.clipboard") {
-                try await self.copy(image)
-                return .close(then: { Paster.paste() })
-            },
+        library.image(hash: item.id).map { actions(on: $0, pasting: PasteForMe.ready) } ?? []
+    }
+
+    func actions(on image: KuraImage, pasting: Bool) -> [LauncherAction] {
+        let paste = LauncherAction(title: "Paste", systemImage: "doc.on.clipboard") {
+            try await self.copy(image)
+            return .close(then: { Paster.paste() })
+        }
+        return (pasting ? [paste] : []) + [
             LauncherAction(title: "Copy", systemImage: "doc.on.doc", shortcut: Self.copyShortcut) {
                 try await self.copy(image)
-                return .close()
+                return .close(then: { CopiedPanel.show("Copied \(image.name)") })
             },
             LauncherAction(title: "Show in Kura", systemImage: "macwindow", shortcut: Self.showShortcut) {
                 self.library.searchText = ""

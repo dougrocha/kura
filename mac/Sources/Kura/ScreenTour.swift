@@ -9,7 +9,7 @@ enum ScreenTour {
     static let showManual = Notification.Name("KuraScreenTourShowManual")
     static let closeSheets = Notification.Name("KuraScreenTourCloseSheets")
 
-    static func run(library: LibraryModel, launcher: LauncherPanel) async {
+    static func run(library: LibraryModel, launcher: LauncherPanel, updater: Updater) async {
         while library.client == nil || library.visibleImages.isEmpty || library.config == nil {
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -45,6 +45,12 @@ enum ScreenTour {
                 await shot(main, "mac-main-min-sidebar-\(edge)-\(name)")
             }
             resize(main, 960, 620)
+
+            for (what, phase) in pills {
+                updater.stage(phase)
+                await shot(main, "mac-update-\(what)-\(name)")
+            }
+            updater.stage(.current)
 
             guard let settings = await openSettings(besides: main) else { return finish("Settings didn't open") }
             for pane in SettingsView.Pane.allCases {
@@ -85,6 +91,10 @@ enum ScreenTour {
         }
         finish(nil)
     }
+
+    private static let pills: [(String, Updater.Phase)] = [
+        ("downloading", .downloading), ("ready", .ready), ("offline", .failed(UpdateProblem.offline.text)),
+    ]
 
     private static func resize(_ window: NSWindow, _ width: CGFloat, _ height: CGFloat) {
         window.setContentSize(NSSize(width: width, height: height))

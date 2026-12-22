@@ -12,7 +12,7 @@ enum Paster {
     }
 
     static func paste(after delay: Duration = .milliseconds(80)) {
-        guard canPaste else { return askForPermission() }
+        guard canPaste else { return }
         Task {
             try? await Task.sleep(for: delay)
             let source = CGEventSource(stateID: .combinedSessionState)

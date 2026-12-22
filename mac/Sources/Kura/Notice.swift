@@ -43,7 +43,7 @@ struct SearchFallbackLine: View {
     }
 }
 
-private struct NoticeBar: View {
+struct NoticeBar: View {
     #if os(macOS)
     private static let inside = EdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 18)
     private static let around: CGFloat = 16

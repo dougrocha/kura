@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updater.start()
         }
         registerQuickPick()
-        if ScreenTour.enabled { Task { [library, launcher] in await ScreenTour.run(library: library, launcher: launcher) } }
+        if ScreenTour.enabled { Task { [library, launcher, updater] in await ScreenTour.run(library: library, launcher: launcher, updater: updater) } }
         keybindings.onChange = { [weak self] command in
             if command == .quickPick { self?.registerQuickPick() }
         }
