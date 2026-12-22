@@ -12,9 +12,15 @@ extension LaunchConfiguration {
 
 @main
 struct KuraPhoneApp: App {
-    @State private var library = LibraryModel()
+    @State private var library: LibraryModel
     @Environment(\.scenePhase) private var phase
     @AppStorage(Appearance.key, store: ShareInbox.defaults) private var appearance = Appearance.system
+
+    init() {
+        let library = LibraryModel()
+        _library = State(initialValue: library)
+        BackgroundSync.register(library)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -30,6 +36,8 @@ struct KuraPhoneApp: App {
                             await library.importShared()
                             await library.refresh()
                         }
+                    } else if now == .background {
+                        BackgroundSync.leave(library)
                     }
                 }
         }

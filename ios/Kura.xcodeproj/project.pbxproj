@@ -22,6 +22,7 @@
 		EF3AF973CF5F461AA62A5512 /* CodeTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5AC784926095CC442649D5 /* CodeTiles.swift */; };
 		57884EC12CE350CDB7F179B9 /* ShareInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1010F83D3DA1A01D7134A40F /* ShareInbox.swift */; };
 		C03915D2F4E80BC371D4C609 /* InboxImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F699773323D970512FEDD33 /* InboxImport.swift */; };
+		000BA45A5E14892A992B4AE6 /* BackgroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 925E2363CCAFB4B59E4BAE42 /* BackgroundSync.swift */; };
 		0754CD1A6AACC4DB96CB9562 /* KuraClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0707B3B970F9427DEB694C06 /* KuraClient.swift */; };
 		5D112224EBC7DC66928F6098 /* NewImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C919FEEB99201F431CF40FDD /* NewImage.swift */; };
 		DF26A73E6781C3409AE8B10D /* VideoGIF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CB6C97364C8BA9CC962005C /* VideoGIF.swift */; };
@@ -100,6 +101,7 @@
 		7D5AC784926095CC442649D5 /* CodeTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeTiles.swift; sourceTree = "<group>"; };
 		1010F83D3DA1A01D7134A40F /* ShareInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareInbox.swift; sourceTree = "<group>"; };
 		6F699773323D970512FEDD33 /* InboxImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxImport.swift; sourceTree = "<group>"; };
+		925E2363CCAFB4B59E4BAE42 /* BackgroundSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSync.swift; sourceTree = "<group>"; };
 		0707B3B970F9427DEB694C06 /* KuraClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KuraClient.swift; sourceTree = "<group>"; };
 		C919FEEB99201F431CF40FDD /* NewImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewImage.swift; sourceTree = "<group>"; };
 		6CB6C97364C8BA9CC962005C /* VideoGIF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoGIF.swift; sourceTree = "<group>"; };
@@ -194,6 +196,7 @@
 				7D5AC784926095CC442649D5,
 				1010F83D3DA1A01D7134A40F,
 				6F699773323D970512FEDD33,
+				925E2363CCAFB4B59E4BAE42,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -414,6 +417,7 @@
 				EF3AF973CF5F461AA62A5512,
 				57884EC12CE350CDB7F179B9,
 				C03915D2F4E80BC371D4C609,
+				000BA45A5E14892A992B4AE6,
 				0754CD1A6AACC4DB96CB9562,
 				5D112224EBC7DC66928F6098,
 				DF26A73E6781C3409AE8B10D,

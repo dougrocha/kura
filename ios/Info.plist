@@ -25,6 +25,16 @@
     </dict>
     <key>KuraAppGroup</key>
     <string>$(KURA_APP_GROUP)</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>fetch</string>
+        <string>processing</string>
+    </array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>$(PRODUCT_BUNDLE_IDENTIFIER).refresh</string>
+        <string>$(PRODUCT_BUNDLE_IDENTIFIER).catchup</string>
+    </array>
     <key>LSApplicationQueriesSchemes</key>
     <array>
         <string>tailscale</string>

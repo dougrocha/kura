@@ -510,6 +510,24 @@ async fn an_edit_reaches_a_paired_device_at_once_when_neither_would_pull_for_an_
 }
 
 #[tokio::test]
+async fn syncing_now_also_hands_over_an_edit_made_before_the_app_was_opened() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hour = Duration::from_secs(3600);
+    let (paths, _) = Node::open(&tmp.path().join("phone"));
+    let before = Library::open_with(paths, quick()).await.unwrap();
+    let _ = before.add(Source::bytes(png(1), None), ImageName::parse("cat").unwrap(), &[], None).await.unwrap();
+    let (phone, phone_sync) = start_syncing(&tmp.path().join("phone"), hour).await;
+    let (server, mut server_sync) = start_syncing(&tmp.path().join("server"), hour).await;
+    server_sync.status().sync_now().await.unwrap();
+    pair_both_ways(&phone_sync, &server_sync);
+
+    phone_sync.status().sync_now().await.unwrap();
+
+    assert_eq!(next_synced(&mut server_sync).await, (1, 1));
+    assert_eq!(names(&server).await, names(&phone).await);
+}
+
+#[tokio::test]
 async fn an_edit_made_by_another_process_on_the_same_library_pokes_too() {
     let tmp = tempfile::tempdir().unwrap();
     let hour = Duration::from_secs(3600);

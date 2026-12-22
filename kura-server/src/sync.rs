@@ -838,6 +838,8 @@ fn spawn_sync_loop(library: Library, ctx: Arc<Context>, every: Duration) -> Abor
             };
             if asked {
                 ctx.status.asked_round_started();
+                let ctx = ctx.clone();
+                tokio::spawn(async move { poke_peers(&ctx).await });
             }
             round(&library, &ctx, asked).await;
             if asked {

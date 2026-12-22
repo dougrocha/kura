@@ -32,4 +32,6 @@ you already reaches the phone's Kura and trusts it. The phone has to trust it on
 Settings › Pair › Set Up Manually, enter the machine's Tailscale name or address. Without
 Tailscale, run `kura sync pair` there and scan the QR code it prints.
 
-The phone syncs while Kura is open.
+The phone syncs while Kura is open, and for about 30 seconds after you leave it. After that iOS
+wakes Kura for a sync now and then, at times it picks, mostly while the phone charges. It stops
+doing that when you swipe Kura away in the app switcher, until you open it again.
