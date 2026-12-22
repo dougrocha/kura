@@ -17,7 +17,7 @@ import desk "../probe_app"
 import again "../probe_relaunch"
 import reg "../probe_tray"
 
-RELAUNCH_BUTTON :: [2]i32{566, 20}
+RELAUNCH_BUTTON :: [2]i32{602, 20}
 
 WATCHDOG :: 60 * time.Second
 

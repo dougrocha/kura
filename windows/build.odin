@@ -9,7 +9,6 @@ import "core:thread"
 import win "core:sys/windows"
 import "core:time"
 import "src/setup"
-import "src/updates"
 import "tools/pe"
 
 ROOT :: #directory
@@ -77,7 +76,6 @@ Config :: struct {
 	probe:   string,
 	rest:    []string,
 	build:   int,
-	commit:  string,
 	version: string,
 	place:   [dynamic]string,
 }
@@ -91,9 +89,8 @@ usage :: proc() {
 	fmt.eprintln("  verify [-- args] build, then run tools/verify against the real server")
 	fmt.eprintln("  check            test, then verify: the everyday check")
 	fmt.eprintln("  release          optimized app, server and uninstaller in build/release")
-	fmt.eprintln("  package          release, then pack it as build/Kura-Setup.exe, which installs it on any PC")
-	fmt.eprintln("                   with -build:<number> -commit:<hash>, name it after the build and write")
-	fmt.eprintln("                   the " + updates.MANIFEST + " that tells installed copies about it")
+	fmt.eprintln("  package          release, then pack it as build/" + setup.SETUP_EXE + ", which installs it on any PC")
+	fmt.eprintln("                   with -build:<number>, it keeps itself up to date from GitHub")
 	fmt.eprintln("  install          package, then install it for this user")
 	fmt.eprintln("  uninstall        remove the installed app; images and settings stay")
 	fmt.eprintln("                   install and uninstall take -folder:<path> -start-menu:<path> -registry:<key under HKCU>")
@@ -160,8 +157,6 @@ parse :: proc(args: []string) -> (cfg: Config, ok: bool) {
 			append(&cfg.place, "--registry", strings.trim_prefix(arg, "-registry:"))
 		case strings.has_prefix(arg, "-build:"):
 			cfg.build = strconv.parse_int(strings.trim_prefix(arg, "-build:"), 10) or_return
-		case strings.has_prefix(arg, "-commit:"):
-			cfg.commit = strings.trim_prefix(arg, "-commit:")
 		case arg == "-console":
 			cfg.console = true
 		case:
@@ -170,7 +165,7 @@ parse :: proc(args: []string) -> (cfg: Config, ok: bool) {
 		}
 	}
 	cfg.version = workspace_version()
-	if cfg.build > 0 do cfg.version = fmt.tprintf("%s.%d", cfg.version, cfg.build)
+	if cfg.build > 0 do cfg.version = fmt.tprintf("%s.%d", cfg.version[:strings.last_index_byte(cfg.version, '.')], cfg.build)
 	return cfg, true
 }
 
@@ -443,7 +438,7 @@ check_release :: proc(exe: string, windowed: bool) -> bool {
 }
 
 setup_path :: proc(cfg: Config) -> string {
-	return path(root(), "build", cfg.build > 0 ? updates.setup_name(cfg.build) : setup.SETUP_EXE)
+	return path(root(), "build", setup.SETUP_EXE)
 }
 
 package_release :: proc(cfg: Config) -> bool {
@@ -457,9 +452,7 @@ package_release :: proc(cfg: Config) -> bool {
 	data, err := os.read_entire_file(exe, context.temp_allocator)
 	if err != nil do return false
 	fmt.printfln("packed %s, %d bytes", absolute(exe), len(data))
-	if cfg.build == 0 do return true
-	manifest := updates.manifest_write(updates.manifest_of(cfg.build, cfg.commit, data)) or_return
-	return os.write_entire_file(path(root(), "build", updates.MANIFEST), manifest) == nil
+	return true
 }
 
 Net :: enum {

@@ -94,7 +94,7 @@ uninstall:
 release:
     cd windows && odin run build.odin -file -- release
 
-# Build windows/build/Kura-Setup.exe, which installs that release on any PC
+# Build windows/build/kura-windows-x86_64.exe, which installs that release on any PC
 [windows]
 package:
     cd windows && odin run build.odin -file -- package
@@ -141,7 +141,7 @@ lint:
 check *args:
     ./check.sh {{args}}
 
-# Put the Windows preview on GitHub. Without the build number it only says what it would do
+# Put a new version of the Windows app on GitHub. Without the build number it only says what it would do
 [windows]
 publish-preview build="":
     windows/publish-preview.sh {{build}}

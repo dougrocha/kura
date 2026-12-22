@@ -11,7 +11,7 @@ APP_EXE :: "kuraapp.exe"
 
 SERVER_EXE :: "kura.exe"
 
-SETUP_EXE :: "Kura-Setup.exe"
+SETUP_EXE :: "kura-windows-x86_64.exe"
 
 UNINSTALL_EXE :: "uninstall.exe"
 

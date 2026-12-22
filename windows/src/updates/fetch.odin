@@ -1,6 +1,8 @@
 #+build windows
 package updates
 
+import "core:crypto/hash"
+import "core:encoding/hex"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -33,17 +35,21 @@ ANSWER_MS :: 60_000
 OK :: 200
 
 Feed :: struct {
-	host:   string,
-	port:   u16,
-	secure: bool,
-	folder: string,
+	port:       u16,
+	secure:     bool,
+	asks:       string,
+	latest:     string,
+	downloads:  string,
+	folder:     string,
 }
 
-PREVIEW :: Feed {
-	host   = "github.com",
-	port   = 443,
-	secure = true,
-	folder = "/dougrocha/kura/releases/download/preview/",
+GITHUB :: Feed {
+	port      = 443,
+	secure    = true,
+	asks      = "api.github.com",
+	latest    = "/repos/dougrocha/kura/releases/latest",
+	downloads = "github.com",
+	folder    = "/dougrocha/kura/releases/download/",
 }
 
 Source :: struct {
@@ -59,10 +65,10 @@ Fetch :: struct {
 	stopping: bool,
 }
 
-preview_for :: proc(build: int, exe: string) -> Source {
+source_for :: proc(build: int, exe: string) -> Source {
 	place, found := setup.place_default()
 	if build <= 0 || !found || !strings.equal_fold(exe, setup.join(place.folder, setup.APP_EXE)) do return {}
-	return {build, PREVIEW, place}
+	return {build, GITHUB, place}
 }
 
 fetch_stop :: proc(f: ^Fetch) {
@@ -77,18 +83,18 @@ fetch :: proc(f: ^Fetch) -> (reached: bool, problem: string) {
 	defer sys.winhttp_close(session)
 	text: [dynamic]u8
 	defer delete(text)
-	if problem = get(f, session, MANIFEST, MANIFEST_MOST, &text); problem != "" do return
-	manifest, readable := manifest_read(text[:])
+	if problem = get(f, session, f.source.feed.asks, f.source.feed.latest, RELEASE_MOST, &text); problem != "" do return
+	release, readable := release_read(text[:])
 	if !readable do return false, UNREADABLE
-	if manifest.build <= f.source.build do return true, ""
+	if release.build <= f.source.build do return true, ""
 
 	folder, err := os.make_directory_temp("", "kura-update-*", context.temp_allocator)
 	if err != nil do return true, UNWRITABLE
 	defer os.remove(folder)
-	path := setup.join(folder, manifest.file)
+	path := setup.join(folder, setup.SETUP_EXE)
 	defer os.remove(path)
-	if problem = save(f, session, manifest, path); problem != "" do return true, problem
-	return true, install_checked(manifest, path, f.source.place)
+	if problem = save(f, session, release, path); problem != "" do return true, problem
+	return true, install_checked(release, path, f.source.place)
 }
 
 @(private = "file")
@@ -98,14 +104,13 @@ Sink :: union {
 }
 
 @(private = "file")
-get :: proc(f: ^Fetch, session: sys.winhttp_HINTERNET, name: string, most: int, sink: Sink) -> (problem: string) {
+get :: proc(f: ^Fetch, session: sys.winhttp_HINTERNET, host, path: string, most: int, sink: Sink) -> (problem: string) {
 	feed := f.source.feed
-	connect := sys.winhttp_connect(session, feed.host, feed.port)
+	connect := sys.winhttp_connect(session, host, feed.port)
 	if connect == nil do return OFFLINE
 	defer sys.winhttp_close(connect)
 	r := request_begin(f)
 	defer request_end(f, r)
-	path := strings.concatenate({feed.folder, name}, context.temp_allocator)
 	sent := sys.winhttp_open_request(r, connect, "GET", path, feed.secure) && sys.winhttp_set_timeouts(r, CONNECT_MS, ANSWER_MS, ANSWER_MS)
 	sent &&= sys.winhttp_keep_redirects_secure(r) && sys.winhttp_send(r) && sys.winhttp_receive(r)
 	if !sent do return r.error == sys.WINHTTP_ERROR_SECURE_FAILURE ? NOT_SECURE : OFFLINE
@@ -145,34 +150,37 @@ request_end :: proc(f: ^Fetch, r: ^sys.winhttp_Request) {
 }
 
 @(private = "file")
-save :: proc(f: ^Fetch, session: sys.winhttp_HINTERNET, manifest: Manifest, path: string) -> (problem: string) {
+save :: proc(f: ^Fetch, session: sys.winhttp_HINTERNET, release: Release, path: string) -> (problem: string) {
 	name := win.utf8_to_wstring(path, context.temp_allocator)
 	file := win.CreateFileW(name, win.GENERIC_WRITE, 0, nil, win.CREATE_NEW, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if file == win.INVALID_HANDLE_VALUE do return UNWRITABLE
 	defer win.CloseHandle(file)
-	return get(f, session, manifest.file, manifest.size, file)
+	feed := f.source.feed
+	from := strings.concatenate({feed.folder, release.tag, "/", setup.SETUP_EXE}, context.temp_allocator)
+	return get(f, session, feed.downloads, from, release.size, file)
 }
 
 @(private = "file")
-install_checked :: proc(manifest: Manifest, path: string, place: setup.Place) -> (problem: string) {
+install_checked :: proc(release: Release, path: string, place: setup.Place) -> (problem: string) {
 	name := win.utf8_to_wstring(path, context.temp_allocator)
 	held := win.CreateFileW(name, win.GENERIC_READ, win.FILE_SHARE_READ, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if held == win.INVALID_HANDLE_VALUE do return DAMAGED
 	defer win.CloseHandle(held)
-	if !matches(manifest, held) do return DAMAGED
+	if !matches(release, held) do return DAMAGED
 	exe := real_path(held)
 	return exe != "" && setup.run_quietly(exe, place) ? "" : NOT_INSTALLED
 }
 
 @(private = "file")
-matches :: proc(manifest: Manifest, held: win.HANDLE) -> bool {
+matches :: proc(release: Release, held: win.HANDLE) -> bool {
 	size: win.LARGE_INTEGER
-	if !win.GetFileSizeEx(held, &size) || int(size) != manifest.size do return false
-	data := make([]u8, manifest.size)
+	if !win.GetFileSizeEx(held, &size) || int(size) != release.size do return false
+	data := make([]u8, release.size)
 	defer delete(data)
 	read: win.DWORD
 	if !win.ReadFile(held, raw_data(data), u32(len(data)), &read, nil) || int(read) != len(data) do return false
-	return manifest_of(manifest.build, manifest.commit, data) == manifest
+	digest := hash.hash_bytes(.SHA256, data, context.temp_allocator)
+	return string(hex.encode(digest, context.temp_allocator)) == release.sha256
 }
 
 @(private = "file")

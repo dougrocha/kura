@@ -12,8 +12,8 @@ BUILD :: 7
 NOT_A_PROGRAM :: "only the bytes of an update"
 
 @(private = "file")
-fetched :: proc(t: ^testing.T, shop: ^Shop, manifest: updates.Manifest) -> (reached: bool, problem: string) {
-	feed, opened := shop_open(shop, manifest, transmute([]u8)string(NOT_A_PROGRAM))
+fetched :: proc(t: ^testing.T, shop: ^Shop, latest: string) -> (reached: bool, problem: string) {
+	feed, opened := shop_open(shop, latest, transmute([]u8)string(NOT_A_PROGRAM))
 	if !testing.expect(t, opened) do return
 	defer shop_close(shop)
 	f := updates.Fetch {
@@ -23,15 +23,15 @@ fetched :: proc(t: ^testing.T, shop: ^Shop, manifest: updates.Manifest) -> (reac
 }
 
 @(private = "file")
-manifest_for :: proc(build: int, setup := NOT_A_PROGRAM) -> updates.Manifest {
-	return updates.manifest_of(build, "abc123", transmute([]u8)setup)
+offer :: proc(build: int, setup := NOT_A_PROGRAM) -> string {
+	return latest_text(release_of(build, transmute([]u8)setup))
 }
 
 @(test)
 the_same_or_an_older_build_is_left_alone :: proc(t: ^testing.T) {
 	for build in ([?]int{BUILD, BUILD - 1, 1}) {
 		shop: Shop
-		reached, problem := fetched(t, &shop, manifest_for(build))
+		reached, problem := fetched(t, &shop, offer(build))
 		testing.expect(t, reached)
 		testing.expect_value(t, problem, "")
 		testing.expect_value(t, shop.asked, 1)
@@ -39,15 +39,15 @@ the_same_or_an_older_build_is_left_alone :: proc(t: ^testing.T) {
 }
 
 @(test)
-only_the_file_the_manifest_describes_is_run :: proc(t: ^testing.T) {
+only_the_file_the_release_describes_is_run :: proc(t: ^testing.T) {
 	shop: Shop
-	_, problem := fetched(t, &shop, manifest_for(BUILD + 1))
+	_, problem := fetched(t, &shop, offer(BUILD + 1))
 	testing.expect_value(t, problem, updates.NOT_INSTALLED)
 	testing.expect_value(t, shop.asked, 2)
 
 	for other in ([?]string{"only the bytes of an UPDATE", "only the bytes", NOT_A_PROGRAM + " and more"}) {
 		shop = {}
-		_, problem = fetched(t, &shop, manifest_for(BUILD + 1, other))
+		_, problem = fetched(t, &shop, offer(BUILD + 1, other))
 		testing.expectf(t, problem == updates.DAMAGED, "%q: %s", other, problem)
 	}
 }
@@ -55,7 +55,7 @@ only_the_file_the_manifest_describes_is_run :: proc(t: ^testing.T) {
 @(test)
 a_download_that_stops_partway_is_not_run :: proc(t: ^testing.T) {
 	shop: Shop
-	feed, opened := shop_open(&shop, manifest_for(BUILD + 1), transmute([]u8)string(NOT_A_PROGRAM))
+	feed, opened := shop_open(&shop, offer(BUILD + 1), transmute([]u8)string(NOT_A_PROGRAM))
 	if !testing.expect(t, opened) do return
 	defer shop_close(&shop)
 	sync.atomic_store(&shop.promised, len(NOT_A_PROGRAM) + 100)
@@ -68,30 +68,38 @@ a_download_that_stops_partway_is_not_run :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_manifest_that_names_another_file_is_refused :: proc(t: ^testing.T) {
-	odd := manifest_for(BUILD + 1)
-	odd.file = "..\\Kura-Setup-8.exe"
-	huge := manifest_for(BUILD + 1)
+a_release_that_makes_no_sense_is_refused :: proc(t: ^testing.T) {
+	good := release_of(BUILD + 1, transmute([]u8)string(NOT_A_PROGRAM))
+	odd, huge, bare := good, good, good
+	odd.tag = "v0.1.8/../x"
 	huge.size = updates.SETUP_MOST + 1
-	bare := manifest_for(BUILD + 1)
 	bare.sha256 = ""
-	for manifest in ([?]updates.Manifest{odd, huge, bare, {}}) {
+	for latest in ([?]string{latest_text(odd), latest_text(huge), latest_text(bare), "{}", "<html>"}) {
 		shop: Shop
-		reached, problem := fetched(t, &shop, manifest)
+		reached, problem := fetched(t, &shop, latest)
 		testing.expect(t, !reached)
 		testing.expect_value(t, problem, updates.UNREADABLE)
 	}
 }
 
 @(test)
+a_release_without_a_windows_app_changes_nothing :: proc(t: ^testing.T) {
+	shop: Shop
+	reached, problem := fetched(t, &shop, latest_text(release_of(BUILD + 1, nil), "Kura-Other.zip"))
+	testing.expect(t, reached)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, shop.asked, 1)
+}
+
+@(test)
 no_answer_and_a_missing_release_are_told_apart :: proc(t: ^testing.T) {
 	shop: Shop
-	feed, opened := shop_open(&shop, manifest_for(BUILD), nil)
+	feed, opened := shop_open(&shop, offer(BUILD), nil)
 	if !testing.expect(t, opened) do return
 	f := updates.Fetch {
 		source = {build = BUILD, feed = feed},
 	}
-	f.source.feed.folder = "/elsewhere/"
+	f.source.feed.latest = "/elsewhere"
 	reached, problem := updates.fetch(&f)
 	testing.expect(t, !reached)
 	testing.expect_value(t, problem, updates.UNAVAILABLE)
@@ -105,9 +113,9 @@ no_answer_and_a_missing_release_are_told_apart :: proc(t: ^testing.T) {
 only_an_installed_release_build_goes_online_and_only_to_github :: proc(t: ^testing.T) {
 	place, _ := setup.place_default()
 	installed := setup.join(place.folder, setup.APP_EXE)
-	testing.expect_value(t, updates.preview_for(0, installed), updates.Source{})
-	testing.expect_value(t, updates.preview_for(BUILD, `C:\elsewhere\kuraapp.exe`), updates.Source{})
-	source := updates.preview_for(BUILD, installed)
+	testing.expect_value(t, updates.source_for(0, installed), updates.Source{})
+	testing.expect_value(t, updates.source_for(BUILD, `C:\elsewhere\kuraapp.exe`), updates.Source{})
+	source := updates.source_for(BUILD, installed)
 	testing.expect_value(t, source.build, BUILD)
-	testing.expect(t, source.feed.secure && source.feed.host == "github.com")
+	testing.expect(t, source.feed.secure && source.feed.asks == "api.github.com" && source.feed.downloads == "github.com")
 }

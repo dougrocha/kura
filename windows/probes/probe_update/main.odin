@@ -47,7 +47,7 @@ host_main :: proc(given: string) -> int {
 	host.options.windowed = true
 	host.options.updates = {
 		build = OLD_BUILD,
-		feed = {host = "127.0.0.1", port = u16(port), folder = "/preview/"},
+		feed = shop.feed_at(u16(port)),
 		place = {strings.clone(place.folder), strings.clone(place.start_menu), strings.clone(place.registry)},
 	}
 	return app.start(host)
@@ -61,7 +61,7 @@ update_run :: proc(b: ^installs.Bed, release: string) {
 
 	download, err := os.read_entire_file(verify.join(new, setup.SETUP_EXE), context.allocator)
 	server: shop.Shop
-	feed, opened := shop.shop_open(&server, updates.manifest_of(NEW_BUILD, "abc123", download, context.allocator), download)
+	feed, opened := shop.shop_open(&server, shop.latest_text(shop.release_of(NEW_BUILD, download), allocator = context.allocator), download)
 	if !verify.expect(r, err == nil && opened, "build %d is offered on 127.0.0.1:%d", NEW_BUILD, feed.port) do return
 	defer shop.shop_close(&server)
 

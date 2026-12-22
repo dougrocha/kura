@@ -1,24 +1,39 @@
 package updates_tests
 
+import "core:crypto/hash"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
 import win "core:sys/windows"
 import "core:thread"
 import updates ".."
+import "../../setup"
 
 Shop :: struct {
 	socket:   win.SOCKET,
 	thread:   ^thread.Thread,
-	manifest: []u8,
+	latest:   string,
 	setup:    []u8,
 	promised: int,
 	asked:    int,
 	closing:  bool,
 }
 
-shop_open :: proc(shop: ^Shop, manifest: updates.Manifest, setup: []u8) -> (feed: updates.Feed, ok: bool) {
-	shop.manifest, shop.setup, shop.promised = updates.manifest_write(manifest) or_return, setup, len(setup)
+release_of :: proc(build: int, setup: []u8, allocator := context.temp_allocator) -> updates.Release {
+	digest := hash.hash_bytes(.SHA256, setup, context.temp_allocator)
+	return {build = build, tag = fmt.aprintf("v0.1.%d", build, allocator = allocator), size = len(setup), sha256 = string(hex.encode(digest, allocator))}
+}
+
+latest_text :: proc(r: updates.Release, file := setup.SETUP_EXE, allocator := context.temp_allocator) -> string {
+	return fmt.aprintf(
+		`{{"tag_name":"%s","author":{{"id":1}},"draft":false,"assets":[{{"name":"kura-macos-arm64.dmg","size":5,"digest":null}},{{"name":"%s","size":%d,"digest":"sha256:%s","uploader":{{"id":1}}}}],"body":null}}`,
+		r.tag, file, r.size, r.sha256, allocator = allocator,
+	)
+}
+
+shop_open :: proc(shop: ^Shop, latest: string, setup: []u8) -> (feed: updates.Feed, ok: bool) {
+	shop.latest, shop.setup, shop.promised = latest, setup, len(setup)
 	info: win.WSADATA
 	if win.WSAStartup(0x0202, &info) != 0 do return
 	shop.socket = win.socket(win.AF_INET, win.SOCK_STREAM, win.IPPROTO_TCP)
@@ -29,7 +44,11 @@ shop_open :: proc(shop: ^Shop, manifest: updates.Manifest, setup: []u8) -> (feed
 	size := win.c_int(size_of(win.sockaddr_in))
 	if win.bind(shop.socket, &at, size) != 0 || win.listen(shop.socket, 16) != 0 || win.getsockname(shop.socket, &at, &size) != 0 do return
 	shop.thread = thread.create_and_start_with_poly_data(shop, shop_serve)
-	return {host = "127.0.0.1", port = u16(loopback.sin_port), folder = "/preview/"}, true
+	return feed_at(u16(loopback.sin_port)), true
+}
+
+feed_at :: proc(port: u16) -> updates.Feed {
+	return {port = port, asks = "127.0.0.1", latest = "/latest", downloads = "127.0.0.1", folder = "/download/"}
 }
 
 shop_close :: proc(shop: ^Shop) {
@@ -50,9 +69,9 @@ shop_serve :: proc(shop: ^Shop) {
 		read := win.recv(guest, &request[0], len(request), 0)
 		asked := string(request[:max(read, 0)])
 		switch {
-		case strings.has_prefix(asked, "GET /preview/" + updates.MANIFEST + " "):
-			shop_answer(guest, "200 OK", shop.manifest, len(shop.manifest))
-		case strings.has_prefix(asked, "GET /preview/Kura-Setup-"):
+		case strings.has_prefix(asked, "GET /latest "):
+			shop_answer(guest, "200 OK", transmute([]u8)shop.latest, len(shop.latest))
+		case strings.has_prefix(asked, "GET /download/v0.1.") && strings.contains(asked, "/" + setup.SETUP_EXE + " "):
 			shop_answer(guest, "200 OK", shop.setup, shop.promised)
 		case:
 			shop_answer(guest, "404 Not Found", nil, 0)

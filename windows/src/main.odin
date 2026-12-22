@@ -49,6 +49,6 @@ main :: proc() {
 	if !ok do os.exit(2)
 	state := new(app.App)
 	state.options = options
-	state.options.updates = updates.preview_for(BUILD, app.app_path())
+	state.options.updates = updates.source_for(BUILD, app.app_path())
 	os.exit(app.start(state))
 }
