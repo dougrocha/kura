@@ -211,58 +211,6 @@ private struct ManualPage: View {
     }
 }
 
-private struct FieldBox<Content: View>: View {
-    let title: String
-    let tapped: () -> Void
-    @ViewBuilder var content: Content
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
-        layout {
-            Text(title)
-                .fontWeight(.medium)
-                .frame(minWidth: 80, alignment: .leading)
-                .accessibilityHidden(true)
-            content
-        }
-        .padding(.horizontal, CardMetrics.textInset)
-        .padding(.vertical, 8)
-        .cardBox()
-        .onTapGesture(perform: tapped)
-    }
-}
-
-private struct IconRow: View {
-    @Binding var icon: DeviceIcon?
-    let automatic: DeviceIcon?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(DeviceIcon.allCases) { choice in
-                let selected = choice == icon ?? automatic
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) { icon = choice }
-                } label: {
-                    Circle()
-                        .fill(selected ? Color.primary : Color(.quaternarySystemFill))
-                        .overlay {
-                            Image(systemName: choice.symbol)
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(selected ? Color(.systemBackground) : Color.primary)
-                        }
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(choice.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .animation(.snappy(duration: 0.25), value: automatic)
-    }
-}
-
 private struct AddressExamples: View {
     private static let all = ["gaming-pc", "100.101.102.103", "mac-mini.tail1234.ts.net"]
     @State private var index = 0
@@ -281,38 +229,6 @@ private struct AddressExamples: View {
             while (try? await Task.sleep(for: .seconds(3))) != nil {
                 withAnimation(.easeInOut(duration: 0.4)) { index = (index + 1) % Self.all.count }
             }
-        }
-    }
-}
-
-struct DeviceLabelRow: View {
-    @Binding var name: String
-    @Binding var icon: DeviceIcon?
-    let automatic: String
-    let placeholder: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Menu {
-                Picker("Icon", selection: $icon) {
-                    Label("Automatic", systemImage: automatic).tag(DeviceIcon?.none)
-                    Section {
-                        ForEach(DeviceIcon.allCases) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
-                    }
-                }
-            } label: {
-                Image(systemName: icon?.symbol ?? automatic)
-                    .foregroundStyle(.tint)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                    .frame(width: RowIcon.side)
-                    .frame(minHeight: 24)
-                    .contentShape(.rect.inset(by: -10))
-            }
-            .accessibilityLabel("Choose Device Icon")
-            .accessibilityValue(icon?.title ?? "Automatic")
-            TextField("Name", text: $name, prompt: Text(placeholder))
-                .accessibilityIdentifier("Name")
-                .submitLabel(.done)
         }
     }
 }

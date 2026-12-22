@@ -12,22 +12,22 @@ final class PictureTour: KuraTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.01, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)), withVelocity: .fast, thenHoldForDuration: 0.1)
         eventually("the card closes") { !name.exists }
         picture("library")
+    }
 
+    func testSettings() throws {
+        try launch()
         tap(app.buttons["Settings"])
         picture("settings")
         tap(app.buttons["Devices"])
         picture("devices")
+        tap(device("Alex's MacBook Pro"))
+        picture("device-page-synced")
+        goBack(from: "Alex's MacBook Pro")
         tap(device("Studio Mac"))
         picture("device-page")
         goBack(from: "Studio Mac")
         goBack(from: "Devices")
 
-        picturePairing()
-    }
-
-    func testPairing() throws {
-        try launch()
-        tap(app.buttons["Settings"])
         picturePairing()
     }
 

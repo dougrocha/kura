@@ -3,7 +3,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 out = os.path.join(here, "Kura.xcodeproj", "project.pbxproj")
 app_id = os.environ.get("KURA_BUNDLE_ID", "com.dougrocha.kura.phone")
 def oid(name): return hashlib.sha1(name.encode()).hexdigest()[:24].upper()
-ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "ImageEditor", "BottomCard", "AddDeviceView", "ScanBox", "CodeTiles", "ShareInbox", "InboxImport"]
+ios = ["KuraPhoneApp", "LibraryView", "EmbeddedServer", "Pasteboard", "CodeScanner", "SettingsView", "DevicesView", "ImageEditor", "BottomCard", "DeviceFields", "AddDeviceView", "ScanBox", "CodeTiles", "ShareInbox", "InboxImport"]
 shared = ["KuraClient","NewImage","VideoGIF","Coalescing","SyncControl","Captioner","CaptionQueue","LibraryModel","Usage","DevicesModel","DeviceViews","ServerPane","TailscaleCard", "AppIconImage", "LibraryCache", "AnimatedImage", "CopyBurst", "Notice", "Appearance", "SampleDevices", "DeviceLabels"]
 files = [("ios",n) for n in ios] + [("shared",n) for n in shared]
 ext_files = [("ios","ShareInbox"), ("shared","Appearance"), ("share","ShareViewController")]

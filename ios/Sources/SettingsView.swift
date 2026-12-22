@@ -3,10 +3,11 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
+    @State private var path: [String] = []
 
     var body: some View {
-        NavigationStack {
-            SettingsList(sync: library.sync)
+        NavigationStack(path: $path) {
+            SettingsList(sync: library.sync, path: $path)
                 .id(library.controlAddress)
                 .navigationTitle("Settings")
                 .navigationBarTitleDisplayMode(.inline)

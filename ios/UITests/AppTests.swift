@@ -54,16 +54,21 @@ final class AppTests: KuraTestCase {
             goBack(from: "Studio Mac")
             eventually("the list shows the device's own name again") { device("Studio Mac").exists }
         }
-        step("Choose an icon, then go back to Automatic") {
-            let icon = app.buttons["Choose Device Icon"]
+        step("Choose an icon, then go back to the first one") {
             tap(device("Studio Mac"))
-            eventually("an automatic icon") { icon.exists && icon.value as? String == "Automatic" }
-            choose("Server", on: icon)
+            eventually("the icon that fits its name") { app.buttons["Laptop"].exists && app.buttons["Laptop"].isSelected }
+            tap(app.buttons["Server"])
             goBack(from: "Studio Mac")
             tap(device("Studio Mac"))
-            eventually("the chosen icon stays") { icon.exists && icon.value as? String == "Server" }
-            choose("Automatic", on: icon)
+            eventually("the chosen icon stays") { app.buttons["Server"].exists && app.buttons["Server"].isSelected }
+            tap(app.buttons["Laptop"])
+            eventually("the first icon is back") { app.buttons["Laptop"].isSelected && !app.buttons["Server"].isSelected }
             goBack(from: "Studio Mac")
+        }
+        step("Start pairing from Devices, then go back to Settings") {
+            tap(app.buttons["Pair"])
+            eventually("the pairing card") { app.staticTexts["Scan QR Code"].exists }
+            swipeAway(from: 0.78, app.staticTexts["Scan QR Code"])
             goBack(from: "Devices")
         }
         step("Pair by scanning") {
@@ -161,12 +166,6 @@ final class AppTests: KuraTestCase {
 
     private func text(containing part: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
-    }
-
-    private func choose(_ title: String, on icon: XCUIElement) {
-        tap(icon)
-        tap(app.buttons[title])
-        eventually("the icon is \(title)") { icon.value as? String == title }
     }
 
     private func drag(from start: CGFloat, to end: CGFloat, velocity: XCUIGestureVelocity) {

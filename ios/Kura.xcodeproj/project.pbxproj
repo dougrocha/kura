@@ -16,6 +16,7 @@
 		4D2669D433FB2E6290074DAC /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2197F83EE7017C07D6388F1 /* DevicesView.swift */; };
 		D89861807EDB7513A6BC2680 /* ImageEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */; };
 		7EB922AF2795281C1A245742 /* BottomCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58309D812046D9F84C17FC98 /* BottomCard.swift */; };
+		1FA1858959007F4A9457950D /* DeviceFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66782352E0F8D95654EC180E /* DeviceFields.swift */; };
 		497819307542602BD6567900 /* AddDeviceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B61A33538951D56F5A76F56 /* AddDeviceView.swift */; };
 		171A3F9C7B3291B2DEFC2354 /* ScanBox.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD776A0DC6A1D65C200C416B /* ScanBox.swift */; };
 		EF3AF973CF5F461AA62A5512 /* CodeTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D5AC784926095CC442649D5 /* CodeTiles.swift */; };
@@ -93,6 +94,7 @@
 		A2197F83EE7017C07D6388F1 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
 		4BB8A3B38A96E4E6E89C4BD2 /* ImageEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageEditor.swift; sourceTree = "<group>"; };
 		58309D812046D9F84C17FC98 /* BottomCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomCard.swift; sourceTree = "<group>"; };
+		66782352E0F8D95654EC180E /* DeviceFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFields.swift; sourceTree = "<group>"; };
 		4B61A33538951D56F5A76F56 /* AddDeviceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddDeviceView.swift; sourceTree = "<group>"; };
 		AD776A0DC6A1D65C200C416B /* ScanBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanBox.swift; sourceTree = "<group>"; };
 		7D5AC784926095CC442649D5 /* CodeTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeTiles.swift; sourceTree = "<group>"; };
@@ -186,6 +188,7 @@
 				A2197F83EE7017C07D6388F1,
 				4BB8A3B38A96E4E6E89C4BD2,
 				58309D812046D9F84C17FC98,
+				66782352E0F8D95654EC180E,
 				4B61A33538951D56F5A76F56,
 				AD776A0DC6A1D65C200C416B,
 				7D5AC784926095CC442649D5,
@@ -405,6 +408,7 @@
 				4D2669D433FB2E6290074DAC,
 				D89861807EDB7513A6BC2680,
 				7EB922AF2795281C1A245742,
+				1FA1858959007F4A9457950D,
 				497819307542602BD6567900,
 				171A3F9C7B3291B2DEFC2354,
 				EF3AF973CF5F461AA62A5512,
