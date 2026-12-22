@@ -8,12 +8,8 @@ struct LibraryView: View {
     @State private var showingSettings = false
     @State private var ratios: [String: CGFloat] = [:]
     @AppStorage(GridLayout.key) private var layout = GridLayout.large
-    @State private var viewport = CGSize.zero
     @State private var editing: String?
-    @State private var deleting: KuraImage?
-    @State private var position = ScrollPosition()
-    @State private var scroll = ScrollOffset()
-    @State private var step = 0
+    @State private var position = ScrollPosition(idType: String.self)
     @State private var imageToOpenAtLaunch: String?
     @FocusState private var searchFocused: Bool
     @Namespace private var zoom
@@ -24,24 +20,19 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var library = library
-        let masonry = masonry(layout)
         return NavigationStack {
             ScrollView {
-                tiles(of: masonry)
-                .followingParentWidth(height: masonry.height)
-                .animation(.snappy(duration: 0.3), value: library.visibleImages.map(\.hash))
-                .padding(.horizontal, Self.margin)
+                tiles
+                    .scrollTargetLayout()
+                    .animation(.default, value: library.visibleImages.map(\.hash))
+                    .padding(.horizontal, Self.spacing)
             }
-            .scrollPosition($position)
-            .onChange(of: layout) { old, new in relayout(from: old, to: new) }
+            .scrollPosition($position, anchor: .top)
+            .onChange(of: layout) {
+                if let top = position.viewID(type: String.self) { position.scrollTo(id: top, anchor: .top) }
+            }
             .refreshable {
                 if searchFocused { searchFocused = false } else { await library.refresh() }
-            }
-            .onScrollGeometryChange(for: CGSize.self, of: \.containerSize) { viewport = $1 }
-            .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
-                scroll.offset = offset
-                let crossed = Int(offset / Self.step)
-                if crossed != step { step = crossed }
             }
             .overlay { status }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -56,10 +47,7 @@ struct LibraryView: View {
             }
             .notice(library.notice, at: .bottom) { library.dismissNotice() }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: library.searchText) {
-                step = 0
-                position.scrollTo(y: 0)
-            }
+            .onChange(of: library.searchText) { position.scrollTo(edge: .top) }
             .toolbarVisibility(.hidden, for: .navigationBar)
             .toolbar { toolbar }
             .searchable(text: $library.searchText, prompt: prompt)
@@ -70,31 +58,21 @@ struct LibraryView: View {
                 ImageEditor(hash: edited.id, ratio: ratios[edited.id] ?? 1)
                     .navigationTransition(.zoom(sourceID: edited.id, in: zoom))
             }
-            .confirmationDialog(
-                "Delete \(deleting?.name ?? "")?",
-                isPresented: confirmingDelete,
-                titleVisibility: .visible, presenting: deleting
-            ) { image in
-                Button("Delete", role: .destructive) { Task { await library.delete(image) } }
-            }
             .onChange(of: picked) { add() }
             .onChange(of: library.images.count, initial: true) { openLaunchImage() }
             .sheet(isPresented: $showingSettings) { SettingsView() }
         }
     }
 
-    private func tiles(of masonry: Masonry) -> some View {
-        ZStack(alignment: .topLeading) {
-            ForEach(masonry.tiles(in: window), id: \.image.hash) { tile in
-                GridCell(image: tile.image, ratio: ratio(tile.image), compact: layout == .small) { editing = tile.image.hash } delete: {
-                    deleting = tile.image
-                } measured: { ratio in
-                    if ratios[tile.image.hash] != ratio { ratios[tile.image.hash] = ratio }
+    private var tiles: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: layout.tile), spacing: Self.spacing)], spacing: Self.spacing) {
+            ForEach(library.visibleImages, id: \.hash) { image in
+                GridCell(image: image, ratio: ratios[image.hash] ?? 1, compact: layout == .small) { editing = image.hash } measured: { ratio in
+                    if ratios[image.hash] != ratio { ratios[image.hash] = ratio }
                 }
                 .equatable()
-                .frame(width: tile.frame.width, height: tile.frame.height)
-                .matchedTransitionSource(id: tile.image.hash, in: zoom) { $0.clipShape(.rect(cornerRadius: 12)) }
-                .offset(x: tile.frame.minX, y: tile.frame.minY)
+                .aspectRatio(1, contentMode: .fit)
+                .matchedTransitionSource(id: image.hash, in: zoom) { $0.clipShape(.rect(cornerRadius: 12)) }
             }
         }
     }
@@ -118,40 +96,13 @@ struct LibraryView: View {
         Binding(get: { editing.map(EditedImage.init) }, set: { editing = $0?.id })
     }
 
-    private var confirmingDelete: Binding<Bool> {
-        Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
-    }
-
     private func openLaunchImage() {
         guard let name = imageToOpenAtLaunch, let image = library.images.first(where: { $0.name == name }) else { return }
         imageToOpenAtLaunch = nil
         editing = image.hash
     }
 
-    private static let margin: CGFloat = 8
-    private static let step: CGFloat = 100
-
-    private func ratio(_ image: KuraImage) -> CGFloat { ratios[image.hash] ?? 1 }
-
-    private func masonry(_ layout: GridLayout) -> Masonry {
-        Masonry(images: library.visibleImages, ratio: ratio, columns: layout.columns, width: viewport.width - 2 * Self.margin)
-    }
-
-    private var window: ClosedRange<CGFloat> {
-        let top = CGFloat(step) * Self.step
-        return (top - viewport.height / 2)...(top + viewport.height * 1.5 + Self.step)
-    }
-
-    private func relayout(from old: GridLayout, to new: GridLayout) {
-        let offset = scroll.offset
-        var target: CGFloat = 0
-        if offset > 0, let top = masonry(old).tiles(in: offset...offset + 100).min(by: { $0.frame.minY < $1.frame.minY }),
-           let moved = masonry(new).tiles.first(where: { $0.image.hash == top.image.hash }) {
-            target = max(moved.frame.minY - (top.frame.minY - offset), 0)
-        }
-        step = Int(target / Self.step)
-        position.scrollTo(y: target)
-    }
+    private static let spacing: CGFloat = 8
 
     private var prompt: String {
         library.images.isEmpty ? "Search" : "Search \(library.images.count.formatted()) images"
@@ -208,75 +159,8 @@ enum GridLayout: String, CaseIterable, Identifiable {
     static let key = "libraryLayout"
 
     var id: Self { self }
-    var columns: Int { self == .large ? 2 : 4 }
+    var tile: CGFloat { self == .large ? 160 : 80 }
     var title: String { self == .large ? "Large" : "Small" }
-}
-
-private final class ScrollOffset {
-    var offset: CGFloat = 0
-}
-
-private struct Masonry {
-    struct Placed {
-        let image: KuraImage
-        let frame: CGRect
-    }
-
-    let width: CGFloat
-    private(set) var tiles: [Placed] = []
-    private(set) var height: CGFloat = 0
-
-    private static let fullWidthRatio: CGFloat = 1.5
-    private static let flushTolerance: CGFloat = 0.35
-
-    private static func spansBothColumns(_ ratio: CGFloat, columns: Int) -> Bool {
-        columns == 2 && ratio >= fullWidthRatio
-    }
-
-    private static func isNearlyFlush(feet: [CGFloat], columnWidth: CGFloat) -> Bool {
-        (feet.max() ?? 0) - (feet.min() ?? 0) < columnWidth * flushTolerance
-    }
-
-    init(images: [KuraImage], ratio: (KuraImage) -> CGFloat, columns: Int, width: CGFloat) {
-        let spacing: CGFloat = 8
-        self.width = max(width, 0)
-        guard width > 0 else { return }
-        tiles.reserveCapacity(images.count)
-        let columnWidth = (width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
-        var feet = Array(repeating: CGFloat.zero, count: columns)
-        var waiting: [KuraImage] = []
-
-        func placeWaiting() {
-            var y = feet.max() ?? 0
-            for image in waiting {
-                let height = width / ratio(image)
-                tiles.append(Placed(image: image, frame: CGRect(x: 0, y: y, width: width, height: height)))
-                y += height + spacing
-            }
-            waiting = []
-            feet = Array(repeating: y, count: columns)
-        }
-
-        for image in images {
-            let ratio = ratio(image)
-            if Self.spansBothColumns(ratio, columns: columns) {
-                waiting.append(image)
-            } else {
-                let column = feet.indices.min { feet[$0] < feet[$1] } ?? 0
-                let height = columnWidth / max(ratio, 0.4)
-                let x = CGFloat(column) * (columnWidth + spacing)
-                tiles.append(Placed(image: image, frame: CGRect(x: x, y: feet[column], width: columnWidth, height: height)))
-                feet[column] += height + spacing
-            }
-            if !waiting.isEmpty, Self.isNearlyFlush(feet: feet, columnWidth: columnWidth) { placeWaiting() }
-        }
-        if !waiting.isEmpty { placeWaiting() }
-        height = max((feet.max() ?? 0) - spacing, 0)
-    }
-
-    func tiles(in range: ClosedRange<CGFloat>) -> [Placed] {
-        tiles.filter { $0.frame.maxY >= range.lowerBound && $0.frame.minY <= range.upperBound }
-    }
 }
 
 private struct Tile: View {
@@ -317,10 +201,10 @@ private struct GridCell: View, Equatable {
     let ratio: CGFloat
     let compact: Bool
     let edit: () -> Void
-    let delete: () -> Void
     let measured: (CGFloat) -> Void
     @Environment(\.displayScale) private var scale
     @State private var copies = 0
+    @State private var deleting = false
 
     var body: some View {
         CopyPlaying(image) { playing in
@@ -338,16 +222,19 @@ private struct GridCell: View, Equatable {
             .onTapGesture { copy() }
             .onDrag { library.dragItem(image) }
             .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { copy() }
+                Button("Copy", systemImage: "document.on.document") { copy() }
                 ShareLink(item: SharedImage(client: library.client, image: image), preview: SharePreview(image.name)) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
                 Button("Edit", systemImage: "pencil") { edit() }
                 Section {
-                    Button("Delete", systemImage: "trash", role: .destructive) { delete() }
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleting = true }
                 }
             } preview: {
                 FullImage(client: library.client, image: image, source: library.thumbnail(image, size: .preview), ratio: ratio)
+            }
+            .confirmationDialog("Delete “\(image.name)”?", isPresented: $deleting, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { Task { await library.delete(image) } }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("tile-\(image.hash)")
@@ -436,11 +323,5 @@ private struct PickedMovie: Transferable {
             try FileManager.default.copyItem(at: received.file, to: file)
             return PickedMovie(file: file)
         }
-    }
-}
-
-private extension View {
-    func followingParentWidth(height: CGFloat) -> some View {
-        frame(minWidth: 0, maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
     }
 }

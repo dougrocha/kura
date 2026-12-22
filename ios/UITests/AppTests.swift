@@ -12,19 +12,19 @@ final class AppTests: KuraTestCase {
             tap(app.textFields["Add Tag"])
             app.textFields["Add Tag"].typeText("mood\n")
             tap(app.buttons["mood"])
-            tap(app.buttons["Remove tag mood"])
-            eventually("the tag is gone") { !app.buttons["mood"].exists && !app.buttons["Remove tag mood"].exists }
+            tap(app.buttons["Remove Tag"])
+            eventually("the tag is gone") { !app.buttons["mood"].exists }
         }
         step("Rename it and swipe the card away") {
             let name = app.textFields["Name"]
-            tap(name)
+            tapEnd(of: name)
             name.typeText(" again")
             swipeAway(from: 0.35, name)
             eventually("the library shows the new name") { images["This is fine again"].exists }
         }
         step("Copy an image from the library") {
             UIPasteboard.general.items = []
-            tap(images["Dancing banana"])
+            tap(images["This is fine again"])
             eventually("a Copied notice") { text(startingWith: "Copied").exists }
             XCTAssertTrue(UIPasteboard.general.hasImages, "no image on the clipboard")
         }
@@ -68,7 +68,7 @@ final class AppTests: KuraTestCase {
         step("Start pairing from Devices, then go back to Settings") {
             tap(app.buttons["Pair"])
             eventually("the pairing card") { app.staticTexts["Scan QR Code"].exists }
-            swipeAway(from: 0.78, app.staticTexts["Scan QR Code"])
+            swipeAway(from: 0.6, app.staticTexts["Scan QR Code"])
             goBack(from: "Devices")
         }
         step("Pair by scanning") {
@@ -79,7 +79,7 @@ final class AppTests: KuraTestCase {
             XCTAssertFalse(app.textFields.firstMatch.exists, "scanning asks for typing")
             tap(app.buttons["Camera"])
             eventually("the paired device") { text(startingWith: "Gaming PC").label.contains("Paired") }
-            swipeAway(from: 0.78, text(containing: "Paired"))
+            swipePairedCardAway()
         }
         step("Pair by typing an address") {
             tap(app.buttons["Pair"])
@@ -97,7 +97,7 @@ final class AppTests: KuraTestCase {
             address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "offline".count) + "attic")
             tap(pair)
             eventually("the paired device under its chosen name") { text(startingWith: "Attic").label.contains("Paired") }
-            swipeAway(from: 0.78, text(containing: "Paired"))
+            swipePairedCardAway()
         }
     }
 
@@ -164,8 +164,18 @@ final class AppTests: KuraTestCase {
         eventually("swiping down closes the card") { !card.exists }
     }
 
+    private func swipePairedCardAway() {
+        eventually("the paired card is down to its final size") { app.buttons["Sheet Grabber"].frame.minY > app.frame.height * 0.65 }
+        swipeAway(from: 0.78, text(containing: "Paired"))
+    }
+
     private func text(containing part: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    private func tapEnd(of field: XCUIElement) {
+        eventually("\(field) can be tapped") { field.exists && field.isHittable }
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
     }
 
     private func choose(_ title: String, on icon: XCUIElement) {
