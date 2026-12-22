@@ -94,25 +94,29 @@ struct KuraPane: View {
             if let config = library.config {
                 BoxSection(title: "Library") {
                     BoxLine(title: "Location", subtitle: tildePath(config.libraryFolder)) {
-                        Menu("Show in Finder") {
-                            Button("Change…", action: choose)
+                        HStack(spacing: 8) {
                             if config.library != nil {
-                                Button("Use Default Folder") { Task { await library.setConfig("library", to: nil) } }
+                                Button("Use Default Folder", systemImage: "arrow.uturn.backward") {
+                                    Task { await library.setConfig("library", to: nil) }
+                                }
+                                .labelStyle(.iconOnly)
+                                .help("Use Default Folder")
                             }
-                        } primaryAction: {
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: config.libraryFolder)
+                            }
+                            Button("Change…", action: choose)
                         }
-                        .menuStyle(.button)
                     }
-                    BoxToggle(title: "Hide after copying", isOn: library.setting("pick.close_after_copy", config.closeAfterCopy))
+                    BoxToggle(title: "Hide After Copying", isOn: library.setting("pick.close_after_copy", config.closeAfterCopy))
                 }
             }
 
             BoxSection(title: "Appearance") {
-                AppearanceTiles(selection: $appearance)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .onChange(of: appearance) { _, new in new.apply() }
+                BoxLine(title: "Theme") {
+                    AppearanceTiles(selection: $appearance)
+                        .onChange(of: appearance) { _, new in new.apply() }
+                }
                 BoxLine(title: "Play GIFs") {
                     Picker("Play GIFs", selection: $playback) {
                         ForEach(GIFPlayback.allCases) { Text($0.title).tag($0) }
@@ -127,6 +131,8 @@ struct KuraPane: View {
                 PasteForMeRows()
             }
 
+            if let config = library.config, Self.hasUpdates { UpdateSection(config: config) }
+
             BoxSection(title: "Server") {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     BoxLine(title: "Kura Server", subtitle: running(now: context.date)) {
@@ -135,8 +141,6 @@ struct KuraPane: View {
                 }
                 if library.error != nil { ProblemView(problem: .serverStopped, compact: true) }
             }
-
-            if let config = library.config, Self.hasUpdates { UpdateSection(config: config) }
 
             Text("Kura \(AppVersion.text)").font(.subheadline).foregroundStyle(.secondary)
         }
@@ -182,23 +186,28 @@ private struct UpdateSection: View {
     var body: some View {
         BoxSection(title: "Updates") {
             TimelineView(.periodic(from: .now, by: 60)) { context in
-                BoxLine(title: status(now: context.date)) {
+                BoxLine(title: status, subtitle: checked(now: context.date)) {
                     switch updater.phase {
-                    case .ready, .waitingForIdle: Button("Install") { updater.relaunch() }
-                    default: Button("Check Now") { updater.checkForUpdates() }
+                    case .ready, .waitingForIdle: Button("Relaunch") { updater.relaunch() }
+                    default: Button("Check for Updates") { updater.checkForUpdates() }
                     }
                 }
             }
             BoxToggle(
-                title: "Install updates while Kura is hidden",
+                title: "Install Updates Automatically",
                 isOn: library.setting("mac.relaunch_when_hidden", config.relaunchWhenHidden))
         }
     }
 
-    private func status(now: Date) -> String {
+    private func checked(now: Date) -> String? {
+        guard [.current, .upToDate].contains(updater.phase), updater.problem == nil else { return nil }
+        return updater.checkedAt.map { "Checked \(DeviceRow.ago($0, now: now))" }
+    }
+
+    private var status: String {
         switch updater.phase {
         case .current, .upToDate:
-            updater.problem ?? ("Up to date" + (updater.checkedAt.map { ", checked \(DeviceRow.ago($0, now: now))" } ?? ""))
+            updater.problem ?? (updater.checkedAt == nil ? "Not checked yet" : "Up to date")
         case .checking: "Checking…"
         case .failed(let problem): problem
         case .ready: "An update is ready"

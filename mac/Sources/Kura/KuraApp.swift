@@ -19,10 +19,10 @@ struct KuraApp: App {
             }
             CommandGroup(replacing: .appSettings) { SettingsMenuItem() }
             CommandGroup(replacing: .newItem) {
-                Button("Quick Pick") { appDelegate.launcher.show() }
-                    .keyboardShortcut(keys.quickPickEnabled ? keys.shortcut(for: .quickPick) : nil)
                 Button("Add Images…") { appDelegate.library.requestAdd() }
                     .keyboardShortcut(keys.shortcut(for: .addImages))
+                Button("Quick Pick") { appDelegate.launcher.show() }
+                    .keyboardShortcut(keys.quickPickEnabled ? keys.shortcut(for: .quickPick) : nil)
             }
             CommandGroup(after: .textEditing) {
                 Button("Find") { appDelegate.library.focusSearch() }
@@ -61,6 +61,8 @@ struct ImageCommands: Commands {
     var body: some Commands {
         CommandMenu("Image") {
             Group {
+                Button("Copy") { Task { await library.copy() } }
+                Divider()
                 Button("Rename") { library.requestRename() }
                     .keyboardShortcut(keys.shortcut(for: .rename))
                 Button("Add Tag") { library.request(.addTag) }

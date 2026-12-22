@@ -52,8 +52,8 @@ struct PasteForMeRows: View {
     }
 
     var body: some View {
-        BoxLine(title: "Paste for me", subtitle: subtitle) {
-            Toggle("Paste for me", isOn: $wanted)
+        BoxLine(title: "Paste for Me", subtitle: subtitle) {
+            Toggle("Paste for Me", isOn: $wanted)
                 .toggleStyle(.switch).controlSize(.small).labelsHidden()
                 .disabled(!PasteForMe.installed())
         }
