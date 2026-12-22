@@ -24,35 +24,8 @@ private struct WideButton: ViewModifier {
     let prominent: Bool
 
     func body(content: Content) -> some View {
-        let shaped = content.buttonSizing(.flexible).buttonBorderShape(.capsule).controlSize(.extraLarge)
+        let shaped = content.buttonSizing(.flexible).buttonBorderShape(.capsule).controlSize(.large)
         if prominent { shaped.buttonStyle(.glassProminent) } else { shaped.buttonStyle(.glass) }
-    }
-}
-
-struct RoundButton: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) { RoundSymbol(symbol: symbol) }
-            .roundButton()
-            .help(label)
-            .accessibilityLabel(label)
-    }
-}
-
-struct RoundSymbol: View {
-    let symbol: String
-
-    var body: some View {
-        Image(systemName: symbol).fontWeight(.medium).frame(width: 20, height: 20)
-    }
-}
-
-extension View {
-    func roundButton() -> some View {
-        buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.extraLarge)
     }
 }
 

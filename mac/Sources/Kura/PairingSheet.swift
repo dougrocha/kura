@@ -8,7 +8,6 @@ struct PairingSheet: View {
     @State private var attempt = 0
     @State private var offer: Offer?
     @State private var failure: Problem?
-    @State private var paired: String?
     @State private var copied = false
     @State private var manual = false
     @Environment(\.colorScheme) private var colorScheme
@@ -20,27 +19,26 @@ struct PairingSheet: View {
 
     private static let side: CGFloat = 328
     private static let margin: CGFloat = 24
+    private static let entryWidth: CGFloat = 264
 
     var body: some View {
         Group {
             if manual {
                 ManualEntry(model: model, back: { manual = false }, paired: { dismiss() })
             } else {
-                VStack(spacing: Self.margin) {
+                VStack(spacing: Box.gap) {
                     code
                     words
                     buttons
                 }
             }
         }
-        .frame(width: codeWidth)
+        .frame(width: manual ? max(codeWidth, Self.entryWidth) : codeWidth)
         .padding(Self.margin)
         .task(id: attempt) { await show() }
         .task { await watchForDevices() }
         .onChange(of: model.joined) { _, joined in
-            guard let joined, !manual else { return }
-            withAnimation(.snappy) { paired = joined.device.title }
-            model.dismissJoined()
+            if joined?.device.isPaired == true { dismiss() }
         }
         .onExitCommand { dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showManual)) { _ in manual = true }
@@ -56,6 +54,7 @@ struct PairingSheet: View {
                 .clipShape(.rect(cornerRadius: Box.corner, style: .continuous))
                 .padding(-overhang)
                 .accessibilityLabel("Pairing QR code")
+                .contextMenu { Button("Copy Link", action: copyLink) }
         } else if let failure {
             ProblemView(problem: failure) {
                 Button("Try Again") { attempt += 1 }
@@ -67,32 +66,24 @@ struct PairingSheet: View {
     }
 
     @ViewBuilder private var words: some View {
-        if let paired {
-            Label {
-                Text("Paired with \(paired)")
-            } icon: {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            }
-            .font(.title3.weight(.semibold))
-        } else if offer != nil {
-            Text("Scan with Kura on your other device").font(.title3.weight(.semibold))
-        }
-    }
-
-    private var buttons: some View {
-        HStack(spacing: Box.small) {
-            RoundButton(symbol: "keyboard", label: "Set Up Manually") { manual = true }
-            Button(copied ? "Copied" : "Copy Link", action: copyLink)
-                .wideButton()
-                .disabled(offer == nil)
+        if failure == nil {
+            Text(copied ? "Link copied" : "Scan to pair")
+                .foregroundStyle(.secondary)
                 .task(id: copied) {
                     guard copied else { return }
                     try? await Task.sleep(for: .seconds(1.4))
                     copied = false
                 }
-            Button("Done") { dismiss() }
-                .wideButton(prominent: true)
-                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: Box.small) {
+            Button("Enter Address") { manual = true }
+                .wideButton()
+            Button("Cancel") { dismiss() }
+                .wideButton()
+                .keyboardShortcut(.cancelAction)
         }
     }
 
@@ -199,7 +190,9 @@ private struct ManualEntry: View {
                     .padding(.horizontal, Box.inset)
             }
             HStack(spacing: Box.small) {
-                RoundButton(symbol: "qrcode", label: "Show QR Code", action: back)
+                Button("Show QR Code", action: back)
+                    .wideButton()
+                    .fixedSize()
                 Button("Cancel") { dismiss() }
                     .wideButton()
                     .keyboardShortcut(.cancelAction)

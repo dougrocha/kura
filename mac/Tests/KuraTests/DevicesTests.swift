@@ -1,4 +1,7 @@
+import AppKit
 import Foundation
+import SwiftUI
+import Synchronization
 import Testing
 
 @testable import Kura
@@ -77,6 +80,92 @@ struct DevicesTests {
             return try JSONDecoder().decode([String: String].self, from: Data(body.utf8))
         }
         #expect(sent == [["address": link], ["address": "studio"]])
+    }
+}
+
+@MainActor
+@Suite(.serialized)
+struct PairedNoticeTests {
+    private final class Devices: Sendable {
+        private let rows: Mutex<String>
+        init(_ rows: String...) { self.rows = Mutex(rows.joined(separator: ",")) }
+        func become(_ new: String...) { rows.withLock { $0 = new.joined(separator: ",") } }
+        var list: String { rows.withLock { $0 } }
+    }
+
+    private nonisolated static func row(_ name: String, trust: String = #""paired""#, problem: String? = nil) -> String {
+        let issue = problem.map { #","problem":"\#($0)""# } ?? ""
+        return #"{"name":"\#(name)","fingerprint":"\#(name)","short":"a","address":null,"last_synced":null,"trust":[\#(trust)]\#(issue)}"#
+    }
+
+    private func withModel(_ devices: Devices, _ test: (DevicesModel) async throws -> Void) async throws {
+        let path = "/tmp/kura-paired-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).sock"
+        defer { unlink(path) }
+        let server = try UnixServer(path: path) { request in
+            if request.hasPrefix("GET /sync/devices") {
+                return UnixServer.answer("200 OK", #"{"paired":[\#(devices.list)]}"#)
+            }
+            if request.hasPrefix("POST /sync/pairing") {
+                return UnixServer.answer("503 Service Unavailable", #"{"code":"no_network","message":"offline"}"#)
+            }
+            return UnixServer.answer(
+                "200 OK",
+                #"{"name":"pc","fingerprint":"pc","short":"a","port":7879,"tailscale":{"enabled":false,"off":"off"}}"#)
+        }
+        defer { server.close() }
+        let model = DevicesModel(
+            control: SyncControl(address: path), refreshes: false, labels: DeviceLabels(defaults: emptyDefaults()))
+        await model.refresh()
+        #expect(model.joined == nil)
+        try await test(model)
+    }
+
+    @Test(arguments: [
+        (nil, row("pc"), "Paired with pc"),
+        (row("pc", trust: #""tailnet""#), row("pc", trust: #""tailnet","paired""#), "Paired with pc"),
+        (row("pc", problem: "refused"), row("pc"), "Paired with pc"),
+        (nil, row("pc", trust: #""tailnet""#), "Now syncing with pc"),
+        (row("pc", problem: "refused"), row("pc", problem: "offline"), nil),
+        (row("pc", problem: "offline"), row("pc"), nil),
+        (row("pc"), row("pc"), nil),
+    ] as [(String?, String, String?)])
+    func saysWhenAnotherDevicePairs(before: String?, after: String, notice: String?) async throws {
+        let devices = Devices(before ?? Self.row("mac"))
+        try await withModel(devices) { model in
+            devices.become(after)
+            await model.refresh()
+            #expect(model.joined?.notice == notice)
+        }
+    }
+
+    @Test func pairingByAddressSaysSoEvenForADeviceItAlreadyHad() async throws {
+        try await withModel(Devices(Self.row("pc"))) { model in
+            try await model.pair("pc", label: DeviceLabel(name: "Gaming PC"))
+            #expect(model.joined?.notice == "Paired with Gaming PC")
+        }
+    }
+
+    @Test func thePairWindowClosesOnlyWhenADevicePairs() async throws {
+        let devices = Devices(Self.row("mac"))
+        try await withModel(devices) { model in
+            _ = NSApplication.shared
+            let window = NSWindow(contentViewController: NSHostingController(rootView: DevicesPane(model: model)))
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0
+            window.orderBack(nil)
+            defer { window.close() }
+            try await eventually("the Pair window never opened") {
+                if window.attachedSheet == nil { NotificationCenter.default.post(name: ScreenTour.showPairing, object: nil) }
+                return window.attachedSheet != nil
+            }
+            devices.become(Self.row("mac"), Self.row("nas", trust: #""tailnet""#))
+            try await eventually("a device on Tailscale wasn't noticed") { model.joined?.device.name == "nas" }
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(window.attachedSheet != nil)
+            devices.become(Self.row("mac"), Self.row("nas", trust: #""tailnet""#), Self.row("pc"))
+            try await eventually("the Pair window stayed open") { window.attachedSheet == nil }
+            #expect(model.joined?.notice == "Paired with pc")
+        }
     }
 }
 

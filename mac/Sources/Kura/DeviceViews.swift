@@ -169,12 +169,12 @@ private struct JoinedNotice: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        let edge = Alignment.top
+        let margin: CGFloat = 20
         #else
-        let edge = Alignment.bottom
+        let margin: CGFloat = 12
         #endif
         return content
-            .overlay(alignment: edge) {
+            .overlay(alignment: .bottom) {
                 if let joined = model.joined {
                     HStack(spacing: 8) {
                         StatusDot(tone: .green)
@@ -183,7 +183,7 @@ private struct JoinedNotice: ViewModifier {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .glassEffect(.regular, in: .capsule)
-                    .padding(12)
+                    .padding(margin)
                     .transition(.opacity)
                 }
             }
