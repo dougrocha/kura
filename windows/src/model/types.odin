@@ -417,7 +417,6 @@ Pairing :: struct {
 	link:    string,
 	problem: Sync_Problem,
 	attempt: u64,
-	paired:  string,
 }
 
 Join_Phase :: enum u8 {

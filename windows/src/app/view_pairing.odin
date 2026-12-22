@@ -10,7 +10,7 @@ import "veil:draw"
 import "veil:text"
 import "veil:ui"
 
-SCAN_HINT :: "Scan with Kura on your other device"
+SCAN_HINT :: "Scan to pair"
 
 LINK_MESSAGE :: "A link asks to pair this PC with the device below. They will share all of their images. Pair only if you opened this link yourself."
 
@@ -21,7 +21,10 @@ PAIR := ui.id_root("pair")
 LINK := ui.id_root("pairing link")
 
 @(private = "file")
-SHEET_WIDTH :: 348
+CODE_MENU := ui.id_root("pairing code menu")
+
+@(private = "file")
+ADDRESS_WIDTH :: 372
 
 @(private = "file")
 STAGE_SIDE :: 285
@@ -39,12 +42,6 @@ QUIET_MODULES :: 4
 BUTTON :: ui.Size {
 	kind = .Fit,
 	min  = 76,
-}
-
-@(private = "file")
-Stage :: struct {
-	code:   Maybe(qr.Code),
-	paired: string,
 }
 
 pairing_follow :: proc(app: ^App, c: ^ui.Context) {
@@ -70,9 +67,9 @@ pairing_sheet :: proc(app: ^App, c: ^ui.Context) {
 		model.pairing_close(m)
 		return
 	}
-	done := ui.id_child(PAIR, "done")
+	cancel := ui.id_child(PAIR, "cancel")
 	ui.overlay_open(c, PAIR)
-	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = SHEET_WIDTH), pad = ui.Edges{STAGE_PAD, 28, STAGE_PAD, STAGE_PAD}, focus_id = done, sticky = true}) do return
+	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = STAGE_SIDE + 2 * STAGE_PAD), pad = ui.pad_all(STAGE_PAD), focus_id = cancel, sticky = true}) do return
 	defer ui.modal_end(c)
 	ui.box_describe(ui.parent_box(c).parent, .Dialog, "Pair a Device")
 
@@ -80,9 +77,9 @@ pairing_sheet :: proc(app: ^App, c: ^ui.Context) {
 	p := &m.devices.pairing
 	switch p.phase {
 	case .Idle, .Requesting:
-		pairing_stage(c, {})
+		pairing_stage(app, c, nil)
 	case .Showing:
-		pairing_stage(c, {code = code_for(app, p.link), paired = p.paired})
+		pairing_stage(app, c, code_for(app, p.link))
 	case .Failed:
 		if pairing_failed(c, model.SYNC_PROBLEMS[p.problem]) {
 			model.pairing_start(m)
@@ -92,21 +89,26 @@ pairing_sheet :: proc(app: ^App, c: ^ui.Context) {
 
 	ui.modal_footer(c)
 	if ui.button(c, ui.id(c, "address"), "Enter Address", width = ui.fill()).clicked do model.sheet_push(m, {kind = .Enter_Address})
-	copy := ui.id(c, "copy link")
-	if ui.button(c, copy, copy_shown(app, c, copy) ? "Copied" : "Copy Link", disabled = p.phase != .Showing, width = ui.fill()).clicked {
-		copy_text(app, c, copy, p.link)
-	}
-	if !ui.button(c, done, "Done", .Primary, width = ui.fill()).clicked && !ui.shortcut(c, {key = .Enter}) do return
+	if !ui.button(c, cancel, "Cancel", width = ui.fill()).clicked do return
 	model.pairing_close(m)
 	m.revision += 1
 }
 
 @(private = "file")
-pairing_stage :: proc(c: ^ui.Context, stage: Stage) {
-	plate := ui.stack_box(c, ui.id(c, "stage"), .Column, {width = ui.dip(STAGE_SIDE), height = ui.dip(STAGE_SIDE), align = .Center, justify = .Center})
+pairing_stage :: proc(app: ^App, c: ^ui.Context, shown: Maybe(qr.Code)) {
+	id := ui.id(c, "stage")
+	style := ui.Stack_Style {
+		width   = ui.dip(STAGE_SIDE),
+		height  = ui.dip(STAGE_SIDE),
+		align   = .Center,
+		justify = .Center,
+	}
+	code, showing := shown.?
+	if showing do style.flags = {.Focusable, .Context_Menu}
+	plate := ui.stack_box(c, id, .Column, style)
 	{
 		ui.within(c, plate)
-		if code, showing := stage.code.?; showing {
+		if showing {
 			plate.paint = {
 				fill  = c.theme.dark ? draw.WHITE : c.theme.colors.popup,
 				radii = 12,
@@ -115,19 +117,17 @@ pairing_stage :: proc(c: ^ui.Context, stage: Stage) {
 			(^qr.Code)(plate.draw_data)^ = code
 			plate.draw = code_draw
 			ui.box_describe(plate, .Image, "Pairing QR code")
+			if at, asked := ui.signal(c, plate).context_at.?; asked do ui.menu_open(c, CODE_MENU, ui.anchor_point(at))
 		} else {
 			ui.box_describe(plate, .Group, "Getting a QR code")
 			ui.spinner(c, 24)
 		}
 	}
 	if c.theme.dark do ui.spacer(c, ui.dip(STAGE_PAD))
-	if stage.paired == "" {
-		ui.label(c, SCAN_HINT, .Strong, .Text, {align = .Center, wrap = .Word}, ui.fill())
-		return
-	}
-	ui.row(c, 0, {width = ui.fill(), gap = 6, justify = .Center})
-	ui.icon(c, ui.ICON_DONE, 14, .Success)
-	ui.label(c, fmt.tprintf("Paired with %s", stage.paired), .Strong, .Text, {trim = .Ellipsis})
+	ui.label(c, copy_shown(app, c, id) ? "Link copied" : SCAN_HINT, options = {align = .Center}, width = ui.fill())
+	if !showing || !ui.menu_begin(c, CODE_MENU, "QR Code") do return
+	defer ui.menu_end(c)
+	if ui.menu_item(c, "Copy Link", {glyph = ui.ICON_COPY}) do copy_text(app, c, id, app.model.devices.pairing.link)
 }
 
 @(private = "file")
@@ -199,7 +199,7 @@ address_sheet :: proc(app: ^App, c: ^ui.Context) {
 		ui.focus(c, field)
 	}
 	ui.overlay_open(c, PAIR)
-	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = SHEET_WIDTH), gap = DEVICE_GAP, focus_id = field, sticky = true}) do return
+	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = ADDRESS_WIDTH), gap = DEVICE_GAP, focus_id = field, sticky = true}) do return
 	defer ui.modal_end(c)
 	ui.box_describe(ui.parent_box(c).parent, .Dialog, "Enter Address")
 
@@ -226,7 +226,7 @@ address_sheet :: proc(app: ^App, c: ^ui.Context) {
 	}
 
 	ui.modal_footer(c)
-	back := ui.button(c, ui.id(c, "back"), "QR Code", width = ui.fill()).clicked || entry.cancelled || label.cancelled || ui.shortcut(c, {key = .Escape})
+	back := ui.button(c, ui.id(c, "back"), "Show QR Code", width = ui.fill()).clicked || entry.cancelled || label.cancelled || ui.shortcut(c, {key = .Escape})
 	cancel := ui.button(c, ui.id(c, "cancel"), "Cancel", width = ui.fill()).clicked
 	pair := ui.button(c, ui.id(c, "pair"), "Pair", .Primary, disabled = target == "", busy = working, width = ui.fill()).clicked
 	switch {
@@ -235,7 +235,7 @@ address_sheet :: proc(app: ^App, c: ^ui.Context) {
 		m.revision += 1
 	case back:
 		address_back(app)
-		ui.focus(c, ui.id_child(PAIR, "done"))
+		ui.focus(c, ui.id_child(PAIR, "address"))
 	case (pair || entry.submitted || label.submitted) && target != "" && !working:
 		model.pairing_join_address(m, target, typed, s.new_icon)
 		m.revision += 1

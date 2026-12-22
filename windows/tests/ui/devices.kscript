@@ -16,11 +16,8 @@ expect role:image name:"Pairing QR code"
 peer pair
 tick 2000
 wait
-expect role:text name~"Paired with "
-expect role:image name:"Pairing QR code"
-key Enter
-wait
 expect role:dialog name:"Pair a Device" count:0
+expect role:notice name:Notice text~"Paired with "
 command sync_now
 images 13
 wait

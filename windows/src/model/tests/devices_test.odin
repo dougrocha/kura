@@ -348,7 +348,7 @@ the_qr_code_stays_for_every_device_until_the_sheet_closes :: proc(t: ^testing.T)
 	testing.expect_value(t, p.phase, model.Pairing_Phase.Showing)
 	testing.expect_value(t, p.link, fixture.link)
 
-	for name, i in ([]string{"Studio", "Phone"}) {
+	for i in 0 ..< 2 {
 		clear(&m.effects)
 		model.update(&m, model.Timer_Fired{timer = .Pairing_Refresh}, 1e6 * f64(i + 1))
 		calls := http_calls(&m)
@@ -357,13 +357,11 @@ the_qr_code_stays_for_every_device_until_the_sheet_closes :: proc(t: ^testing.T)
 		testing.expect(t, lists)
 		_, again := last_timer(&m, .Pairing_Refresh)
 		testing.expect(t, again)
-		rows_loaded(&m, row("pi", "a"), row("Studio", "c"), row(name, name))
+		rows_loaded(&m, row("pi", "a"))
 		testing.expect_value(t, p.phase, model.Pairing_Phase.Showing)
 		testing.expect_value(t, p.link, fixture.link)
-		testing.expect(t, p.paired != "")
 		testing.expect_value(t, m.devices.joined, "")
 	}
-	testing.expect_value(t, p.paired, "Phone")
 
 	clear(&m.effects)
 	model.pairing_close(&m)
@@ -484,6 +482,50 @@ closing_the_prompt_while_it_pairs_still_says_how_it_went :: proc(t: ^testing.T) 
 		rows_loaded(&m, row("pi", "a"), row("Studio", "d", {.Paired}))
 		testing.expect_value(t, model.devices_joined_notice(&m), "Paired with Studio")
 		model.devices_dismiss_joined(&m)
+	}
+}
+
+@(test)
+the_code_closes_by_itself_when_a_device_pairs_and_says_which :: proc(t: ^testing.T) {
+	m := synced_model()
+	defer teardown(&m)
+	refused := row("Den", "d", {.Paired})
+	refused.problem = .Refused
+	before := [?]model.Device_Row{row("pi", "a"), row("Tower", "b", {.Tailnet}), refused}
+	show_code :: proc(m: ^model.Model, before: []model.Device_Row) {
+		model.devices_dismiss_joined(m)
+		model.pairing_open(m)
+		pairing_started(m, m.devices.pairing.attempt, "kura://pair?address=10.0.0.2:7979&key=k")
+		rows_loaded(m, ..before)
+		clear(&m.effects)
+	}
+	model.devices_watch(&m, true)
+	rows_loaded(&m, ..before[:])
+
+	show_code(&m, before[:])
+	rows_loaded(&m, before[0], before[1], refused, row("box", "e", {.Tailnet}))
+	testing.expect(t, has_sheet(&m, .Pairing), "a device found on Tailscale didn't pair by this code")
+	testing.expect_value(t, model.devices_joined_notice(&m), "Now syncing with box")
+
+	paired := row("Tower", "b", {.Paired, .Tailnet})
+	back := row("Den", "d", {.Paired})
+	cases := [?]struct {
+		rows:   [4]model.Device_Row,
+		notice: string,
+	} {
+		{{row("Studio", "c", {.Paired}), before[0], before[1], refused}, "Paired with Studio"},
+		{{before[0], paired, refused, row("box", "e", {.Tailnet})}, "Paired with Tower"},
+		{{before[0], before[1], back, row("box", "e", {.Tailnet})}, "Paired with Den"},
+	}
+	for &c in cases {
+		show_code(&m, before[:])
+		model.sheet_push(&m, {kind = .Enter_Address})
+		attempt := m.devices.pairing.attempt
+		rows_loaded(&m, ..c.rows[:])
+		testing.expect_value(t, model.devices_joined_notice(&m), c.notice)
+		testing.expect(t, !has_sheet(&m, .Pairing) && !has_sheet(&m, .Enter_Address), c.notice)
+		stopped, hung := hung_up(&m)
+		testing.expect(t, hung && stopped == attempt, c.notice)
 	}
 }
 

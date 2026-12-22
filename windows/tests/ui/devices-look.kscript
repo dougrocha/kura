@@ -154,9 +154,23 @@ expect role:image name:"Pairing QR code"
 tick 60000
 wait
 expect role:image name:"Pairing QR code"
-click role:button name:"Copy Link"
+expect role:text name:"Scan to pair"
+expect role:button name:Done count:0
+expect role:button name:"Copy Link" count:0
+right-click role:image name:"Pairing QR code"
+wait
+key Escape
+wait
+expect role:menu count:0
+expect role:dialog name:"Pair a Device"
+right-click role:image name:"Pairing QR code"
+wait
+click role:menu_item name:"Copy Link"
 expect-clipboard kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_
-expect role:button name:Copied
+expect role:text name:"Link copied"
+tick 2000
+wait
+expect role:text name:"Scan to pair"
 
 click role:button name:"Enter Address"
 wait
@@ -174,11 +188,10 @@ expect role:dialog name:"Pair a Device"
 answer devices files/devices/rows-joined.json
 tick 2000
 wait
-expect role:text name:"Paired with Pocket Phone"
-expect role:image name:"Pairing QR code"
-click role:button name:Done
-wait
 expect role:dialog name:"Pair a Device" count:0
+expect role:dialog name:Settings
+expect role:notice name:Notice text:"Paired with Pocket Phone"
+expect role:list_row name:"Pocket Phone"
 
 answer pairing error:internal
 click role:button name:"Pair a Device"
@@ -188,7 +201,25 @@ answer pairing files/devices/pairing.json
 click role:button name:"Try Again"
 wait
 expect role:image name:"Pairing QR code"
+key Escape
+wait
+expect role:dialog name:"Pair a Device" count:0
+click role:button name:"Pair a Device"
+wait
+click role:button name:"Enter Address"
+wait
+click role:button name:"Show QR Code"
+wait
+expect role:button name:"Enter Address" focused:yes
+clipboard "something else"
+key Shift+Tab
+key Shift+F10
+wait
 key Enter
+wait
+expect-clipboard kura://pair?address=100.64.0.7:7879&address=192.168.1.20:7879&key=TxqcAr530fBLOlVmd4iZqrvM3e7_ABEiM0RVZneImaoAESIzRFVmd4iZqrvM3e7_
+expect role:text name:"Link copied"
+click role:button name:Cancel
 wait
 expect role:dialog name:"Pair a Device" count:0
 
@@ -345,7 +376,7 @@ key Escape
 wait
 click role:button name:"Pair a Device"
 wait
-click role:button name:Done
+click role:button name:Cancel
 wait
 key Escape
 wait

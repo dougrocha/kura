@@ -557,7 +557,6 @@ join_named :: proc(j: Join) -> string {
 @(private = "file")
 pairing_clear :: proc(p: ^Pairing) {
 	delete(p.link)
-	delete(p.paired)
 	p^ = {}
 }
 
@@ -604,18 +603,20 @@ devices_on_rows_loaded :: proc(m: ^Model, v: Devices_Loaded) {
 		d.loading = false
 	}
 	if d.comparing {
+		joined, paired := "", false
 		#reverse for row in v.rows {
-			if row.fingerprint in d.known do continue
-			if d.pairing.phase == .Showing {
-				delete(d.pairing.paired)
-				d.pairing.paired = strings.clone(device_title(m, row))
+			if d.pairing.phase == .Showing && just_paired(m, row) {
+				joined, paired = row.fingerprint, true
 				break
 			}
-			delete(d.joined)
-			d.joined = strings.clone(row.fingerprint)
-			emit(m, Fx_Timer{timer = .Joined_Expiry, delay = JOINED_NOTICE_SECONDS})
-			break
+			if joined == "" && row.fingerprint not_in d.known do joined = row.fingerprint
 		}
+		if joined != "" {
+			delete(d.joined)
+			d.joined = strings.clone(joined)
+			emit(m, Fx_Timer{timer = .Joined_Expiry, delay = JOINED_NOTICE_SECONDS})
+		}
+		if paired do pairing_close(m)
 	}
 	clear(&d.known)
 	for row in v.rows do d.known[row.fingerprint] = true
@@ -626,6 +627,14 @@ devices_on_rows_loaded :: proc(m: ^Model, v: Devices_Loaded) {
 	d.rows = v.rows
 	free_msg_arena(old)
 	d.problem = .None
+}
+
+@(private = "file")
+just_paired :: proc(m: ^Model, row: Device_Row) -> bool {
+	if .Paired not_in row.trust do return false
+	before, known := device_row(m, row.fingerprint)
+	if !known do return row.fingerprint not_in m.devices.known
+	return .Paired not_in before.trust || device_issue(before^) == .Refused && device_issue(row) == .None
 }
 
 devices_on_pairing_started :: proc(m: ^Model, v: Pairing_Started) {
