@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-cargo build --release -p kura --bin kura
+CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" CFLAGS="${CFLAGS:-} -ffile-prefix-map=$HOME=~" \
+    cargo build --release -p kura --bin kura
 swift build -c release --package-path mac
 
 app=mac/build/Kura.app
@@ -12,11 +13,16 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "mac/.build/release/Kura" "$app/Contents/MacOS/Kura"
 # Not named `kura`: it would overwrite `Kura`, since the filesystem ignores case.
 cp target/release/kura "$app/Contents/MacOS/kura-server"
+strip -S "$app/Contents/MacOS/Kura"
 # The app must run on any Mac and be signed with the hardened runtime, which
 # refuses dylibs with a different Team ID (Homebrew's).
 if bad=$(otool -L "$app/Contents/MacOS/kura-server" | tail -n +2 | grep -E '^[[:space:]]*(/opt/homebrew|/usr/local)/'); then
     echo "error: kura-server links non-system libraries; it would crash on launch:" >&2
     echo "$bad" >&2
+    exit 1
+fi
+if grep -qrF "$HOME/" "$app"; then
+    echo "error: $app contains the path of your home folder" >&2
     exit 1
 fi
 xcrun actool mac/Resources/AppIcon.icon --compile "$app/Contents/Resources" \

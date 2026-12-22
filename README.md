@@ -65,6 +65,10 @@ To install the binary itself: `cargo install --path .`
 
 ### Mac app
 
+Download [Kura-Mac.zip](https://github.com/dougrocha/kura/releases/download/preview/Kura-Mac.zip)
+for a Mac with Apple silicon and macOS 26 or later, and drag Kura to
+Applications. To build it instead:
+
 ```sh
 just signing-identity   # once per Mac
 just install            # and again after changing the code
