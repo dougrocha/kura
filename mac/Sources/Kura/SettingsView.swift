@@ -179,10 +179,9 @@ private struct UpdateSection: View {
         BoxSection(title: "Updates") {
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 BoxLine(title: status(now: context.date)) {
-                    if updater.phase.needsYou {
-                        Button("Install") { updater.relaunch() }
-                    } else {
-                        Button("Check Now") { updater.checkForUpdates() }
+                    switch updater.phase {
+                    case .ready, .waitingForIdle: Button("Install") { updater.relaunch() }
+                    default: Button("Check Now") { updater.checkForUpdates() }
                     }
                 }
             }
@@ -194,17 +193,16 @@ private struct UpdateSection: View {
 
     private func status(now: Date) -> String {
         switch updater.phase {
-        case .current, .upToDate: "Up to date" + (updater.checkedAt.map { ", checked \(DeviceRow.ago($0, now: now))" } ?? "")
-        case .available, .ready: "An update is ready"
+        case .current, .upToDate:
+            updater.problem ?? ("Up to date" + (updater.checkedAt.map { ", checked \(DeviceRow.ago($0, now: now))" } ?? ""))
+        case .checking: "Checking…"
+        case .failed(let problem): problem
+        case .ready: "An update is ready"
         case .downloading: "Downloading update…"
         case .waitingForIdle: "Updates when hidden"
         case .relaunching: "Relaunching…"
         }
     }
-}
-
-private extension Updater.Phase {
-    var needsYou: Bool { self == .available || self == .ready }
 }
 
 private struct ResizableWindow: NSViewRepresentable {
