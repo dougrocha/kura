@@ -3,7 +3,6 @@ import SwiftUI
 struct ImageDetail: View {
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     @Environment(LibraryModel.self) private var library
-    @Environment(PictureFlights.self) private var flights
     let image: KuraImage
     @State private var renaming: String?
     @State private var belowHeight: CGFloat = 86
@@ -62,15 +61,11 @@ struct ImageDetail: View {
             image, client: library.client, maxPixel: 1000, playing: true, badgeInset: 12, togglable: true,
             autoplay: playback != .never
         ) {
-            Picture(image: image, fill: false)
+            Picture(image: image)
         }
         .id(image.hash)
         .clipShape(.rect(cornerRadius: Box.corner, style: .continuous))
         .burstOnCopy(image, cornerRadius: Box.corner)
-        .opacity(flights.arriving == image.hash ? 0 : 1)
-        .onGeometryChange(for: PictureFlights.Shown?.self) { [hash = image.hash, known = facts != nil] picture in
-            known ? PictureFlights.Shown(hash: hash, frame: picture.frame(in: .global)) : nil
-        } action: { flights.show($0) }
     }
 
     private var details: some View {
@@ -89,7 +84,6 @@ struct ImageDetail: View {
 struct Picture: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
-    let fill: Bool
     @State private var loaded: CGImage?
     @State private var failed = false
 
@@ -99,7 +93,7 @@ struct Picture: View {
             .overlay {
                 if let still = loaded ?? cached(.preview) ?? cached(.grid) {
                     Image(decorative: still, scale: 2).resizable().interpolation(.high)
-                        .aspectRatio(contentMode: fill ? .fill : .fit)
+                        .aspectRatio(contentMode: .fit)
                 } else if failed {
                     ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
                 } else {

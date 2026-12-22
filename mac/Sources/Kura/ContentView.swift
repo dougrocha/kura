@@ -6,7 +6,6 @@ struct ContentView: View {
     @State private var choosingFiles = false
     @State private var dropTargeted = false
     @State private var deleting: KuraImage?
-    @State private var flights = PictureFlights()
 
     static let sidebarWidth: CGFloat = 260
     static let detailMinimumWidth: CGFloat = 440
@@ -99,9 +98,6 @@ struct ContentView: View {
             .overlay { status }
             .notice(library.selected == nil ? library.notice : nil, at: .top) { library.dismissNotice() }
         }
-        .environment(flights)
-        .onChange(of: library.selection) { old, new in flights.move(from: old, to: new) }
-        .overlay { FlightStage(flights: flights) }
         .onDrop(of: NewImage.acceptedTypes, isTargeted: $dropTargeted) { providers in
             add(providers)
             return true
@@ -182,7 +178,6 @@ struct ContentView: View {
 
 struct ImageRow: View {
     @Environment(LibraryModel.self) private var library
-    @Environment(PictureFlights.self) private var flights
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     let image: KuraImage
@@ -210,7 +205,6 @@ struct ImageRow: View {
             .frame(width: 40, height: 40)
             .clipShape(.rect(cornerRadius: 8))
             .burstOnCopy(image, cornerRadius: 8)
-            .background { RowMarker(flights: flights, hash: image.hash) }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(image.name).lineLimit(1)
