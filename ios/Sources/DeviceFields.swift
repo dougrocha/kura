@@ -32,32 +32,30 @@ struct FieldBox<Content: View>: View {
     }
 }
 
-struct IconRow: View {
+struct IconMenu: View {
     @Binding var icon: DeviceIcon?
-    let automatic: DeviceIcon?
-    var fill = Color(.quaternarySystemFill)
+    let automatic: String
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(DeviceIcon.allCases) { choice in
-                let selected = choice == icon ?? automatic
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) { icon = choice }
-                } label: {
-                    Circle()
-                        .fill(selected ? Color.primary : fill)
-                        .overlay {
-                            Image(systemName: choice.symbol)
-                                .font(.system(size: 19, weight: .medium))
-                                .foregroundStyle(selected ? Color(.systemBackground) : Color.primary)
-                        }
-                        .contentShape(.circle)
+        Menu {
+            Picker("Icon", selection: $icon) {
+                Label("Automatic", systemImage: automatic).tag(DeviceIcon?.none)
+                Section {
+                    ForEach(DeviceIcon.allCases) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(choice.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon?.symbol ?? automatic).font(.system(size: 19, weight: .medium))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(Color(.label))
+            .frame(minWidth: 44, minHeight: 22, alignment: .trailing)
+            .contentShape(.rect.inset(by: -12))
         }
-        .animation(.snappy(duration: 0.25), value: automatic)
+        .accessibilityLabel("Choose Device Icon")
+        .accessibilityValue(icon?.title ?? "Automatic")
     }
 }

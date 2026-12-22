@@ -165,6 +165,7 @@ private struct ManualPage: View {
                         .submitLabel(.next)
                         .focused($focus, equals: .name)
                         .onSubmit { focus = .address }
+                    IconMenu(icon: $icon, automatic: DeviceRow.symbol(for: name.isEmpty ? address : name))
                 }
                 FieldBox(title: "Address", tapped: { focus = .address }) {
                     TextField("Address", text: $address, prompt: Text(verbatim: ""))
@@ -179,7 +180,6 @@ private struct ManualPage: View {
                         .overlay(alignment: .leading) { if address.isEmpty { AddressExamples() } }
                 }
             }
-            IconRow(icon: $icon, automatic: DeviceIcon(rawValue: DeviceRow.symbol(for: name.isEmpty ? address : name)))
             if let failure {
                 ProblemView(problem: failure, compact: true)
                     .frame(maxWidth: .infinity, alignment: .leading)

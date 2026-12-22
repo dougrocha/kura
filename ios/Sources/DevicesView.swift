@@ -253,6 +253,7 @@ private struct DeviceDetail: View {
                     TextField("Name", text: editingName, prompt: Text(device.name).foregroundStyle(Color(.label)))
                         .accessibilityIdentifier("Name")
                         .submitLabel(.done)
+                    IconMenu(icon: editingIcon, automatic: DeviceRow.symbol(for: device.name))
                 }
             }
             if let address = device.tailscaleName {
@@ -261,11 +262,6 @@ private struct DeviceDetail: View {
                         Text(address).foregroundStyle(.secondary).nameLine().textSelection(.enabled)
                     }
                 }
-            }
-            Section {
-                IconRow(icon: editingIcon, automatic: automatic, fill: Color(.secondarySystemGroupedBackground))
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
             }
             Section {
                 FieldRow(title: "Status") {
@@ -310,15 +306,12 @@ private struct DeviceDetail: View {
         }
     }
 
-    private var automatic: DeviceIcon? { DeviceIcon(rawValue: DeviceRow.symbol(for: initial.name)) }
-
     private var editingIcon: Binding<DeviceIcon?> {
         Binding {
             saved.icon.flatMap(DeviceIcon.init(rawValue:))
         } set: { new in
             let current = saved
-            let icon = new == automatic || new?.symbol == current.icon ? nil : new?.symbol
-            if icon != current.icon { model.setLabel(DeviceLabel(name: current.name, icon: icon), for: initial.fingerprint) }
+            if new?.symbol != current.icon { model.setLabel(DeviceLabel(name: current.name, icon: new?.symbol), for: initial.fingerprint) }
         }
     }
 

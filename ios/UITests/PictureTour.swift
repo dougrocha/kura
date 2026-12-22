@@ -25,6 +25,9 @@ final class PictureTour: KuraTestCase {
         goBack(from: "Alex's MacBook Pro")
         tap(device("Studio Mac"))
         picture("device-page")
+        tap(app.buttons["Choose Device Icon"])
+        picture("device-icons")
+        tap(app.buttons["Automatic"])
         goBack(from: "Studio Mac")
         goBack(from: "Devices")
 
