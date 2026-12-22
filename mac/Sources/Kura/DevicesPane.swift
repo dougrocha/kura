@@ -10,136 +10,23 @@ struct DevicesDetail: View {
             DevicesPane(control: SyncControl(address: address)).id(address)
         case .off(let why):
             ContentUnavailableView("Sync Is Off", systemImage: "laptopcomputer.and.iphone", description: Text(why))
+                .toolbar { ToolbarHeight() }
         case .unknown:
             if library.error != nil {
                 ContentUnavailableView(
                     "Sync Isn't Available", systemImage: "laptopcomputer.and.iphone",
                     description: Text("Kura's server isn't running."))
+                    .toolbar { ToolbarHeight() }
             } else {
-                ProgressView("Starting…")
+                ProgressView("Starting…").toolbar { ToolbarHeight() }
             }
         }
-    }
-}
-
-
-struct DeviceSheet: View {
-    let model: DevicesModel
-    let device: DeviceRow
-    let remove: () -> Void
-    let tryAgain: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var icon: DeviceIcon?
-
-    init(model: DevicesModel, device: DeviceRow, remove: @escaping () -> Void, tryAgain: @escaping () -> Void) {
-        self.model = model
-        self.device = device
-        self.remove = remove
-        self.tryAgain = tryAgain
-        _name = State(initialValue: device.label.name ?? "")
-        _icon = State(initialValue: device.label.icon.flatMap(DeviceIcon.init(rawValue:)))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            header
-            if let name = device.tailscaleName {
-                field("Tailscale Name") {
-                    Text(name)
-                        .nameLine()
-                        .textSelection(.enabled)
-                        .help(name)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fieldBackground()
-                }
-            }
-            field("Name") { nameField }
-            buttons
-        }
-        .padding(24)
-        .frame(width: 440)
-    }
-
-    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(title)
-            content()
-        }
-    }
-
-    private var nameField: some View {
-        HStack(spacing: 10) {
-            Menu {
-                Picker("Icon", selection: $icon) {
-                    Label("Automatic", systemImage: DeviceRow.symbol(for: device.name)).tag(DeviceIcon?.none)
-                    Divider()
-                    ForEach(DeviceIcon.allCases) { Label($0.title, systemImage: $0.symbol).tag(Optional($0)) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                Image(systemName: icon?.symbol ?? DeviceRow.symbol(for: device.name))
-                    .frame(width: 24)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.visible)
-            .fixedSize()
-            .help("Choose Icon")
-            .accessibilityLabel("Icon")
-            TextField("Name", text: $name, prompt: Text(device.name))
-                .textFieldStyle(.plain)
-                .labelsHidden()
-        }
-        .fieldBackground()
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon?.symbol ?? DeviceRow.symbol(for: device.name))
-                .font(.system(size: 34))
-                .frame(width: 44)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(DeviceLabel(name: name).name ?? device.name).font(.title3.bold()).nameLine()
-                Text(device.state.words()).foregroundStyle(.secondary)
-                if let note = device.state.explanation ?? (device.isPhone ? DeviceWords.phoneNote : nil) {
-                    Text(note).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var buttons: some View {
-        HStack {
-            Button(action: remove) { Text("Remove…").foregroundStyle(.red) }
-            Spacer()
-            if let action = device.state.action {
-                Button(action.title, action: tryAgain)
-            }
-            Button("Done") {
-                model.setLabel(DeviceLabel(name: name, icon: icon?.symbol), for: device.fingerprint)
-                dismiss()
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-        }
-        .buttonStyle(.bordered)
-    }
-}
-
-private extension View {
-    func fieldBackground() -> some View {
-        padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
     }
 }
 
 struct DevicesPane: View {
     @State private var model: DevicesModel
+    @State private var path: [DeviceRow.ID] = []
     @State private var removing: DeviceRow?
     @State private var adding: AddRequest?
 
@@ -152,111 +39,204 @@ struct DevicesPane: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                ThisMacCard(model: model) { adding = AddRequest() }
-            } header: {
-                SectionTitle("This Mac")
-            }
-
-            Section {
-                if model.devices.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("No devices yet").font(.headline)
-                        Text("Click Pair to add another device.").foregroundStyle(.secondary)
+        NavigationStack(path: $path) {
+            BoxPage {
+                ThisMacBox(model: model)
+                VStack(spacing: Box.small) {
+                    if model.devices.isEmpty {
+                        HStack {
+                            Text("No devices yet").foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Pair") { adding = AddRequest() }
+                        }
+                        .padding(.horizontal, Box.inset)
+                        .boxed()
                     }
-                } else {
                     ForEach(model.devices) { device in
-                        DeviceRowView(
-                            model: model, device: device, remove: { removing = device })
+                        DeviceBox(device: device) { path = [device.id] }
+                            .contextMenu {
+                                if let action = device.state.action {
+                                    Button(action.title) { Task { await model.syncNow() } }.disabled(model.isSyncing)
+                                }
+                                Button(DeviceWords.removeButton, role: .destructive) { removing = device }
+                            }
                     }
                 }
-                if let problem = model.error {
-                    ProblemView(problem: problem, compact: true)
-                }
-            } header: {
-                SectionTitle("Other Devices")
+                if let problem = model.error { ProblemView(problem: problem, compact: true) }
+                TailscaleSection(model: model)
+                    .padding(.horizontal, Box.inset)
+                    .padding(.vertical, 10)
+                    .boxed()
             }
-
-            TailscaleSection(model: model)
+            .navigationTitle(SettingsView.Pane.devices.title)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Pair", systemImage: "qrcode") { adding = AddRequest() }
+                        .help("Pair a device")
+                }
+            }
+            .navigationDestination(for: DeviceRow.ID.self) { id in
+                if let device = model.devices.first(where: { $0.id == id }) {
+                    DevicePage(model: model, device: device) { removing = device }
+                }
+            }
         }
-        .formStyle(.grouped)
-        .buttonStyle(.bordered)
         .joinedNotice(model)
         .task { await model.keepRefreshing() }
         .sheet(item: $adding) { _ in PairingSheet(model: model) }
+        .removeConfirmation($removing, model: model) { path = [] }
+        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showDevice)) { _ in path = model.devices.prefix(1).map(\.id) }
         .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showPairing)) { _ in adding = AddRequest() }
-        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.closeSheets)) { _ in adding = nil }
-        .removeConfirmation($removing, model: model)
+        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.closeSheets)) { _ in
+            path = []
+            adding = nil
+        }
     }
 }
 
-private struct ThisMacCard: View {
+private struct ThisMacBox: View {
     let model: DevicesModel
-    let pair: () -> Void
 
     var body: some View {
-        let name = model.thisDevice?.name ?? "This Mac"
-        ThisDeviceRow(name: name, subtitle: model.tailnet.name ?? "This Mac", loading: model.thisDevice == nil) {
-            Button(action: pair) { Label("Pair", systemImage: "qrcode") }
-                .buttonStyle(.borderedProminent)
-                .fixedSize()
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.thisDevice?.name ?? "This Mac").fontWeight(.medium).nameLine()
+                if let address = model.tailnet.name {
+                    Text(address).font(.subheadline).foregroundStyle(.secondary).nameLine().textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 8)
+            if model.thisDevice != nil { Text("This Mac").foregroundStyle(.secondary) }
         }
+        .padding(.horizontal, Box.inset)
+        .padding(.vertical, 10)
+        .boxed()
         .accessibilityElement(children: .contain)
     }
 }
 
-private struct DeviceRowView: View {
+private struct DeviceBox: View {
+    let device: DeviceRow
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                DeviceGlyph(symbol: device.symbol)
+                    .frame(width: 30)
+                    .overlay(alignment: .bottomTrailing) { DeviceDot(state: device.state).offset(x: 2, y: 2) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.title).fontWeight(.medium).nameLine()
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(device.state.words(now: context.date)).font(.subheadline).foregroundStyle(.secondary).nameLine()
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, Box.inset)
+            .padding(.vertical, 10)
+            .boxed()
+            .overlay {
+                RoundedRectangle(cornerRadius: Box.corner, style: .continuous)
+                    .fill(Color.primary.opacity(hovering ? 0.04 : 0))
+                    .allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct DeviceDot: View {
+    let state: DeviceState
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 8, height: 8)
+            .padding(2)
+            .background(Color(nsColor: .windowBackgroundColor), in: .circle)
+            .accessibilityHidden(true)
+    }
+
+    private var color: Color {
+        switch state.tone {
+        case .green: .green
+        case .red: .red
+        case .grey: .orange
+        }
+    }
+}
+
+private struct DevicePage: View {
     let model: DevicesModel
     let device: DeviceRow
     let remove: () -> Void
-    @State private var showingInfo = false
-    @State private var working = false
+    @State private var name: String
 
-    var body: some View {
-        DeviceLine(device: device) {
-            if working { ProgressView().controlSize(.small) }
-            if let action = device.state.action {
-                Button(action.title) { run() }.disabled(working)
-            }
-            Button { showingInfo = true } label: {
-                Image(systemName: "info.circle").imageScale(.large)
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Details")
-        }
-        .contentShape(.rect)
-        .onTapGesture { showingInfo = true }
-        .sheet(isPresented: $showingInfo) {
-            DeviceSheet(
-                model: model,
-                device: device,
-                remove: {
-                    showingInfo = false
-                    remove()
-                },
-                tryAgain: {
-                    showingInfo = false
-                    run()
-                })
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showDevice)) { _ in
-            if model.devices.first?.id == device.id { showingInfo = true }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.closeSheets)) { _ in showingInfo = false }
-        .help(device.state.explanation ?? "Click for details")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "Details") { showingInfo = true }
+    init(model: DevicesModel, device: DeviceRow, remove: @escaping () -> Void) {
+        self.model = model
+        self.device = device
+        self.remove = remove
+        _name = State(initialValue: device.title)
     }
 
-    private func run() {
-        guard !working else { return }
-        working = true
-        Task {
-            defer { working = false }
-            await model.syncNow()
+    var body: some View {
+        BoxPage(spacing: Box.small) {
+            NameBox(name: $name, prompt: device.name, icon: icon, automatic: DeviceRow.symbol(for: device.name))
+            if let address = device.tailscaleName ?? device.address {
+                FieldBox(title: "Address") {
+                    Text(address).foregroundStyle(.secondary).nameLine().textSelection(.enabled)
+                }
+            }
+            FieldBox(title: "Status") {
+                HStack {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        Text(device.state.words(now: context.date))
+                            .foregroundStyle(device.state.tone == .red ? .red : .secondary)
+                    }
+                    if let action = device.state.action {
+                        Spacer(minLength: 8)
+                        Button(action.title) { Task { await model.syncNow() } }.disabled(model.isSyncing)
+                    }
+                }
+            }
+            if device.state.tone == .red, let advice = device.state.explanation {
+                Text(advice)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Box.inset)
+            }
+            Button(action: remove) { Text(DeviceWords.removeButton).foregroundStyle(.red) }
+                .controlSize(.large)
+                .buttonBorderShape(.capsule)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 6)
         }
+        .navigationTitle(device.title)
+        .onChange(of: name) {
+            let label = DeviceLabel(name: name == device.name ? nil : name, icon: device.label.icon)
+            if label != device.label { save(label) }
+        }
+    }
+
+    private var icon: Binding<DeviceIcon?> {
+        Binding {
+            device.label.icon.flatMap(DeviceIcon.init(rawValue:))
+        } set: { new in
+            save(DeviceLabel(name: device.label.name, icon: new?.symbol))
+        }
+    }
+
+    private func save(_ label: DeviceLabel) {
+        model.setLabel(label, for: device.fingerprint)
     }
 }
 #endif

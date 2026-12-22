@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var choosingFiles = false
     @State private var dropTargeted = false
     @State private var deleting: KuraImage?
+    @State private var flights = PictureFlights()
 
     static let sidebarWidth: CGFloat = 260
     static let detailMinimumWidth: CGFloat = 440
@@ -96,8 +97,11 @@ struct ContentView: View {
                 }
             }
             .overlay { status }
-            .notice(library.notice, at: .top) { library.dismissNotice() }
+            .notice(library.selected == nil ? library.notice : nil, at: .top) { library.dismissNotice() }
         }
+        .environment(flights)
+        .onChange(of: library.selection) { old, new in flights.move(from: old, to: new) }
+        .overlay { FlightStage(flights: flights) }
         .onDrop(of: NewImage.acceptedTypes, isTargeted: $dropTargeted) { providers in
             add(providers)
             return true
@@ -178,6 +182,7 @@ struct ContentView: View {
 
 struct ImageRow: View {
     @Environment(LibraryModel.self) private var library
+    @Environment(PictureFlights.self) private var flights
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
     let image: KuraImage
@@ -205,13 +210,14 @@ struct ImageRow: View {
             .frame(width: 40, height: 40)
             .clipShape(.rect(cornerRadius: 8))
             .burstOnCopy(image, cornerRadius: 8)
+            .background { RowMarker(flights: flights, hash: image.hash) }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(image.name).lineLimit(1)
                 if let subtitle {
                     subtitle
                         .font(.subheadline)
-                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -237,6 +243,7 @@ extension ImageRow {
 struct Thumbnail: View {
     let source: ThumbnailSource?
     let cornerRadius: CGFloat
+    static let pixels = 128
     @State private var loaded: CGImage?
 
     var body: some View {
@@ -249,86 +256,9 @@ struct Thumbnail: View {
             .clipShape(.rect(cornerRadius: cornerRadius))
             .task(id: source) {
                 guard let source else { return }
-                loaded = ThumbnailLoader.cached(source, maxPixel: 128)
-                if loaded == nil { loaded = await ThumbnailLoader.load(source, maxPixel: 128) }
+                loaded = ThumbnailLoader.cached(source, maxPixel: Self.pixels)
+                if loaded == nil { loaded = await ThumbnailLoader.load(source, maxPixel: Self.pixels) }
             }
-    }
-}
-
-struct PreviewImage: View {
-    let source: ThumbnailSource?
-    @State private var loaded: CGImage?
-    @State private var failed = false
-
-    var body: some View {
-        Group {
-            if let loaded {
-                Image(decorative: loaded, scale: 2).resizable().scaledToFit()
-            } else if failed {
-                ContentUnavailableView("Can't Load Preview", systemImage: "exclamationmark.triangle")
-            } else {
-                ProgressView()
-            }
-        }
-        .task(id: source) {
-            guard let source else { return }
-            loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels)
-            failed = loaded == nil
-        }
-    }
-}
-
-struct ImageDetail: View {
-    @AppStorage(GIFPlayback.key) private var playback = GIFPlayback.selected
-    @Environment(LibraryModel.self) private var library
-    let image: KuraImage
-    @State private var renaming: String?
-
-    private var facts: ImageFacts? { library.facts[image.hash] }
-    private var pixels: CGSize? { facts?.size }
-
-    private var info: String {
-        var parts = image.showsGIFBadge ? [] : [image.mimeType?.split(separator: "/").last.map { $0.uppercased() } ?? "Image"]
-        if image.showsGIFBadge, let duration = facts?.duration { parts.append("\(max(1, Int(duration.rounded()))) s") }
-        if let pixels { parts.append("\(Int(pixels.width)) × \(Int(pixels.height))") }
-        return parts.joined(separator: ", ")
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-            AnimatedImage(
-                image, client: library.client, maxPixel: 1000, playing: true, badgeInset: 10, togglable: true,
-                autoplay: playback != .never
-            ) {
-                PreviewImage(source: library.thumbnail(image, size: .preview))
-            }
-            .aspectRatio(pixels.map { $0.width / max($0.height, 1) }, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: pixels == nil ? 0 : 10))
-            .burstOnCopy(image, cornerRadius: pixels == nil ? 0 : 10)
-            .frame(maxWidth: .infinity, maxHeight: pixels == nil ? .infinity : nil)
-            .layoutPriority(1)
-            .padding(.bottom, 16)
-            NameField(image: image, editing: Binding(
-                get: { renaming == image.hash },
-                set: { renaming = $0 ? image.hash : nil }
-            ))
-            .id(image.hash)
-            Text(info)
-                .font(.subheadline)
-                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                .padding(.top, 2)
-                .padding(.bottom, 16)
-            DetailPills(image: image).id(image.hash)
-                .frame(maxWidth: 560)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 32)
-        .padding(.top, 28)
-        .padding(.bottom, 36)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: library.renameRequests) { renaming = library.selected?.hash }
-        .task(id: image.hash) { _ = await library.facts(for: image) }
     }
 }
 

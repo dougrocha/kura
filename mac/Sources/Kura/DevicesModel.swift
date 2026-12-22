@@ -136,6 +136,9 @@ final class DevicesModel {
         let device = try await control.pair(target)
         if !label.isEmpty { labels.set(label, for: device.fingerprint) }
         await refresh()
+        #if os(macOS)
+        if let row = devices.first(where: { $0.fingerprint == device.fingerprint }) { joined = Joined(device: row) }
+        #endif
         return device
     }
 
@@ -143,10 +146,24 @@ final class DevicesModel {
         joined = nil
     }
 
+    #if os(macOS)
+    private static func pairedAgain(from old: [DeviceRow], to new: [DeviceRow]) -> DeviceRow? {
+        new.last { device in
+            guard device.isPaired, let before = old.first(where: { $0.fingerprint == device.fingerprint }) else { return false }
+            return !before.isPaired || (before.issue == .refused && device.issue == nil)
+        }
+    }
+    #endif
+
     private func apply(_ rows: [DeviceRow]) {
         if let known, let new = rows.last(where: { !known.contains($0.fingerprint) }) {
             joined = Joined(device: labelled([new])[0])
         }
+        #if os(macOS)
+        if known != nil, let again = Self.pairedAgain(from: self.rows, to: rows) {
+            joined = Joined(device: labelled([again])[0])
+        }
+        #endif
         known = Set(rows.map(\.fingerprint))
         self.rows = rows
         devices = labelled(rows)

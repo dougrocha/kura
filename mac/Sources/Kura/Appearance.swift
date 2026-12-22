@@ -75,16 +75,6 @@ extension Appearance {
     var tileTitle: String { self == .system ? "Auto" : title }
 }
 
-extension GIFPlayback {
-    var summary: String {
-        switch self {
-        case .always: "Every GIF moves."
-        case .selected: "A GIF moves when you select it."
-        case .never: "GIFs stay still."
-        }
-    }
-}
-
 struct AppearanceTiles: View {
     @Binding var selection: Appearance
 

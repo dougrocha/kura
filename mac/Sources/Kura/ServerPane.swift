@@ -67,29 +67,6 @@ extension LibraryModel {
     }
 }
 
-struct SettingsIcon: View {
-    #if os(macOS)
-    static let side: CGFloat = 22
-    #else
-    static let side: CGFloat = 30
-    #endif
-
-    let symbol: String
-    let color: Color
-    var size: CGFloat = SettingsIcon.side
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(color.gradient)
-            .overlay {
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: size, height: size)
-    }
-}
-
 enum RowIcon {
     #if os(macOS)
     static let side: CGFloat = 28
