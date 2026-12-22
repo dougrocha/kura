@@ -239,6 +239,8 @@ private struct DeviceDetail: View {
     @State private var removing: DeviceRow?
     @State private var name: String
 
+    private static let groupGap: CGFloat = 20
+
     init(model: DevicesModel, initial: DeviceRow) {
         self.model = model
         self.initial = initial
@@ -256,6 +258,7 @@ private struct DeviceDetail: View {
                     IconMenu(icon: editingIcon, automatic: DeviceRow.symbol(for: device.name))
                 }
             }
+            .listSectionSpacing(device.tailscaleName == nil ? Self.groupGap : CardMetrics.small)
             if let address = device.tailscaleName {
                 Section {
                     FieldRow(title: "Address") {
@@ -281,7 +284,7 @@ private struct DeviceDetail: View {
                 Button(DeviceWords.removeButton, role: .destructive) { removing = device }
             }
         }
-        .listSectionSpacing(CardMetrics.small)
+        .listSectionSpacing(Self.groupGap)
         .environment(\.defaultMinListRowHeight, CardMetrics.row)
         .navigationTitle(device.title)
         .navigationBarTitleDisplayMode(.inline)
