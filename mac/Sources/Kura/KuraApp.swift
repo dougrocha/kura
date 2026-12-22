@@ -43,6 +43,7 @@ struct KuraApp: App {
                 .environment(appDelegate.hotKeyStatus)
         }
         .windowResizability(.contentMinSize)
+        .defaultSize(width: SettingsView.sidebarWidth + SettingsView.paneWidth, height: 650)
         .windowToolbarStyle(.unified)
         .restorationBehavior(.disabled)
         .commandsRemoved()
@@ -67,6 +68,7 @@ struct ImageCommands: Commands {
                 Divider()
                 Button("Delete…") { library.requestDelete() }
                     .keyboardShortcut(keys.shortcut(for: .delete))
+                    .disabled(library.isEditing)
             }
             .disabled(!enabled)
         }

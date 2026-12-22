@@ -17,74 +17,39 @@ struct PairingSheet: View {
         let link: String
     }
 
-    private static let side: CGFloat = 230
+    private static let width: CGFloat = 360
+    private static let side = width - 2 * Box.inset
 
     var body: some View {
-        VStack(spacing: 16) {
+        Group {
             if manual {
-                Text("Set Up Manually").font(.headline)
                 ManualEntry(model: model, back: { manual = false }, paired: { dismiss() })
             } else {
-                content
-                buttons
+                VStack(spacing: Box.gap) {
+                    code
+                    words
+                    buttons
+                }
             }
         }
-        .padding(28)
-        .frame(width: 340)
+        .padding(Box.inset)
+        .frame(width: Self.width)
         .task(id: attempt) { await show() }
         .task { await watchForDevices() }
         .onChange(of: model.joined) { _, joined in
             guard let joined, !manual else { return }
-            paired = joined.device.title
+            withAnimation(.snappy) { paired = joined.device.title }
             model.dismissJoined()
         }
         .onExitCommand { dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: ScreenTour.showManual)) { _ in manual = true }
     }
 
-    private var buttons: some View {
-        HStack {
-            Button("Set Up Manually") { manual = true }
-                .help("Pair by address or by the link another device shows")
-            Spacer()
-            Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-        }
-    }
-
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private var code: some View {
         if let offer {
-            VStack(spacing: 16) {
-                offer.qr
-                    .padding(12)
-                    .background(.white, in: .rect(cornerRadius: 16))
-                    .accessibilityLabel("Pairing QR code")
-                VStack(spacing: 4) {
-                    if let paired {
-                        Label {
-                            Text("Paired with \(paired)").fontWeight(.semibold)
-                        } icon: {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        }
-                    } else {
-                        Text("Scan with Kura on your other device")
-                    }
-                    if let name = model.tailnet.name {
-                        Text(name).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                }
-                .multilineTextAlignment(.center)
-                Button(copied ? "Link Copied" : "Copy Link", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(offer.link, forType: .string)
-                }
-                .task(id: copied) {
-                    guard copied else { return }
-                    try? await Task.sleep(for: .seconds(1.4))
-                    copied = false
-                }
-            }
-            .padding(.top, 12)
+            offer.qr
+                .clipShape(.rect(cornerRadius: Box.corner, style: .continuous))
+                .accessibilityLabel("Pairing QR code")
         } else if let failure {
             ProblemView(problem: failure) {
                 Button("Try Again") { attempt += 1 }
@@ -93,6 +58,42 @@ struct PairingSheet: View {
         } else {
             ProgressView().frame(width: Self.side, height: Self.side)
         }
+    }
+
+    @ViewBuilder private var words: some View {
+        if let paired {
+            Label {
+                Text("Paired with \(paired)")
+            } icon: {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+            .font(.title3.weight(.semibold))
+        } else if offer != nil {
+            Text("Scan with Kura on your other device").font(.title3.weight(.semibold))
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: Box.small) {
+            RoundButton(symbol: "keyboard", label: "Set Up Manually") { manual = true }
+            Button(copied ? "Copied" : "Copy Link", action: copyLink)
+                .wideButton()
+                .disabled(offer == nil)
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(1.4))
+                    copied = false
+                }
+            Button("Done") { dismiss() }
+                .wideButton(prominent: true)
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private func copyLink() {
+        guard let offer else { return }
+        NSPasteboard.general.clearContents()
+        copied = NSPasteboard.general.setString(offer.link, forType: .string)
     }
 
     private func show() async {
@@ -129,7 +130,7 @@ private struct QRCode: View {
         guard let output = filter.outputImage?.insettingQuietZone(),
             let modules = CIContext().createCGImage(output, from: output.extent)
         else { return nil }
-        let scale = 2 * max(1, Int(limit) / modules.width)
+        let scale = max(1, Int(2 * limit) / modules.width)
         let side = modules.width * scale
         guard
             let context = CGContext(
@@ -159,49 +160,62 @@ private struct ManualEntry: View {
     let model: DevicesModel
     let back: () -> Void
     let paired: () -> Void
-    @State private var entry = ""
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var address = ""
+    @State private var icon: DeviceIcon?
     @State private var working = false
     @State private var failure: Problem?
-    @FocusState private var focused: Bool
+    @FocusState private var focus: Field?
 
-    private var target: String? { DevicesModel.target(from: entry) }
+    private enum Field { case name, address }
+
+    private var target: String? { DevicesModel.target(from: address) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            TextField("Address", text: $entry, prompt: Text("Address or pairing link"))
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .disabled(working)
-                .onSubmit(pair)
-                .onChange(of: entry) { failure = nil }
-            Text("Enter your other device's Tailscale name or address, or paste its pairing link.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+        VStack(spacing: Box.gap) {
+            VStack(spacing: Box.small) {
+                FieldBox(title: "Name", tapped: { focus = .name }) {
+                    TextField("Name", text: $name, prompt: Text("Optional"))
+                        .focused($focus, equals: .name)
+                        .onSubmit(pair)
+                }
+                FieldBox(title: "Address", tapped: { focus = .address }) {
+                    TextField("Address", text: $address, prompt: Text("Address or pairing link"))
+                        .focused($focus, equals: .address)
+                        .onSubmit(pair)
+                        .onChange(of: address) { failure = nil }
+                }
+            }
+            IconRow(icon: $icon, automatic: DeviceIcon(rawValue: DeviceRow.symbol(for: name.isEmpty ? address : name)))
             if let failure {
                 ProblemView(problem: failure, compact: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Box.inset)
             }
-            HStack {
-                if working { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Show QR Code", action: back)
+            HStack(spacing: Box.small) {
+                RoundButton(symbol: "qrcode", label: "Show QR Code", action: back)
+                Button("Cancel") { dismiss() }
+                    .wideButton()
                     .keyboardShortcut(.cancelAction)
-                Button("Pair", action: pair)
-                    .buttonStyle(.borderedProminent)
+                Button(working ? "Pairing" : "Pair", action: pair)
+                    .wideButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(target == nil || working)
             }
         }
-        .onAppear { focused = true }
+        .disabled(working)
+        .onAppear { focus = .address }
     }
 
     private func pair() {
-        guard let target, !working else { return }
+        guard !working else { return }
+        guard let target else { return focus = .address }
         working = true
         failure = nil
         Task {
             defer { working = false }
             do {
-                try await model.pair(target)
+                try await model.pair(target, label: DeviceLabel(name: name, icon: icon?.symbol))
                 paired()
             } catch {
                 failure = .pairing(error)

@@ -10,37 +10,26 @@ struct KeyboardPane: View {
     @State private var reserved: KeyCombo?
 
     var body: some View {
-        Form {
-            Section {
-                row(.quickPick)
-            } header: {
-                SectionTitle("Global")
-            } footer: {
+        BoxPage {
+            VStack(alignment: .leading, spacing: Box.small) {
+                BoxSection(title: "From Any App") { row(.quickPick) }
                 if let taken = keys.quickPickEnabled ? status.taken : nil {
-                    Text("\(taken.label) is in use by another app. Pick another.").foregroundStyle(.orange)
-                } else {
-                    Text("Works from any app, even when Kura isn't in front.")
+                    Text("\(taken.label) is in use by another app. Pick another.")
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, Box.inset)
                 }
             }
-
-            Section {
+            BoxSection(title: "In Kura") {
                 ForEach(KeyCommand.allCases.filter { !$0.isGlobal }) { row($0) }
-            } header: {
-                SectionTitle("App")
-            } footer: {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(recording == nil ? "Click a shortcut, then press keys." : "")
-                    Spacer(minLength: 12)
-                    Button("Restore Defaults") {
-                        keys.resetAll()
-                        keys.quickPickEnabled = true
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault) && keys.quickPickEnabled)
-                }
             }
+            Button("Restore Defaults") {
+                keys.resetAll()
+                keys.quickPickEnabled = true
+            }
+            .disabled(KeyCommand.allCases.allSatisfy(keys.isDefault) && keys.quickPickEnabled)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .formStyle(.grouped)
         .alert(
             "Shortcut in Use",
             isPresented: Binding(get: { conflict != nil }, set: { if !$0 { conflict = nil } }),
@@ -67,7 +56,7 @@ struct KeyboardPane: View {
 
     private func row(_ command: KeyCommand) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            LabeledContent(command.title) { recorder(command) }
+            BoxLine(title: command.title) { recorder(command) }
             if recording == command {
                 Text("Esc cancels, Delete clears.").font(.footnote).foregroundStyle(.secondary)
             }

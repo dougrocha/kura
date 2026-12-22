@@ -32,6 +32,7 @@ final class LibraryModel {
     private(set) var snippets: [KuraImage.ID: Snippet] = [:]
     private(set) var searchError: String?
     var isSearching = false
+    var isEditing = false
     private(set) var searchRequests = 0
     private(set) var addRequests = 0
     private(set) var renameRequests = 0

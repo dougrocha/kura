@@ -6,6 +6,7 @@ enum ScreenTour {
     static let showPane = Notification.Name("KuraScreenTourShowPane")
     static let showDevice = Notification.Name("KuraScreenTourShowDevice")
     static let showPairing = Notification.Name("KuraScreenTourShowPairing")
+    static let showManual = Notification.Name("KuraScreenTourShowManual")
     static let closeSheets = Notification.Name("KuraScreenTourCloseSheets")
 
     static func run(library: LibraryModel, launcher: LauncherPanel) async {
@@ -51,12 +52,13 @@ enum ScreenTour {
                 await shot(settings, "mac-settings-\(pane.title.lowercased())-\(name)")
                 if pane == .devices {
                     NotificationCenter.default.post(name: showDevice, object: nil)
-                    guard let sheet = await window(where: \.isSheet) else { return finish("the device sheet didn't open") }
-                    await shot(sheet, "mac-device-sheet-\(name)")
+                    await shot(settings, "mac-device-\(name)")
                     await closeSheets(of: settings)
                     NotificationCenter.default.post(name: showPairing, object: nil)
-                    guard let pairing = await window(where: { $0.isSheet && $0 !== sheet && $0.isVisible }) else { return finish("the Pair sheet didn't open") }
+                    guard let pairing = await window(where: \.isSheet) else { return finish("the Pair sheet didn't open") }
                     await shot(pairing, "mac-pair-sheet-\(name)", settle: .seconds(2))
+                    NotificationCenter.default.post(name: showManual, object: nil)
+                    await shot(pairing, "mac-pair-manual-\(name)")
                     await closeSheets(of: settings)
                 }
             }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct NameField: View {
@@ -9,60 +10,41 @@ struct NameField: View {
     @State private var hovering = false
     @FocusState private var focused: Bool
 
+    private static let bleed: CGFloat = 8
+
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Group {
                 if editing {
-                    Text(draft.isEmpty ? "Name" : draft)
-                        .lineLimit(1)
-                        .padding(.horizontal, 24)
-                        .hidden()
-                        .frame(minWidth: 200, maxWidth: 320)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .overlay {
-                            TextField("Name", text: $draft)
-                                .textFieldStyle(.plain)
-                                .multilineTextAlignment(.center)
-                                .focused($focused)
-                                .onSubmit(save)
-                                .onExitCommand(perform: cancel)
-                                .onAppear {
-                                    draft = image.name
-                                    focused = true
-                                }
-                                .onChange(of: focused) { if !focused && editing { save() } }
-                                .onChange(of: draft) { failure = nil }
+                    TextField("Name", text: $draft)
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onSubmit(save)
+                        .onExitCommand(perform: cancel)
+                        .onAppear {
+                            draft = image.name
+                            focused = true
                         }
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 7))
-                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5) }
+                        .onChange(of: focused) { if !focused && editing { save() } }
+                        .onChange(of: draft) { failure = nil }
+                        .editsImage(focused)
                 } else {
-                    Button { editing = true } label: {
-                        HStack(spacing: 6) {
-                            Text(image.name).lineLimit(1)
-                            Image(systemName: "pencil")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(hovering ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 7))
-                        .contentShape(.rect(cornerRadius: 7))
-                    }
-                    .buttonStyle(.plain)
-                    .focusEffectDisabled()
-                    .onHover { hovering = $0 }
-                    .help("Click to rename")
+                    Button { editing = true } label: { Text(image.name).lineLimit(1) }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .onHover { hovering = $0 }
+                        .pointerStyle(.horizontalText)
+                        .help("Click to rename")
                 }
             }
-            .font(.title3.weight(.semibold))
-            if let failure {
-                Text(failure.message(for: trimmed)).font(.callout).foregroundStyle(.red)
-            }
+            .font(.title2.bold())
+            .padding(.horizontal, Self.bleed)
+            .frame(height: 28)
+            .background(Color(nsColor: editing || hovering ? .quaternarySystemFill : .clear), in: .rect(cornerRadius: 8))
+            .padding(.horizontal, Box.inset - Self.bleed)
+            if let failure { FailureLine(text: failure.message(for: trimmed)) }
         }
     }
 
@@ -80,271 +62,239 @@ struct NameField: View {
     }
 }
 
-struct DetailPills: View {
-    @Environment(LibraryModel.self) private var library
-    let image: KuraImage
-    @State private var adding = false
-    @State private var draft = ""
-    @State private var failure: String?
-    @State private var copied = false
-    @FocusState private var focused: Bool
+private struct FailureLine: View {
+    let text: String
 
     var body: some View {
-        VStack(spacing: 8) {
-            FlowLayout(spacing: 8, centered: true) {
-                ActionPill(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc", prominent: true, iconOnly: true) {
-                    Task {
-                        await library.copy(image)
-                        withAnimation(.snappy(duration: 0.2)) { copied = true }
-                        try? await Task.sleep(for: .seconds(1.4))
-                        withAnimation(.snappy(duration: 0.25)) { copied = false }
-                    }
-                }
-                    .help("Copy the image (⌘C)")
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.red)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Box.inset)
+    }
+}
+
+private struct EditsImage: ViewModifier {
+    @Environment(LibraryModel.self) private var library
+    let editing: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: editing) { library.isEditing = editing }
+            .onDisappear { if editing { library.isEditing = false } }
+    }
+}
+
+private extension View {
+    func editsImage(_ editing: Bool) -> some View { modifier(EditsImage(editing: editing)) }
+}
+
+struct TagBox: View {
+    @Environment(LibraryModel.self) private var library
+    let image: KuraImage
+    @State private var draft = ""
+    @State private var failure: String?
+    @State private var marked: String?
+    @FocusState private var focused: Bool
+
+    private static let inset = (Box.row - Box.chip) / 2
+
+    var body: some View {
+        VStack(spacing: 4) {
+            FlowLayout(spacing: Self.inset) {
                 ForEach(image.tags, id: \.self) { tag in
-                    TagPill(tag: tag) { remove(tag) }
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    TagChip(tag: tag, marked: marked == tag, mark: { marked = $0 ? tag : nil }, remove: { remove(tag) })
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
                 }
-                if adding {
-                    HStack(spacing: 6) {
-                        Image(systemName: "tag").foregroundStyle(Color.accentColor)
-                        TextField("Tag", text: $draft)
-                            .textFieldStyle(.plain)
-                            .frame(width: 96)
-                            .focused($focused)
-                            .onSubmit(add)
-                            .onExitCommand(perform: cancel)
-                            .onAppear { focused = true }
+                TextField("Add Tag", text: $draft)
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .onSubmit(add)
+                    .onExitCommand {
+                        draft = ""
+                        focused = false
                     }
-                    .font(.callout)
-                    .padding(.horizontal, 12)
-                    .frame(height: Pill.height)
-                    .overlay { Capsule(style: .circular).inset(by: 0.75).stroke(Color.accentColor.opacity(0.7), lineWidth: 1.5) }
-                } else {
-                    ActionPill("Add Tag", systemImage: "plus") { adding = true }
-                        .help("Add a tag")
-                }
-                TextPill(image: image, failure: $failure)
+                    .editsImage(focused)
+                    .padding(.leading, image.tags.isEmpty ? Box.inset - Self.inset : 6)
+                    .frame(minWidth: 62, maxWidth: .infinity, minHeight: Box.chip)
             }
+            .padding(Self.inset)
+            .boxed()
+            .onTapGesture { focused = true }
             .animation(.snappy(duration: 0.25), value: image.tags)
-            .animation(.snappy(duration: 0.2), value: adding)
-            if let failure {
-                Text(failure).font(.callout).foregroundStyle(.red)
-            }
+            if let failure { FailureLine(text: failure) }
         }
-        .onChange(of: focused) {
-            if !focused && adding { draft.trimmingCharacters(in: .whitespaces).isEmpty ? cancel() : add() }
-        }
+        .onChange(of: focused) { if !focused { add() } }
+        .onDisappear(perform: add)
         .onChange(of: draft) { failure = nil }
         .onChange(of: library.pendingAction, initial: true) {
-            library.fulfillRequest(.addTag, for: image) { adding = true }
+            library.fulfillRequest(.addTag, for: image) { focused = true }
         }
-    }
-
-    private func cancel() {
-        adding = false
-        draft = ""
     }
 
     private func add() {
         let tag = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if tag.isEmpty { return cancel() }
+        guard !tag.isEmpty else { return }
         guard !tag.contains(",") && !tag.contains(where: \.isNewline) else {
             failure = "A tag can't contain a comma or a line break."
             return
         }
         draft = ""
-        Task {
-            failure = await library.addTag(image, tag)?.message()
-            focused = true
-        }
+        Task { failure = await library.addTag(image, tag)?.message() }
     }
 
     private func remove(_ tag: String) {
-        Task { failure = await library.removeTag(image, tag)?.message() }
+        marked = nil
+        Task {
+            failure = await library.removeTag(image, tag)?.message()
+            if failure == nil {
+                library.show("Removed \(tag)", actionTitle: "Undo") {
+                    Task { _ = await library.addTag(image, tag) }
+                }
+            }
+        }
     }
 }
 
-enum Pill {
-    static let height: CGFloat = 28
-}
-
-struct ActionPill: View {
-    let title: String
-    let systemImage: String
-    var prominent = false
-    var iconOnly = false
-    let action: () -> Void
-    @State private var hovering = false
-
-    init(_ title: String, systemImage: String, prominent: Bool = false, iconOnly: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.systemImage = systemImage
-        self.prominent = prominent
-        self.iconOnly = iconOnly
-        self.action = action
-    }
+private struct TagChip: View {
+    let tag: String
+    let marked: Bool
+    let mark: (Bool) -> Void
+    let remove: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            if prominent && iconOnly {
-                Image(systemName: systemImage)
-                    .font(.callout.weight(.semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .foregroundStyle(.white)
-                    .frame(width: Pill.height, height: Pill.height)
-                    .background(Color.accentColor.opacity(hovering ? 0.85 : 1), in: .circle)
-                    .contentShape(.circle)
-                    .accessibilityLabel(title)
-            } else if prominent {
-                Label(title, systemImage: systemImage)
-                    .labelStyle(PillLabelStyle())
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .frame(height: Pill.height)
-                    .background(Color.accentColor.opacity(hovering ? 0.85 : 1), in: .capsule)
-                    .contentShape(.capsule)
-            } else {
-                Label(title, systemImage: systemImage)
-                    .labelStyle(PillLabelStyle())
-                    .actionPill(fill: hovering ? 0.05 : 0)
-            }
+        Button { marked ? remove() : mark(true) } label: {
+            Text(tag)
+                .opacity(marked ? 0 : 1)
+                .frame(minWidth: marked ? 50 : 0)
+                .overlay { if marked { Text("Remove").fixedSize() } }
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .foregroundStyle(marked ? Color(nsColor: .textBackgroundColor) : .primary)
+                .padding(.horizontal, 12)
+                .frame(height: Box.chip)
+                .background(marked ? Color.primary : Box.chipFill, in: .capsule)
+                .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-    }
-}
-
-private struct PillLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon.imageScale(.medium)
-            configuration.title
-        }
-    }
-}
-
-extension View {
-    func actionPill(fill: Double = 0) -> some View {
-        font(.callout)
-            .foregroundStyle(Color.accentColor)
-            .padding(.horizontal, 12)
-            .frame(height: Pill.height)
-            .background(Color.primary.opacity(fill), in: .capsule)
-            .overlay { Capsule(style: .circular).inset(by: 0.5).stroke(Color.primary.opacity(0.16), lineWidth: 1) }
-            .contentShape(.capsule)
-    }
-}
-
-private struct TagPill: View {
-    let tag: String
-    let remove: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(tag).foregroundStyle(Color(nsColor: .labelColor))
-            if hovering {
-                Button(action: remove) {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                .help("Remove “\(tag)”")
-                .transition(.opacity)
-            }
-        }
-        .font(.callout)
-        .padding(.horizontal, 12)
-        .frame(height: Pill.height)
-        .background(Color.accentColor.opacity(0.16), in: .capsule)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.snappy(duration: 0.2), value: marked)
+        .onHover { if !$0, marked { mark(false) } }
+        .contextMenu { Button("Remove Tag", action: remove) }
+        .accessibilityLabel(marked ? "Remove tag \(tag)" : tag)
         .accessibilityAction(named: "Remove tag \(tag)", remove)
     }
 }
 
-private struct TextPill: View {
+struct TextBox: View {
     @Environment(LibraryModel.self) private var library
     let image: KuraImage
-    @Binding var failure: String?
-    @State private var showing = false
-    @State private var editing = false
+    @State private var draft: String
+    @State private var failure: String?
+    @State private var writing = false
     @State private var replacing = false
+    @FocusState private var focused: Bool
+
+    init(image: KuraImage) {
+        self.image = image
+        _draft = State(initialValue: image.caption?.text ?? "")
+    }
 
     private var text: String { image.caption?.text ?? "" }
-    private var isManual: Bool { !text.isEmpty && image.caption?.isManual == true }
     private var scanning: Bool { library.captions.isScanning(image.hash) }
+    private var outcome: CaptionQueue.Outcome? { library.captions.outcomes[image.hash] }
 
     var body: some View {
-        Group {
-            if scanning {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
-                    Text("Scanning…")
+        VStack(spacing: 4) {
+            HStack(spacing: 0) {
+                Button(action: scan) {
+                    Image(systemName: "text.viewfinder")
+                        .fontWeight(.medium)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
+                        .padding(.leading, Box.inset)
+                        .padding(.trailing, 10)
+                        .frame(height: Box.row)
+                        .contentShape(.rect)
                 }
-                .actionPill()
-            } else if text.isEmpty {
-                let outcome = library.captions.outcomes[image.hash]
-                ActionPill(outcome == nil ? "Scan for Text" : "Scan Again", systemImage: "text.viewfinder") { scan() }
-                .help(outcome?.words ?? "Read the words in this image, so search finds them")
-                .contextMenu { Button("Add Text…") { editing = true } }
-            } else {
-                ActionPill("Show Text", systemImage: "text.quote") { showing.toggle() }
-                .help("The words in this image")
-                .popover(isPresented: $showing, arrowEdge: .bottom) { popover }
+                .buttonStyle(.plain)
+                .disabled(scanning)
+                .help(image.scanTitle)
+                .accessibilityLabel(image.scanTitle)
+                content
             }
+            .boxed()
+            .contextMenu {
+                if text.isEmpty {
+                    Button("Add Text", action: write)
+                } else {
+                    Button("Copy Text") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                }
+                Button(image.scanTitle, action: scan)
+            }
+            if let failure { FailureLine(text: failure) }
         }
-        .sheet(isPresented: $editing) { CaptionEditSheet(image: image) }
+        .onChange(of: text) { if !focused { draft = text } }
+        .onChange(of: focused) { if !focused { save() } }
+        .onDisappear(perform: save)
         .onChange(of: library.pendingAction, initial: true) {
-            library.fulfillRequest(.scan, for: image) {
-                guard !scanning else { return }
-                if isManual { replacing = true } else { scan() }
-            }
+            library.fulfillRequest(.scan, for: image) { if !scanning { scan() } }
         }
         .confirmationDialog("Replace your text?", isPresented: $replacing, titleVisibility: .visible) {
-            Button("Replace", role: .destructive) { run { await library.scanForText(image) } }
+            Button("Replace", role: .destructive) { runScan() }
         } message: {
             Text("Scanning replaces the text you wrote.")
         }
     }
 
-    private var popover: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView {
-                Text(text)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewBuilder private var content: some View {
+        if scanning {
+            Text("Scanning").foregroundStyle(.secondary)
+        } else if image.caption == nil, outcome == nil, !writing {
+            Button(action: scan) {
+                Text("Scan for Text")
+                    .frame(maxWidth: .infinity, minHeight: Box.row, alignment: .leading)
+                    .contentShape(.rect)
             }
-            .frame(maxHeight: 160)
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    showing = false
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+        } else {
+            TextField("Text", text: $draft, prompt: Text(outcome?.words ?? "No text"), axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...4)
+                .focused($focused)
+                .onSubmit { focused = false }
+                .onExitCommand {
+                    draft = text
+                    focused = false
                 }
-                Button("Edit…") {
-                    showing = false
-                    editing = true
-                }
-                Spacer(minLength: 8)
-                Button(image.scanTitle) {
-                    showing = false
-                    if isManual { replacing = true } else { scan() }
-                }
-            }
-            .controlSize(.small)
+                .editsImage(focused)
+                .padding(.vertical, Box.small)
+                .padding(.trailing, Box.inset)
         }
-        .padding(14)
-        .frame(width: 300)
     }
 
-    private func scan() { run { await library.scanForText(image) } }
+    private func write() {
+        writing = true
+        Task { focused = true }
+    }
 
-    private func run(_ action: @escaping () async -> EditFailure?) {
-        Task { failure = await action()?.message() }
+    private func save() {
+        let new = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if new.isEmpty { writing = false }
+        guard new != text else { return }
+        Task { failure = await library.setCaption(image, to: new)?.message() }
+    }
+
+    private func scan() {
+        if image.caption?.isManual == true, !text.isEmpty { replacing = true } else { runScan() }
+    }
+
+    private func runScan() {
+        Task { failure = await library.scanForText(image)?.message() }
     }
 }
 
@@ -356,106 +306,36 @@ extension KuraImage {
 }
 
 struct FlowLayout: Layout {
-    var spacing: CGFloat
-    var centered = false
+    let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(balanced(proposal.width ?? .infinity, subviews), subviews).size
+        arrange(proposal.width ?? .infinity, subviews).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let result = arrange(balanced(bounds.width, subviews), subviews)
-        for (index, (subview, point)) in zip(subviews, result.points).enumerated() {
-            let shift = centered ? (bounds.width - result.lineWidths[result.lines[index]]) / 2 : 0
-            subview.place(at: CGPoint(x: bounds.minX + shift + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        for (subview, frame) in zip(subviews, arrange(bounds.width, subviews).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private func balanced(_ width: CGFloat, _ subviews: Subviews) -> CGFloat {
-        guard width.isFinite else { return width }
-        let lines = arrange(width, subviews).lineWidths.count
-        guard lines > 1 else { return width }
-        var low: CGFloat = 0, high = width
-        while high - low > 1 {
-            let mid = (low + high) / 2
-            if arrange(mid, subviews).lineWidths.count > lines { low = mid } else { high = mid }
-        }
-        return high
-    }
-
-    private func arrange(_ width: CGFloat, _ subviews: Subviews)
-        -> (size: CGSize, points: [CGPoint], lines: [Int], lineWidths: [CGFloat])
-    {
-        var points: [CGPoint] = [], lines: [Int] = [], lineWidths: [CGFloat] = [0]
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+        for (index, subview) in subviews.enumerated() {
+            let isLast = index == subviews.count - 1
+            var size = subview.sizeThatFits(isLast ? .zero : .unspecified)
+            size.width = min(size.width, width)
             if x > 0, x + size.width > width {
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
-                lineWidths.append(0)
             }
-            points.append(CGPoint(x: x, y: y))
-            lines.append(lineWidths.count - 1)
-            lineWidths[lineWidths.count - 1] = x + size.width
+            if isLast, width.isFinite { size.width = width - x }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
             maxX = max(maxX, x - spacing)
         }
-        return (CGSize(width: maxX, height: y + rowHeight), points, lines, lineWidths)
+        return (CGSize(width: maxX, height: y + rowHeight), frames)
     }
 }
-
-struct CaptionEditSheet: View {
-    @Environment(LibraryModel.self) private var library
-    @Environment(\.dismiss) private var dismiss
-    let image: KuraImage
-    @State private var text: String
-    @State private var failure: EditFailure?
-    @State private var saving = false
-
-    init(image: KuraImage) {
-        self.image = image
-        _text = State(initialValue: image.caption?.text ?? "")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Text in “\(image.name)”").font(.headline)
-            Text("Search finds this text. Leave it empty if the image has none.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            TextEditor(text: $text)
-                .font(.body)
-                .frame(minHeight: 120)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
-            if let failure {
-                Text(failure.message()).font(.callout).foregroundStyle(.red)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save", action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(saving)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-    }
-
-    private func save() {
-        saving = true
-        Task {
-            failure = await library.setCaption(image, to: text)
-            saving = false
-            if failure == nil { dismiss() }
-        }
-    }
-}
-
