@@ -19,6 +19,8 @@ ACQUIRE_TRIES :: 2
 
 OFFSCREEN_GAP :: 200
 
+MENU_ROW :: 26
+
 @(private = "file")
 SESSION_HOOK :: 1
 
@@ -299,6 +301,7 @@ host_take_look :: proc(app: ^App, host: ^Host) {
 	if look == host.look do return
 	host.look = look
 	host.theme = ui.theme_make(look.dark, draw.Color(look.accent), {speed = 1, disabled = look.reduce_motion})
+	host.theme.metrics.row_height = MENU_ROW
 	if host.window != nil do platform.window_set_dark(host.window, look.dark)
 }
 

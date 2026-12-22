@@ -41,6 +41,8 @@ click role:button name:"Pair a Device"
 wait
 click role:button name:"Enter Address"
 wait
+size 760 340
+wait
 click role:combo name:Icon
 wait
 drag role:scrollbar nth:4 by 0 200
