@@ -4,6 +4,7 @@ struct ImageEditor: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
     let hash: String
+    let ratio: CGFloat
 
     @State private var data: Data?
     @State private var loadFailed = false
@@ -80,7 +81,7 @@ struct ImageEditor: View {
         if loadFailed {
             ContentUnavailableView("Can't Load Image", systemImage: "exclamationmark.triangle")
         } else {
-            let ratio = max(library.shape(of: image) ?? 1, 0.1)
+            let ratio = max(facts.map { $0.size.width / max($0.size.height, 1) } ?? ratio, 0.1)
             AnimatedImage(image, client: library.client, maxPixel: 1100, playing: true, togglable: true) {
                 StillImage(source: library.thumbnail(image, size: .preview))
             }

@@ -6,12 +6,13 @@ struct LibraryView: View {
     @Environment(LibraryModel.self) private var library
     @State private var picked: [PhotosPickerItem] = []
     @State private var showingSettings = false
+    @State private var measured: [String: CGFloat] = [:]
     @AppStorage(GridLayout.key) private var layout = GridLayout.large
     @State private var editing: String?
     @State private var position = ScrollPosition()
     @State private var scroll = ScrollOffset()
     @State private var step = 0
-    @State private var viewportHeight: CGFloat = 0
+    @State private var viewport = Viewport()
     @State private var width: CGFloat = 0
     @State private var arranger = Arranger()
     @State private var imageToOpenAtLaunch: String?
@@ -24,7 +25,7 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var library = library
-        let masonry = arranger.masonry(of: library, columns: layout.columns(in: width), width: width)
+        let masonry = arranger.masonry(of: library.visibleImages, facts: library.facts, measured: measured, columns: layout.columns(in: width), width: width)
         return NavigationStack {
             ScrollView {
                 tiles(of: masonry)
@@ -33,7 +34,9 @@ struct LibraryView: View {
                     .padding(.horizontal, Masonry.spacing)
             }
             .scrollPosition($position)
-            .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { viewportHeight = $1 }
+            .onScrollGeometryChange(for: Viewport.self, of: { Viewport(height: $0.containerSize.height, covered: $0.contentInsets.top + $0.contentInsets.bottom) }) {
+                viewport = $1
+            }
             .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
                 scroll.offset = offset
                 let crossed = Int(offset / Self.step)
@@ -70,7 +73,7 @@ struct LibraryView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .sheet(item: editedImage) { edited in
-                ImageEditor(hash: edited.id)
+                ImageEditor(hash: edited.id, ratio: measured[edited.id] ?? 1)
                     .navigationTransition(.zoom(sourceID: edited.id, in: zoom))
             }
             .onChange(of: picked) { add() }
@@ -81,8 +84,10 @@ struct LibraryView: View {
 
     private func tiles(of masonry: Masonry) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(masonry.tiles(in: nearScreen), id: \.image.hash) { tile in
-                GridCell(image: tile.image, ratio: library.shape(of: tile.image) ?? 1, compact: layout == .small) { editing = tile.image.hash }
+            ForEach(masonry.tiles(in: nearScreen(of: masonry)), id: \.image.hash) { tile in
+                GridCell(image: tile.image, ratio: tile.shape, compact: layout == .small) { editing = tile.image.hash } measured: { shape in
+                    if measured[tile.image.hash] != shape { measured[tile.image.hash] = shape }
+                }
                     .equatable()
                     .frame(width: tile.frame.width, height: tile.frame.height)
                     .matchedTransitionSource(id: tile.image.hash, in: zoom) { $0.clipShape(.rect(cornerRadius: 12)) }
@@ -91,19 +96,19 @@ struct LibraryView: View {
         }
     }
 
-    private var nearScreen: ClosedRange<CGFloat> {
-        let top = CGFloat(step) * Self.step
-        return (top - viewportHeight / 2)...(top + viewportHeight * 1.5 + Self.step)
+    private func nearScreen(of masonry: Masonry) -> ClosedRange<CGFloat> {
+        let top = min(CGFloat(step) * Self.step, viewport.lowestOffset(in: masonry))
+        return (top - viewport.height / 2)...(top + viewport.height * 1.5 + Self.step)
     }
 
     private func keepPlace(from old: Masonry, to new: Masonry) {
         let offset = scroll.offset
         guard offset > 0 else { return }
-        let nearestTheTop = old.tiles(in: offset...(offset + viewportHeight)).sorted { abs($0.frame.minY - offset) < abs($1.frame.minY - offset) }
+        let nearestTheTop = old.tiles(in: offset...(offset + viewport.height)).sorted { abs($0.frame.minY - offset) < abs($1.frame.minY - offset) }
         for tile in nearestTheTop {
             guard let moved = new.tiles.first(where: { $0.image.hash == tile.image.hash }) else { continue }
             guard moved.frame != tile.frame else { return }
-            let target = max(moved.frame.minY + offset - tile.frame.minY, 0)
+            let target = min(max(moved.frame.minY + offset - tile.frame.minY, 0), viewport.lowestOffset(in: new))
             step = Int(target / Self.step)
             position.scrollTo(y: target)
             return
@@ -200,6 +205,13 @@ enum GridLayout: String, CaseIterable, Identifiable {
     }
 }
 
+private struct Viewport: Equatable {
+    var height: CGFloat = 0
+    var covered: CGFloat = 0
+
+    func lowestOffset(in masonry: Masonry) -> CGFloat { max(masonry.height + covered - height, 0) }
+}
+
 private final class ScrollOffset {
     var offset: CGFloat = 0
 }
@@ -212,6 +224,7 @@ private struct Shown: Equatable {
 private struct Masonry: Equatable {
     struct Tile: Equatable {
         let image: KuraImage
+        let shape: CGFloat
         let frame: CGRect
     }
 
@@ -223,17 +236,17 @@ private struct Masonry: Equatable {
 
     init() {}
 
-    @MainActor init(_ library: LibraryModel, columns: Int, width: CGFloat) {
+    init(_ images: [KuraImage], columns: Int, width: CGFloat, shape: (KuraImage) -> CGFloat) {
         guard width > 0 else { return }
         let columnWidth = (width - CGFloat(columns - 1) * Self.spacing) / CGFloat(columns)
         var feet = Array(repeating: CGFloat.zero, count: columns)
-        tiles.reserveCapacity(library.visibleImages.count)
-        for image in library.visibleImages {
-            guard let shape = library.shape(of: image) else { continue }
+        tiles.reserveCapacity(images.count)
+        for image in images {
+            let shape = shape(image)
             let column = feet.indices.min { feet[$0] < feet[$1] } ?? 0
             let height = (columnWidth / min(max(shape, Self.shapes.lowerBound), Self.shapes.upperBound)).rounded()
             let x = CGFloat(column) * (columnWidth + Self.spacing)
-            tiles.append(Tile(image: image, frame: CGRect(x: x, y: feet[column], width: columnWidth, height: height)))
+            tiles.append(Tile(image: image, shape: shape, frame: CGRect(x: x, y: feet[column], width: columnWidth, height: height)))
             feet[column] += height + Self.spacing
         }
         height = max((feet.max() ?? 0) - Self.spacing, 0)
@@ -248,7 +261,7 @@ private struct Masonry: Equatable {
     private struct Input: Equatable {
         let images: [KuraImage]
         let facts: [String: ImageFacts]
-        let unreadable: Set<String>
+        let measured: [String: CGFloat]
         let columns: Int
         let width: CGFloat
     }
@@ -256,11 +269,13 @@ private struct Masonry: Equatable {
     private var input: Input?
     private var made = Masonry()
 
-    func masonry(of library: LibraryModel, columns: Int, width: CGFloat) -> Masonry {
-        let now = Input(images: library.visibleImages, facts: library.facts, unreadable: library.unreadable, columns: columns, width: width)
+    func masonry(of images: [KuraImage], facts: [String: ImageFacts], measured: [String: CGFloat], columns: Int, width: CGFloat) -> Masonry {
+        let now = Input(images: images, facts: facts, measured: measured, columns: columns, width: width)
         if now != input {
             input = now
-            made = Masonry(library, columns: columns, width: width)
+            made = Masonry(images, columns: columns, width: width) { image in
+                facts[image.hash].map { $0.size.width / max($0.size.height, 1) } ?? measured[image.hash] ?? 1
+            }
         }
         return made
     }
@@ -268,10 +283,12 @@ private struct Masonry: Equatable {
 
 private struct Tile: View {
     let source: ThumbnailSource?
+    let measured: (CGFloat) -> Void
     @State private var image: UIImage?
 
-    init(source: ThumbnailSource?) {
+    init(source: ThumbnailSource?, measured: @escaping (CGFloat) -> Void) {
         self.source = source
+        self.measured = measured
         _image = State(initialValue: source.flatMap { ThumbnailLoader.cached($0, maxPixel: $0.pixels) }.map { UIImage(cgImage: $0) })
     }
 
@@ -285,6 +302,7 @@ private struct Tile: View {
             .task(id: source) {
                 guard let source, let loaded = await ThumbnailLoader.load(source, maxPixel: source.pixels) else { return }
                 image = UIImage(cgImage: loaded)
+                if loaded.height > 0 { measured(CGFloat(loaded.width) / CGFloat(loaded.height)) }
             }
     }
 }
@@ -301,6 +319,7 @@ private struct GridCell: View, Equatable {
     let ratio: CGFloat
     let compact: Bool
     let edit: () -> Void
+    let measured: (CGFloat) -> Void
     @Environment(\.displayScale) private var scale
     @State private var copies = 0
     @State private var deleting = false
@@ -311,7 +330,7 @@ private struct GridCell: View, Equatable {
                 image, client: library.client, maxPixel: Int(scale * 200), playing: playing, fill: true,
                 badgeInset: compact ? 4 : 6, compactBadge: compact
             ) {
-                Tile(source: library.thumbnail(image, size: .grid))
+                Tile(source: library.thumbnail(image, size: .grid), measured: measured)
             }
         }
             .clipShape(.rect(cornerRadius: 12))

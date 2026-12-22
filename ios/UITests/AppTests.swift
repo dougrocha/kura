@@ -119,6 +119,9 @@ final class AppTests: KuraTestCase {
         }
         step("Every image keeps its own shape, two side by side with even gaps") {
             for (name, shape) in ["Galaxy brain": 800.0 / 500, "Distracted boyfriend": 500.0 / 700, "Doge": 600.0 / 800] {
+                eventually("\(name) in its own shape") {
+                    images[name].exists && abs(images[name].frame.width / images[name].frame.height - shape) < 0.02
+                }
                 let frame = images[name].frame
                 XCTAssertEqual(frame.width / frame.height, shape, accuracy: 0.02, "\(name) is cropped")
             }
@@ -126,6 +129,9 @@ final class AppTests: KuraTestCase {
             XCTAssertEqual(newestFirst, newestFirst.sorted(), "an image is above a newer one")
             let columns = Dictionary(grouping: images.allElementsBoundByIndex.map(\.frame).sorted { $0.minY < $1.minY }, by: \.minX)
             XCTAssertEqual(columns.count, 2)
+            if let left = columns.values.map({ $0[0] }).min(by: { $0.minX < $1.minX }), let right = columns.keys.max() {
+                XCTAssertEqual(right - left.maxX, 8, accuracy: 0.5)
+            }
             for column in columns.values {
                 for (above, below) in zip(column, column.dropFirst()) { XCTAssertEqual(below.minY - above.maxY, 8, accuracy: 0.5) }
             }
@@ -133,10 +139,10 @@ final class AppTests: KuraTestCase {
         step("The images fill the screen after every turn") {
             for turn in [UIDeviceOrientation.landscapeLeft, .portrait, .landscapeRight, .portrait] {
                 XCUIDevice.shared.orientation = turn
+                eventually("the screen turns") { (app.frame.width > app.frame.height) == turn.isLandscape }
                 eventually("images from edge to edge") {
                     let screen = app.frame, shown = images.allElementsBoundByIndex.map(\.frame)
-                    return (screen.width > screen.height) == turn.isLandscape
-                        && shown.contains { $0.minX < screen.width * 0.15 }
+                    return shown.contains { $0.minX < screen.width * 0.15 }
                         && shown.contains { $0.maxX > screen.width * 0.85 }
                 }
             }
