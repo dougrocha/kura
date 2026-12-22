@@ -495,10 +495,8 @@ fn config(file: &ConfigFile, action: Option<ConfigAction>) -> Result<()> {
                 .or_else(|_| std::env::var("EDITOR"))
                 .ok()
                 .filter(|e| !e.trim().is_empty())
-                .unwrap_or_else(|| "vi".to_owned());
-            // Through the shell, so EDITOR="code --wait" works.
-            let status =
-                std::process::Command::new("sh").arg("-c").arg(format!("{editor} \"$0\"")).arg(path).status()?;
+                .unwrap_or_else(|| if cfg!(windows) { "notepad" } else { "vi" }.to_owned());
+            let status = edit(&editor, path)?;
             if !status.success() {
                 return Err(Report::msg(format!("{editor} exited with {status}")));
             }
@@ -506,6 +504,19 @@ fn config(file: &ConfigFile, action: Option<ConfigAction>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Through the shell, so EDITOR="code --wait" works.
+#[cfg(not(windows))]
+fn edit(editor: &str, path: &std::path::Path) -> std::io::Result<std::process::ExitStatus> {
+    std::process::Command::new("sh").arg("-c").arg(format!("{editor} \"$0\"")).arg(path).status()
+}
+
+/// Through the shell, so EDITOR="code --wait" works.
+#[cfg(windows)]
+fn edit(editor: &str, path: &std::path::Path) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("cmd").raw_arg(format!("/S /C \"{editor} \"{}\"\"", path.display())).status()
 }
 
 async fn doctor(lib: &Library, fix: bool) -> kura_core::Result<()> {

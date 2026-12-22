@@ -449,7 +449,7 @@ mod tests {
     fn the_tailnet_ranges_are_only_the_cgnat_block_and_tailscales_ula() {
         let yes = |ip: &str| in_tailnet_range(ip.parse().unwrap());
         assert!(yes("100.64.0.1") && yes("100.100.0.1") && yes("100.127.255.254"));
-        assert!(yes("fd7a:115c:a1e0::112f:ec4f") && yes("::ffff:100.103.130.84"));
+        assert!(yes("fd7a:115c:a1e0::1234:5678") && yes("::ffff:100.101.102.103"));
         assert!(!yes("100.63.255.255") && !yes("100.128.0.1") && !yes("192.168.0.73") && !yes("127.0.0.1"));
         assert!(!yes("fd7a:115c:a1e1::1") && !yes("fe80::1") && !yes("::1"));
     }

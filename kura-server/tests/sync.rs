@@ -568,8 +568,8 @@ async fn a_device_shows_the_tailscale_name_its_peer_reports_when_tailscale_tells
     let mac = TsNode {
         id: NodeId("mac".into()),
         user: UserId(1),
-        name: "arsene".into(),
-        dns_name: Some("arsene.tail828c71.ts.net".into()),
+        name: "studio".into(),
+        dns_name: Some("studio.tail1234.ts.net".into()),
         ips: vec!["100.64.0.1".parse().unwrap()],
         tagged: false,
         online: true,
@@ -592,7 +592,7 @@ async fn a_device_shows_the_tailscale_name_its_peer_reports_when_tailscale_tells
         false,
     );
     let names: Vec<_> = rows.iter().map(|row| row.tailscale_name.as_deref()).collect();
-    assert_eq!(names, [Some("arsene.tail828c71.ts.net")]);
+    assert_eq!(names, [Some("studio.tail1234.ts.net")]);
 }
 
 fn problems(syncing: &Syncing) -> Vec<Option<kura_core::Problem>> {

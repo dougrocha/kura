@@ -219,8 +219,8 @@ mod wayland {
     mod tests {
         #[test]
         fn percent_encodes_paths() {
-            let path = std::path::Path::new("/home/doug/Pictures/kura/cat jam%1.gif");
-            assert_eq!(super::percent_encode_path(path), "/home/doug/Pictures/kura/cat%20jam%251.gif");
+            let path = std::path::Path::new("/home/sam/Pictures/kura/cat jam%1.gif");
+            assert_eq!(super::percent_encode_path(path), "/home/sam/Pictures/kura/cat%20jam%251.gif");
         }
     }
 }

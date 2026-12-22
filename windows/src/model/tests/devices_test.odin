@@ -254,7 +254,7 @@ a_name_and_icon_given_here_replace_the_devices_own_until_cleared :: proc(t: ^tes
 	testing.expect_value(t, model.device_title(&m, studio), "Den")
 	testing.expect_value(t, model.device_icon(&m, studio), model.Device_Icon.Tablet)
 
-	testing.expect_value(t, model.device_icon_for_name("Doug's iPhone"), model.Device_Icon.Phone)
+	testing.expect_value(t, model.device_icon_for_name("Sam's iPhone"), model.Device_Icon.Phone)
 	testing.expect_value(t, model.device_icon_for_name("iPad Pro"), model.Device_Icon.Tablet)
 	testing.expect_value(t, model.device_icon_for_name("LAPTOP-7Q2"), model.Device_Icon.Laptop)
 	testing.expect_value(t, model.device_icon_for_name("DESKTOP-ABC"), model.Device_Icon.Desktop)
@@ -649,19 +649,19 @@ sync_now_refresh_and_tailscale_track_their_requests :: proc(t: ^testing.T) {
 	arena := fresh_arena()
 	device := model.This_Device {
 		name = "pc",
-		tailscale = {enabled = true, signed_in = true, login = "doug@example.com", address = "pc.tail1.ts.net"},
+		tailscale = {enabled = true, signed_in = true, login = "sam@example.com", address = "pc.tail1.ts.net"},
 	}
 	model.update(&m, model.This_Device_Loaded{tag = {owner = .Devices, call = model.Put_Sync_Settings}, arena = arena, device = device}, 0)
 	testing.expect(t, !m.devices.tailscale_pending)
 	status := model.devices_tailnet(&m)
 	testing.expect_value(t, status.state, model.Tailnet_State.Syncing)
-	testing.expect_value(t, status.login, "doug@example.com")
+	testing.expect_value(t, status.login, "sam@example.com")
 	testing.expect_value(t, status.name, "pc.tail1.ts.net")
 
 	device.tailscale = {off = "Tailscale isn't installed"}
 	model.update(&m, model.This_Device_Loaded{tag = {owner = .Devices, call = model.Get_Sync_Device}, arena = fresh_arena(), device = device}, 0)
 	testing.expect_value(t, model.devices_tailnet(&m).state, model.Tailnet_State.Not_Installed)
-	device.tailscale = {signed_in = true, login = "doug@example.com"}
+	device.tailscale = {signed_in = true, login = "sam@example.com"}
 	model.update(&m, model.This_Device_Loaded{tag = {owner = .Devices, call = model.Get_Sync_Device}, arena = fresh_arena(), device = device}, 0)
 	testing.expect_value(t, model.devices_tailnet(&m).state, model.Tailnet_State.Sync_Off)
 }
