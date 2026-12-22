@@ -75,6 +75,9 @@ update :: proc(m: ^Model, msg: Msg, now: f64) {
 	case Pairing_Started:
 		defer free_msg_arena(v.arena)
 		devices_on_pairing_started(m, v)
+	case Device_Paired:
+		defer free_msg_arena(v.arena)
+		devices_on_paired(m, v)
 	case Link_Opened:
 		defer free_msg_arena(v.arena)
 		pairing_ask_link(m, v.url)

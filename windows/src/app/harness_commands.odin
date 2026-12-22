@@ -251,6 +251,8 @@ reply_drop :: proc(msg: model.Msg) {
 		model.free_msg_arena(m.arena)
 	case model.Pairing_Started:
 		model.free_msg_arena(m.arena)
+	case model.Device_Paired:
+		model.free_msg_arena(m.arena)
 	}
 }
 

@@ -5,25 +5,11 @@ import "../model"
 import "veil:input"
 import "veil:ui"
 
-KEYS_HINT :: "Click a shortcut, then press keys."
-
 KEYS_RECORDING :: "Esc cancels, Backspace clears."
 
 KEYS_REFUSED :: "Hold Ctrl, Alt or Win with a key."
 
-KEYS_OFF :: "Off. Record a shortcut to open it from any app."
-
 KEYS_UNKNOWN :: "Kura can't use that key."
-
-@(private = "file")
-KEYS_DETAIL := #partial [model.Command]string {
-	.Quick_Pick = "Works from any app, even when Kura isn't in front.",
-	.Add_Images = "Choose images and videos to add.",
-	.Find       = "Go to the search field.",
-	.Reload     = "Load the library again.",
-	.Rename     = "Rename the selected image.",
-	.Delete     = "Delete the selected image.",
-}
 
 @(private = "file", rodata)
 RECORDER_ANSWERS := [model.Recorder_Input]ui.Recorder_Answer {
@@ -44,18 +30,16 @@ Keys_Pane :: struct {
 keys_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	pane := ui.column(c, ui.id(c, "shortcuts"), {width = ui.fill(), gap = 20})
 	state := ui.data(c, pane.id, Keys_Pane)
-	recording := state.recording != .None
 	{
-		settings_group(c, "Global")
+		settings_group(c, "From Any App")
 		keys_row(app, c, state, .Quick_Pick)
 	}
 	{
-		settings_group(c, "App")
+		settings_group(c, "In Kura")
 		for cmd in model.KEY_COMMANDS do if !model.key_is_global(cmd) do keys_row(app, c, state, cmd)
 	}
 	{
-		ui.row(c, 0, {width = ui.fill(), gap = 12, pad = {2, 0, 0, 0}})
-		ui.label(c, recording ? "" : KEYS_HINT, .Caption, .Muted, {trim = .Ellipsis}, ui.fill())
+		ui.row(c, 0, {width = ui.fill(), justify = .End})
 		if ui.button(c, ui.id(c, "restore"), "Restore Defaults", disabled = !model.key_can_restore_defaults(app.model.settings)).clicked {
 			model.keys_reset_all(&app.model)
 		}
@@ -86,13 +70,13 @@ keys_row :: proc(app: ^App, c: ^ui.Context, state: ^Keys_Pane, cmd: model.Comman
 	title := model.key_title(cmd)
 	shown, bound := model.key_shown(settings, cmd).?
 	taken := model.key_taken(&app.model, cmd)
-	line := ui.row(c, ui.id(c, title), {width = ui.fill(), height = ui.fit(min = 46), gap = 14, pad = ui.pad_xy(12, 7)})
+	line := ui.row(c, ui.id(c, title), {width = ui.fill(), height = ui.fit(min = 44), gap = 14, pad = ui.pad_xy(SETTINGS_INSET, 7)})
 	detail, tone := keys_detail(&app.model, state^, cmd)
 	ui.box_describe(line, .Group, title, detail)
 	{
 		ui.column(c, 0, {width = ui.fill(), gap = 1})
 		ui.label(c, title, options = {trim = .Ellipsis})
-		ui.label(c, detail, .Caption, tone, {wrap = .Word}, ui.fill())
+		if detail != "" do ui.label(c, detail, .Caption, tone, {wrap = .Word}, ui.fill())
 	}
 	current: Maybe(input.Key_Combo)
 	if bound do current = key_combo_shown(shown)
@@ -132,10 +116,9 @@ keys_detail :: proc(m: ^model.Model, state: Keys_Pane, cmd: model.Command) -> (s
 		}
 		return KEYS_RECORDING, .Muted
 	}
-	shown, bound := model.key_shown(m.settings, cmd).?
+	shown := model.key_shown(m.settings, cmd).? or_else {}
 	if model.key_taken(m, cmd) do return fmt.tprintf("%s is in use by another app. Pick another.", keys_shown_label(shown)), .Warning
-	if model.key_is_global(cmd) && !bound do return KEYS_OFF, .Muted
-	return KEYS_DETAIL[cmd], .Muted
+	return "", .Muted
 }
 
 @(private = "file")

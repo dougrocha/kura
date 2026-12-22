@@ -18,21 +18,17 @@ PATH_LIMIT :: 46
 THUMB :: [2]f32{74, 46}
 
 @(private = "file", rodata)
-THEMES := [model.Appearance]struct {
-	title, detail: string,
-} {
-	.Auto  = {"Auto", "Follows Windows."},
-	.Light = {"Light", "Kura stays light."},
-	.Dark  = {"Dark", "Kura stays dark."},
+THEMES := [model.Appearance]string {
+	.Auto  = "Auto",
+	.Light = "Light",
+	.Dark  = "Dark",
 }
 
 @(private = "file", rodata)
-PLAYBACK := [model.Play_Gifs]struct {
-	title, detail: string,
-} {
-	.Always        = {"Always", "Every GIF moves."},
-	.When_Selected = {"When Selected", "A GIF moves when you select it."},
-	.Never         = {"Never", "GIFs stay still."},
+PLAYBACK := [model.Play_Gifs]string {
+	.Always        = "Always",
+	.When_Selected = "When Selected",
+	.Never         = "Never",
 }
 
 general_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
@@ -43,6 +39,8 @@ general_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	window_group(c, &next)
 	updates_group(app, c, &next)
 	server_group(app, c)
+	version := fmt.tprintf("Kura %s", app.options.version)
+	ui.label(c, version, .Caption, .Muted, {align = .Center}, ui.fill())
 	model.settings_update(m, next)
 }
 
@@ -63,9 +61,7 @@ library_group :: proc(m: ^model.Model, c: ^ui.Context) {
 			if ui.button(c, ui.id(c, "show"), "Show in Explorer").clicked do model.emit(m, model.Fx_Open{target = model.fx_string(config.library_folder)})
 			if ui.button(c, ui.id(c, "change"), "Change…").clicked do model.settings_choose_library(m)
 		}
-		hides := model.settings_hides_after_copy(m)
-		detail := hides ? "Kura hides when you copy an image." : "Kura stays open when you copy an image."
-		if on, changed := settings_toggle(c, "Hide After Copying", detail, hides); changed do model.settings_set_close_after_copy(m, on)
+		if on, changed := settings_toggle(c, "Hide After Copying", model.settings_hides_after_copy(m)); changed do model.settings_set_close_after_copy(m, on)
 	}
 	if m.config_error != "" do settings_problem(c, "Couldn't Save That Setting", "Try again. Your other settings didn't change.")
 }
@@ -74,29 +70,24 @@ library_group :: proc(m: ^model.Model, c: ^ui.Context) {
 appearance_group :: proc(c: ^ui.Context, next: ^model.Settings) {
 	settings_group(c, "Appearance")
 	theme_row(c, next)
-	next.use_system_accent, _ = settings_toggle(
-		c,
-		"Use System Accent Color",
-		next.use_system_accent ? "Buttons and selection use your Windows color." : "Buttons and selection use Kura's blue.",
-		next.use_system_accent,
-	)
-	next.disable_animations, _ = settings_toggle(c, "Disable Animations", "Menus and switches change at once. GIFs still play.", next.disable_animations)
+	next.use_system_accent, _ = settings_toggle(c, "Use System Accent Color", next.use_system_accent)
+	next.disable_animations, _ = settings_toggle(c, "Disable Animations", next.disable_animations)
 	settings_rule(c)
-	ui.settings_row(c, ui.id(c, "play"), "Play GIFs", PLAYBACK[next.play_gifs].detail)
+	ui.settings_row(c, ui.id(c, "play"), "Play GIFs")
 	id := ui.id(c, "choice")
-	if ui.combo(c, id, PLAYBACK[next.play_gifs].title).open {
+	if ui.combo(c, id, PLAYBACK[next.play_gifs]).open {
 		ui.menu_open(c, ui.combo_menu(id), ui.anchor_box(id, align = .End))
 	}
 	if !ui.menu_begin(c, ui.combo_menu(id), "Play GIFs") do return
 	defer ui.menu_end(c)
 	for choice, mode in PLAYBACK {
-		if ui.menu_item(c, choice.title, {checked = next.play_gifs == mode}) do next.play_gifs = mode
+		if ui.menu_item(c, choice, {checked = next.play_gifs == mode}) do next.play_gifs = mode
 	}
 }
 
 @(private = "file")
 theme_row :: proc(c: ^ui.Context, next: ^model.Settings) {
-	ui.settings_row(c, ui.id(c, "theme"), "Theme", THEMES[next.appearance].detail)
+	ui.settings_row(c, ui.id(c, "theme"), "Theme")
 	ui.row(c, ui.id(c, "tiles"), {gap = 10, pad = ui.pad_xy(0, 3)})
 	for choice, appearance in THEMES {
 		chosen := next.appearance == appearance
@@ -104,10 +95,10 @@ theme_row :: proc(c: ^ui.Context, next: ^model.Settings) {
 		tile := ui.column(c, id, {flags = {.Clickable, .Focusable}, align = .Center, gap = 4})
 		if !chosen do tile.flags += {.No_Tab}
 		s := ui.signal(c, tile)
-		ui.box_describe(tile, .Button, choice.title, "", chosen ? {.Selected} : {})
+		ui.box_describe(tile, .Button, choice, "", chosen ? {.Selected} : {})
 		if s.clicked do next.appearance = appearance
 		theme_thumb(c, appearance, ui.anim(c, id, chosen ? 1 : 0), s)
-		ui.label(c, choice.title, .Caption, chosen ? .Text : .Muted).role = .None
+		ui.label(c, choice, .Caption, chosen ? .Text : .Muted).role = .None
 
 		step := 0
 		if ui.box_key(c, tile, {key = .Left}) do step = -1
@@ -192,21 +183,10 @@ small_window :: proc(c: ^ui.Context, l: ^draw.List, r: ui.Rect, dark: bool) {
 window_group :: proc(c: ^ui.Context, next: ^model.Settings) {
 	settings_group(c, "Window")
 	tray := next.show_tray_icon
-	next.show_tray_icon, _ = settings_toggle(c, "Show Tray Icon", "Reach Kura from the corner of the taskbar.", tray)
-	next.minimize_to_tray_on_quit, _ = settings_toggle(
-		c,
-		"Minimize to Tray on Quit",
-		tray ? "Closing the window keeps Kura running in the tray." : "Needs the tray icon.",
-		next.minimize_to_tray_on_quit,
-		disabled = !tray,
-	)
-	next.restore_window_position, _ = settings_toggle(c, "Restore Window Position", "Kura opens where you left it.", next.restore_window_position)
-	next.start_with_windows, _ = settings_toggle(
-		c,
-		"Start with Windows",
-		tray ? "Kura starts in the tray when you sign in." : "Kura opens when you sign in.",
-		next.start_with_windows,
-	)
+	next.show_tray_icon, _ = settings_toggle(c, "Show Tray Icon", tray)
+	next.minimize_to_tray_on_quit, _ = settings_toggle(c, "Minimize to Tray on Quit", next.minimize_to_tray_on_quit, disabled = !tray)
+	next.restore_window_position, _ = settings_toggle(c, "Restore Window Position", next.restore_window_position)
+	next.start_with_windows, _ = settings_toggle(c, "Start with Windows", next.start_with_windows)
 }
 
 @(private = "file")
@@ -214,8 +194,8 @@ updates_group :: proc(app: ^App, c: ^ui.Context, next: ^model.Settings) {
 	m := &app.model
 	settings_group(c, "Updates")
 	{
-		title := m.update_ready ? "An Update Is Ready" : fmt.tprintf("Kura %s", app.options.version)
-		row := ui.settings_row(c, ui.id(c, "version"), title, update_words(m, app.now))
+		title, detail := update_words(m, app.now)
+		row := ui.settings_row(c, ui.id(c, "version"), title, detail)
 		wake_each_minute(c, m.update_checked_at)
 		if m.update_ready {
 			if ui.button(c, ui.id(c, "relaunch"), "Relaunch", .Primary).clicked do model.command(m, .Restart_App, app.now)
@@ -223,9 +203,7 @@ updates_group :: proc(app: ^App, c: ^ui.Context, next: ^model.Settings) {
 			model.command(m, .Check_For_Updates, app.now)
 		}
 	}
-	automatic := next.updates == .Automatically
-	detail := automatic ? "Waits until Kura is hidden, then relaunches." : "Kura checks only when you ask."
-	on, _ := settings_toggle(c, "Install Updates Automatically", detail, automatic)
+	on, _ := settings_toggle(c, "Install Updates Automatically", next.updates == .Automatically)
 	next.updates = on ? .Automatically : .Never
 }
 
@@ -235,10 +213,10 @@ just_checked :: proc(m: ^model.Model) -> bool {
 	return showing && posted.text == model.UP_TO_DATE
 }
 
-update_words :: proc(m: ^model.Model, now: f64) -> string {
-	if m.update_ready do return "Relaunch Kura to use it."
-	if m.update_checked_at == 0 do return "Not checked yet"
-	return fmt.tprintf("Up to date · checked %s", model.device_ago(i64(m.update_checked_at), i64(now)))
+update_words :: proc(m: ^model.Model, now: f64) -> (title, detail: string) {
+	if m.update_ready do return "An update is ready", ""
+	if m.update_checked_at == 0 do return "Not checked yet", ""
+	return "Up to date", fmt.tprintf("Checked %s", model.device_ago(i64(m.update_checked_at), i64(now)))
 }
 
 @(private = "file")

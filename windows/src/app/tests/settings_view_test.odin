@@ -308,6 +308,7 @@ every_device_popup_is_drawn_over_the_window :: proc(t: ^testing.T) {
 	m.library.connection = model.Ready{owned = true, sync = model.Sync_Control{}}
 	model.popup_open_settings(m, .Devices)
 	expect_shown(t, &r, .Group, "This PC")
+	expect_shown(t, &r, .Button, "Pair a Device")
 	testing.expect(t, m.devices.watching, "the open card does not follow the devices")
 	model.settings_close(m)
 	rig_frame(&r)
@@ -316,13 +317,19 @@ every_device_popup_is_drawn_over_the_window :: proc(t: ^testing.T) {
 	rows := [?]model.Device_Row{{name = "Studio", fingerprint = "a1"}}
 	m.devices.rows = rows[:]
 	defer m.devices.rows = nil
-	app.device_details_open(r.state, "a1")
-	expect_shown(t, &r, .Dialog, "Studio")
-	app.device_details_close(r.state)
+	model.popup_open_settings(m, .Devices)
+	expect_shown(t, &r, .List_Row, "Studio")
+	app.device_page_open(r.state, &r.c, "a1")
+	expect_shown(t, &r, .Button, "Back")
+	expect_shown(t, &r, .Combo, "Icon")
+	m.devices.rows = nil
+	expect_shown(t, &r, .Group, "Checking…")
+	testing.expect_value(t, r.state.device_sheets.page, "")
+	model.settings_close(m)
 	model.sheet_push(m, {kind = .Pairing})
 	expect_shown(t, &r, .Dialog, "Pair a Device")
 	model.sheet_push(m, {kind = .Enter_Address})
-	expect_shown(t, &r, .Dialog, "Set Up Manually")
+	expect_shown(t, &r, .Dialog, "Enter Address")
 	clear(&m.popups.sheets)
 	model.pairing_ask_link(m, "kura://pair?address=203.0.113.9:7879&key=abc")
 	expect_shown(t, &r, .Dialog, "Pair with This Device?")
@@ -372,19 +379,19 @@ a_shortcut_shows_only_where_it_works :: proc(t: ^testing.T) {
 	says :: proc(r: ^Rig, detail: string) -> bool {
 		rig_frame(r)
 		row, _ := ui.tree_find(r.tree, .Group, "Quick Pick")
-		return row != nil && strings.contains(row.value, detail)
+		return row != nil && (detail == "" ? row.value == "" : strings.contains(row.value, detail))
 	}
 	note :: proc(r: ^Rig) -> string {
 		row, _ := ui.tree_find(r.tree, .List_Row, "Shortcuts")
 		return row == nil ? "" : row.value
 	}
 	tray :: proc(r: ^Rig) -> string {return app.tray_state(r.state).quick_pick_keys}
-	testing.expect(t, says(&r, "Off. Record a shortcut to open it from any app."))
+	testing.expect(t, says(&r, ""))
 	testing.expect_value(t, app.command_combo(m, .Quick_Pick).key, input.Key.None)
 	testing.expect_value(t, tray(&r), "")
 
 	model.keys_assign(m, .Quick_Pick, model.key_combo('K', {.Ctrl, .Alt}))
-	testing.expect(t, says(&r, "Works from any app"))
+	testing.expect(t, says(&r, ""))
 	testing.expect(t, app.command_combo(m, .Quick_Pick).key != .None)
 	testing.expect_value(t, tray(&r), "Ctrl+Alt+K")
 	testing.expect_value(t, note(&r), "")

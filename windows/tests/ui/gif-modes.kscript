@@ -15,7 +15,7 @@ click role:combo name:"Play GIFs"
 wait
 click role:menu_item name:Always
 wait
-expect role:group name:"Play GIFs" text:"Every GIF moves."
+expect role:combo name:"Play GIFs" text:Always
 key Escape
 wait
 expect role:dialog count:0
@@ -27,7 +27,7 @@ click role:combo name:"Play GIFs"
 wait
 click role:menu_item name:Never
 wait
-expect role:group name:"Play GIFs" text:"GIFs stay still."
+expect role:combo name:"Play GIFs" text:Never
 key Escape
 wait
 expect role:dialog count:0

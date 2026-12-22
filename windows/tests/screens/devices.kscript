@@ -28,7 +28,7 @@ wait
 key Escape
 wait
 
-click role:button name:Pair
+click role:button name:"Pair a Device"
 leave
 wait
 shot pairing-dark
@@ -37,7 +37,7 @@ wait
 shot pairing-light
 theme dark
 wait
-click role:button name:"Set Up Manually"
+click role:button name:"Enter Address"
 leave
 wait
 shot pairing-manual-dark
@@ -49,7 +49,7 @@ wait
 answer devices ../ui/files/devices/rows-few.json
 tick 5000
 wait
-click role:button name:Pair
+click role:button name:"Pair a Device"
 wait
 answer devices ../ui/files/devices/rows-joined.json
 tick 2000

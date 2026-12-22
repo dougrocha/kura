@@ -11,7 +11,6 @@ expect role:key_recorder name:Find text:"Ctrl+F"
 expect role:key_recorder name:Reload text:"Ctrl+R"
 expect role:key_recorder name:"Rename Image" text:F2
 expect role:key_recorder name:"Delete Image" text:Del
-expect role:group name:"Quick Pick" text:"Off. Record a shortcut to open it from any app."
 
 hotkey taken Ctrl+Alt+K
 click role:key_recorder name:"Quick Pick"
@@ -24,7 +23,6 @@ expect role:list_row name:Shortcuts text:"In use"
 click role:key_recorder name:Find
 wait
 expect role:text name:"Esc cancels, Backspace clears."
-expect role:text name:"Click a shortcut, then press keys." count:0
 key x
 wait
 expect role:text name:"Hold Ctrl, Alt or Win with a key."

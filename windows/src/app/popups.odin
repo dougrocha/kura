@@ -11,8 +11,6 @@ popups_draw :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 			pairing_sheet(app, c)
 		case .Enter_Address:
 			address_sheet(app, c)
-		case .Device_Details:
-			device_details(app, c, sheet.fingerprint)
 		case .Edit_Caption:
 			caption_sheet(app, c, sheet.key)
 		case .Confirm_Delete:
