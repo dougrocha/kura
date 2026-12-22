@@ -12,7 +12,7 @@ private struct CopyBurst: ViewModifier {
     let color: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var start: Date?
+    @State private var clock: DrawnClock?
 
     private static let cell: CGFloat = 12
     private static let spread = 0.55
@@ -23,22 +23,20 @@ private struct CopyBurst: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay {
-                if let start {
+                if let clock {
                     TimelineView(.animation) { timeline in
-                        let progress = min(max(timeline.date.timeIntervalSince(start) / duration, 0), 1)
+                        let progress = min(clock.elapsed(at: timeline.date) / duration, 1)
                         Canvas { context, size in
                             draw(&context, size: size, progress: progress)
                         }
+                        .onChange(of: progress == 1) { self.clock = nil }
                     }
+                    .id(ObjectIdentifier(clock))
                     .clipShape(shape)
                     .allowsHitTesting(false)
-                    .task(id: start) {
-                        try? await Task.sleep(for: .seconds(duration))
-                        if !Task.isCancelled { self.start = nil }
-                    }
                 }
             }
-            .onChange(of: trigger) { start = .now }
+            .onChange(of: trigger) { clock = DrawnClock() }
             .sensoryFeedback(.success, trigger: trigger)
     }
 
@@ -79,5 +77,17 @@ private struct CopyBurst: ViewModifier {
                 )
             }
         }
+    }
+}
+
+@MainActor private final class DrawnClock {
+    private static let longestFrame: TimeInterval = 1.0 / 30
+    private var last: Date?
+    private var drawn: TimeInterval = 0
+
+    func elapsed(at date: Date) -> TimeInterval {
+        if let last { drawn += min(max(date.timeIntervalSince(last), 0), Self.longestFrame) }
+        last = date
+        return drawn
     }
 }
