@@ -85,7 +85,7 @@ usage :: proc() {
 	fmt.eprintln("verbs:")
 	fmt.eprintln("  build            build build/kuraapp.exe and put kura.exe beside it when cargo has built one")
 	fmt.eprintln("  run [-- args]    build, then run the app with args")
-	fmt.eprintln("  test             run every test under src, and check the packages that have none")
+	fmt.eprintln("  test             run every test under src and tools, and check the packages that have none")
 	fmt.eprintln("  verify [-- args] build, then run tools/verify against the real server")
 	fmt.eprintln("  check            test, then verify: the everyday check")
 	fmt.eprintln("  release          optimized app, server and uninstaller in build/release")
@@ -478,7 +478,7 @@ odin_packages :: proc(dir: string, out: ^[dynamic]Package) {
 	if err != nil do return
 	found := Package {
 		dir   = dir,
-		label = strings.trim_prefix(strings.trim_prefix(dir, path(root(), "src")), "/"),
+		label = strings.trim_prefix(strings.trim_prefix(strings.trim_prefix(dir, path(root(), "")), "src"), "/"),
 		tests = make([dynamic]string, context.temp_allocator),
 	}
 	if found.label == "" do found.label = "main"
@@ -569,6 +569,7 @@ test_job :: proc(cfg: Config, name: string, packages: []Package) -> (job: Job, t
 test :: proc(cfg: Config) -> bool {
 	packages := make([dynamic]Package, context.temp_allocator)
 	odin_packages(path(root(), "src"), &packages)
+	odin_packages(path(root(), "tools"), &packages)
 	slice.sort_by(packages[:], proc(a, b: Package) -> bool {return a.dir < b.dir})
 	os.make_directory_all(path(root(), "build", "test"))
 	jobs := make([dynamic]Job, context.temp_allocator)
