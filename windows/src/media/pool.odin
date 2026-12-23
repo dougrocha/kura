@@ -35,6 +35,7 @@ Refusal :: enum u8 {
 	Missing,
 	Failed,
 	Not_Animated,
+	Unplayable,
 }
 
 Picture :: union {
@@ -402,5 +403,5 @@ decode_loop :: proc(data: []u8, loop: Loop, cancelled: ^bool) -> Picture {
 		return Refusal.Not_Animated
 	case .Undecodable, .Over_Budget:
 	}
-	return Refusal.Failed
+	return Refusal.Unplayable
 }

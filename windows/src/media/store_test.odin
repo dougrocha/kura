@@ -306,6 +306,40 @@ a_missing_picture_says_so_and_asks_again_when_the_server_changes :: proc(t: ^tes
 }
 
 @(test)
+a_picture_the_server_did_not_give_wakes_the_window_to_ask_again :: proc(t: ^testing.T) {
+	lab := lab_open()
+	defer lab_close(lab)
+	store_set_source(&lab.store, "", "http://127.0.0.1:4000", false)
+	draw_frame(lab, {0})
+	answer(lab, Refusal.Missing)
+	due := lab.now + MISSING_RETRY
+	waiting := draw_frame(lab, {0})
+	testing.expect_value(t, waiting.wake_at, due)
+	testing.expect_value(t, answer(lab), 0)
+	asking := draw_frame(lab, {0})
+	testing.expect_value(t, asking.wake_at, 0)
+	testing.expect_value(t, answer(lab), 1)
+}
+
+@(test)
+a_gif_that_cannot_be_played_is_not_fetched_again_until_the_server_changes :: proc(t: ^testing.T) {
+	lab := lab_open()
+	defer lab_close(lab)
+	play :: proc(lab: ^Lab, at: f64) -> State {
+		frame_begin(&lab.store, 0, at, false)
+		defer frame_end(&lab.store)
+		return playback(&lab.store, &lab.images[0], PREVIEW_LOOP, 0).state
+	}
+	play(lab, 1)
+	answer(lab, Refusal.Unplayable)
+	testing.expect_value(t, play(lab, 1 + 2 * FAILED_RETRY), State.Failed)
+	testing.expect_value(t, answer(lab), 0)
+	store_set_source(&lab.store, "", "http://127.0.0.1:4000", false)
+	play(lab, 2 + 2 * FAILED_RETRY)
+	testing.expect_value(t, answer(lab), 1)
+}
+
+@(test)
 a_prefetched_picture_is_raised_when_it_comes_into_view :: proc(t: ^testing.T) {
 	lab := lab_open()
 	defer lab_close(lab)

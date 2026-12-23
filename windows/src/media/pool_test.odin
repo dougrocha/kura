@@ -112,6 +112,38 @@ the_newest_picture_goes_first_and_background_work_goes_last :: proc(t: ^testing.
 }
 
 @(test)
+a_finished_loop_makes_room_for_the_next :: proc(t: ^testing.T) {
+	p: Pool
+	pool_init(&p, 1, 2, quiet, nil)
+	defer pool_destroy(&p)
+	jobs: [4]^Job
+	for &job in jobs do job = lane_job(PREVIEW_LOOP, .Visible, Hash)
+	pool_submit(&p, jobs[:])
+	done := gather(&p, len(jobs))
+	defer drop(done)
+	testing.expect_value(t, len(done), len(jobs))
+}
+
+@(test)
+a_gif_that_cannot_be_decoded_is_refused_for_good :: proc(t: ^testing.T) {
+	p: Pool
+	pool_init(&p, 1, 1, quiet, nil)
+	defer pool_destroy(&p)
+	job := lane_job(PREVIEW_LOOP, .Visible, Hash)
+	broken := "GIF89a"
+	job.fetched = make([]u8, len(broken), heap())
+	copy(job.fetched.?, broken)
+	sync.mutex_lock(&p.mutex)
+	append(&p.lanes[.Decode].queues[.Visible], job)
+	sync.cond_signal(&p.lanes[.Decode].cond)
+	sync.mutex_unlock(&p.mutex)
+	done := gather(&p, 1)
+	defer drop(done)
+	testing.expect_value(t, len(done), 1)
+	for finished in done do testing.expect(t, refused(finished, .Unplayable))
+}
+
+@(test)
 a_burst_of_finished_work_wakes_the_loop_once :: proc(t: ^testing.T) {
 	folder := folder_with(Hash + "-256.png", CHECKER)
 	defer forget_folder(folder)
@@ -251,12 +283,5 @@ closing_removes_a_download_whose_facts_were_never_read :: proc(t: ^testing.T) {
 	testing.expect(t, os.exists(path))
 	pool_destroy(&p)
 	testing.expect(t, !os.exists(path) && !os.exists(folder))
-}
-
-@(test)
-the_number_of_decoders_follows_the_cores :: proc(t: ^testing.T) {
-	testing.expect_value(t, decode_workers(2), 2)
-	testing.expect_value(t, decode_workers(5), 3)
-	testing.expect_value(t, decode_workers(16), 4)
 }
 

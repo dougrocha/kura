@@ -414,7 +414,7 @@ needs_job :: proc(s: ^Store, e: ^Entry) -> bool {
 	case Crowded_Out:
 		return has_room(s, e)
 	case Refusal:
-		return phase != .Not_Animated && (e.source_seq != s.source_seq || s.now >= e.retry_at)
+		return phase != .Not_Animated && (e.source_seq != s.source_seq || (phase != .Unplayable && s.now >= e.retry_at))
 	}
 	return false
 }
@@ -453,10 +453,11 @@ report :: proc(s: ^Store, e: ^Entry) -> State {
 	case Crowded_Out:
 		return .No_Room
 	case Refusal:
+		if phase == .Missing && e.job == nil && s.server != nil do wake_by(s, e.retry_at)
 		switch phase {
 		case .Missing:
 			return s.starting ? .Loading : .Missing
-		case .Failed:
+		case .Failed, .Unplayable:
 			return .Failed
 		case .Not_Animated:
 			return .Not_Animated
