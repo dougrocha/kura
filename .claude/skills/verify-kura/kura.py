@@ -16,6 +16,8 @@ kura.py tui NAME                   open the terminal UI in a Rex tab; then: keys
 kura.py down                       stop everything this run started and remove it; the evidence stays
 
 KV_RUN names the run (default: main), so two agents can each have one.
+Evidence is in target/verify/<run>/<time>/<feature>/; put what you drive by hand in target/verify/ too.
+`app` with a script name also plays one you just wrote; windows/tests/ui/README.md explains the steps.
 """
 import hashlib, http.client, json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time, zlib
 from pathlib import Path
@@ -200,6 +202,16 @@ def refuse(args):
     for word in words[2:]:
         if words[0] == "sync" and re.search(rf":({'|'.join(map(str, USERS_PORTS))})\b", word):
             stop_with(f"{word} is the user's own Kura")
+
+
+def refuse_http(method, path):
+    if not path.startswith("/"):
+        stop_with(f"'{path}' isn't a path. Git Bash turns /search into a Windows path: put MSYS_NO_PATHCONV=1 before the command")
+    if path.startswith("/events"):
+        stop_with("GET /events never ends: use events() in a prove_ function")
+    if method == "POST" and path.startswith("/imports"):
+        stop_with("POST /imports downloads from the internet")
+    return path.replace("#", "%23")  # or the server never sees what follows
 
 
 def pair(one, other):
@@ -403,6 +415,15 @@ def prove_sync(ev):
     ev.check(b.control("GET", "/sync/devices")["paired"] != [], "b still knows a after a restart")
     ev.cli(b, "sync", "pull", a.server()["sync"])
     ev.check(b.images().get("delta") == ["dog", "moon"], "edits made on both sides while apart are both kept", b.images())
+    spec_reminder(ev)
+
+
+def spec_reminder(ev):
+    """The merge rules also have a TLA+ model, which no test here runs."""
+    rules = ["kura-core/src/sync/session.rs", "kura-core/src/sync/doc.rs"]
+    if subprocess.run(["git", "diff", "--quiet", "origin/main", "--", *rules], cwd=ROOT, capture_output=True).returncode == 1:
+        line = "      the merge rules changed: also run `just spec`, and update kura-core/spec/CopySync.tla if sync now works differently"
+        print(line), ev.note(line)
 
 
 def rex(*args):
@@ -666,7 +687,7 @@ def main(args):
                 elif flag == "-f": body = Path(value).read_bytes()
                 elif flag == "-H": headers.update([re.split(r":\s*", value, maxsplit=1)])
                 else: stop_with(f"unknown option {flag}")
-            status, head, data = Instance(name).http(method, path, body, headers)
+            status, head, data = Instance(name).http(method, refuse_http(method, path), body, headers)
             text = head.get("content-type", "").startswith(("application/json", "text/"))
             print(status, data.decode() if text else f"{len(data)} bytes of {head.get('content-type')}")
             return 0
