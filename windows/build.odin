@@ -1,5 +1,9 @@
 package build
 
+// TODO(windows): run `just check` on Windows. The fixes from bac4669 to 1fdc955 were only type-checked on Linux.
+// Watch the 18 tests under tools/ (some never ran before), the 1 s child storm test, a failed uninstall that is
+// retried, and quitting while an update installs. Remove this once it says ready.
+
 import "core:fmt"
 import "core:os"
 import "core:slice"
