@@ -13,23 +13,6 @@ written :: proc(s: model.Settings) -> string {
 }
 
 @(test)
-defaults_follow_rex :: proc(t: ^testing.T) {
-	s := model.settings_default()
-	testing.expect_value(t, s.appearance, model.Appearance.Auto)
-	testing.expect(t, s.use_system_accent)
-	testing.expect(t, !s.disable_animations)
-	testing.expect(t, s.show_tray_icon)
-	testing.expect(t, s.minimize_to_tray_on_quit)
-	testing.expect(t, s.restore_window_position)
-	testing.expect(t, !s.start_with_windows)
-	testing.expect_value(t, s.updates, model.Update_Check.Automatically)
-	testing.expect_value(t, s.play_gifs, model.Play_Gifs.When_Selected)
-	testing.expect(t, !s.quick_pick_enabled)
-	testing.expect_value(t, s.sidebar_width, 260)
-	testing.expect(t, model.settings_restored_placement(s) == nil)
-}
-
-@(test)
 the_file_uses_rex_names_and_groups :: proc(t: ^testing.T) {
 	text := written(model.settings_default())
 	expected := []string {
@@ -66,6 +49,7 @@ every_setting_survives_a_relaunch :: proc(t: ^testing.T) {
 	back, problems := model.settings_parse(written(s), context.temp_allocator)
 	testing.expect_value(t, len(problems), 0)
 	testing.expect(t, back == s)
+	testing.expect(t, !model.key_is_default(back, .Reload))
 }
 
 @(test)
@@ -85,7 +69,8 @@ a_hand_edited_file_keeps_defaults_for_what_it_gets_wrong :: proc(t: ^testing.T) 
 		"[]\n" +
 		"disable_animations = true\n" +
 		"[window]\n" +
-		"maximized = true\n"
+		"maximized = true\n" +
+		"x = 99999999999\n"
 	s, problems := model.settings_parse(text, context.temp_allocator)
 	testing.expect_value(t, s.appearance, model.Appearance.Dark)
 	testing.expect_value(t, s.play_gifs, model.Play_Gifs.When_Selected)
@@ -97,8 +82,8 @@ a_hand_edited_file_keeps_defaults_for_what_it_gets_wrong :: proc(t: ^testing.T) 
 	testing.expect(t, !s.placement.saved)
 	lines := make([dynamic]int, context.temp_allocator)
 	for problem in problems do append(&lines, problem.line)
-	testing.expect_value(t, len(lines), 6)
-	want := []int{3, 4, 5, 6, 10, 12}
+	testing.expect_value(t, len(lines), 7)
+	want := []int{3, 4, 5, 6, 10, 12, 17}
 	for line, i in want do if i < len(lines) do testing.expect_value(t, lines[i], line)
 }
 

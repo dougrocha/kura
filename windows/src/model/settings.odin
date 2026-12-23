@@ -373,7 +373,7 @@ apply_setting :: proc(s: ^Settings, section, name, value: string) -> string {
 apply_window :: proc(s: ^Settings, name, value: string) -> string {
 	if name == "maximized" do return parse_bool(&s.placement.maximized, value)
 	n, ok := strconv.parse_int(value, 10)
-	if !ok do return BAD_VALUE
+	if !ok || n < int(min(i32)) || n > int(max(i32)) do return BAD_VALUE
 	switch name {
 	case "sidebar_width":
 		if n <= 0 do return BAD_VALUE
