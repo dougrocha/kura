@@ -4,20 +4,10 @@ Kura (蔵) means "storehouse" in Japanese.
 
 Kura keeps my memes in one place so I can find them again. You add images from a
 file or a URL, tag them, and then find them in a terminal UI with image
-previews, or in the Mac or Windows app. One key press copies the selected meme
-to the clipboard.
-
-## Features
-
-- **Tags and search.** Fuzzy search over names, tags and the text written
-  inside each image. `#reaction` filters by tag.
-- **Add from a file or a URL.**
-- **Terminal UI** with image previews, and `kura pick`, which copies an image
-  and exits, for binding to a hotkey.
-- **HTTP API, and apps for Mac, Windows and iPhone.** `kura serve` exposes the
-  library over HTTP with a live change feed. The Mac and Windows apps run their
-  own server. The iPhone app keeps the library on the phone and syncs it
-  ([ios/README.md](ios/README.md)).
+previews, or in the Mac, Windows or iPhone app. One key press copies the selected meme
+to the clipboard. The iPhone app keeps the library on the phone and syncs it
+([ios/README.md](ios/README.md)). `kura serve` exposes the library over HTTP with a
+live change feed.
 
 ## Where your library lives
 
@@ -139,31 +129,15 @@ text recognition. The list's footer says how many are `not read yet`.
 
 `kura pick` is the TUI, except that Enter copies the image and exits.
 
-To open the picker from a hotkey, float it with a window rule. Ghostty's
-`--class` sets the window class that the rule matches. This example uses
-Hyprland's Lua config:
-
-```lua
-hl.window_rule({
-    name = "kura-pick",
-    match = { class = "^org\\.arsene\\.kura-pick$" },
-    float = true,
-    center = true,
-    size = "875 600",
-})
-
-hl.bind("SUPER + I", hl.dsp.exec_cmd("ghostty --class=org.arsene.kura-pick -e kura pick"))
-```
+Bind `kura pick` to a hotkey that opens it in a floating terminal window.
 
 ## Hako and scuttle-sync
 
 [`hako/`](hako) (箱, "box") is my terminal UI kit, plus the clipboard and image
-type detection. It is a crate in this workspace.
-
-`scuttle-sync`, the replication core behind sync, comes from
-[scuttle-db](https://github.com/dougrocha/scuttle-db), and Cargo fetches it at
-a pinned commit. To change it and Kura together, point Kura at your checkout in
-`~/.cargo/config.toml` instead of editing `Cargo.toml`:
+type detection. `scuttle-sync`, the replication core behind sync, comes from
+[scuttle-db](https://github.com/dougrocha/scuttle-db) at a pinned commit. To change it and Kura
+together, point Kura at your checkout in `~/.cargo/config.toml` instead of
+editing `Cargo.toml`:
 
 ```toml
 [patch."https://github.com/dougrocha/scuttle-db"]
