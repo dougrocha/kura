@@ -2,12 +2,17 @@
 package setup
 
 import "core:strings"
+import "core:sync"
 import win "core:sys/windows"
+import "core:time"
 import "../shell"
 
 CLOSE_PATIENCE_MS :: 10_000
 
 INSTALL_PATIENCE_MS :: 120_000
+
+@(private = "file")
+STOP_CHECK_MS :: 100
 
 @(private = "file")
 SMTO_ABORTIFHUNG :: 2
@@ -73,7 +78,7 @@ running_stop :: proc(all: []Running) {
 	}
 }
 
-run_quietly :: proc(exe: string, place: Place) -> bool {
+run_quietly :: proc(exe: string, place: Place, stop: ^bool) -> bool {
 	startup := win.STARTUPINFOW {
 		cb = size_of(win.STARTUPINFOW),
 	}
@@ -82,7 +87,12 @@ run_quietly :: proc(exe: string, place: Place) -> bool {
 	defer win.CloseHandle(created.hProcess)
 	win.CloseHandle(created.hThread)
 	code: win.DWORD
-	return win.WaitForSingleObject(created.hProcess, INSTALL_PATIENCE_MS) == win.WAIT_OBJECT_0 && bool(win.GetExitCodeProcess(created.hProcess, &code)) && code == 0
+	started := time.tick_now()
+	waited := win.WaitForSingleObject(created.hProcess, STOP_CHECK_MS)
+	for waited == win.WAIT_TIMEOUT && !sync.atomic_load(stop) && time.tick_since(started) < INSTALL_PATIENCE_MS * time.Millisecond {
+		waited = win.WaitForSingleObject(created.hProcess, STOP_CHECK_MS)
+	}
+	return waited == win.WAIT_OBJECT_0 && bool(win.GetExitCodeProcess(created.hProcess, &code)) && code == 0
 }
 
 @(private = "file")

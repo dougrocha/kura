@@ -73,7 +73,7 @@ source_for :: proc(build: int, exe: string) -> Source {
 
 fetch_stop :: proc(f: ^Fetch) {
 	sync.guard(&f.mutex)
-	f.stopping = true
+	sync.atomic_store(&f.stopping, true)
 	sys.winhttp_cancel(f.request)
 }
 
@@ -94,7 +94,7 @@ fetch :: proc(f: ^Fetch) -> (reached: bool, problem: string) {
 	path := setup.join(folder, setup.SETUP_EXE)
 	defer os.remove(path)
 	if problem = save(f, session, release, path); problem != "" do return true, problem
-	return true, install_checked(release, path, f.source.place)
+	return true, install_checked(f, release, path)
 }
 
 @(private = "file")
@@ -161,14 +161,14 @@ save :: proc(f: ^Fetch, session: sys.winhttp_HINTERNET, release: Release, path: 
 }
 
 @(private = "file")
-install_checked :: proc(release: Release, path: string, place: setup.Place) -> (problem: string) {
+install_checked :: proc(f: ^Fetch, release: Release, path: string) -> (problem: string) {
 	name := win.utf8_to_wstring(path, context.temp_allocator)
 	held := win.CreateFileW(name, win.GENERIC_READ, win.FILE_SHARE_READ, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
 	if held == win.INVALID_HANDLE_VALUE do return DAMAGED
 	defer win.CloseHandle(held)
 	if !matches(release, held) do return DAMAGED
 	exe := real_path(held)
-	return exe != "" && setup.run_quietly(exe, place) ? "" : NOT_INSTALLED
+	return exe != "" && setup.run_quietly(exe, f.source.place, &f.stopping) ? "" : NOT_INSTALLED
 }
 
 @(private = "file")
