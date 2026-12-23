@@ -149,6 +149,27 @@ uninstalling_removes_what_was_installed_and_nothing_else :: proc(t: ^testing.T) 
 }
 
 @(test)
+a_removal_that_stops_partway_can_be_run_again :: proc(t: ^testing.T) {
+	b, ok := bed_make(t, "stuck")
+	if !ok do return
+	defer bed_remove(b)
+	_, problem := setup.install(edition_of("one"), b.place, "1")
+	testing.expect_value(t, problem, "")
+	path := win.utf8_to_wstring(setup.join(b.place.folder, setup.APP_EXE), context.temp_allocator)
+	held := win.CreateFileW(path, win.GENERIC_READ, win.FILE_SHARE_READ, nil, win.OPEN_EXISTING, 0, nil)
+	_, problem = setup.uninstall(b.place)
+	testing.expectf(t, strings.contains(problem, setup.APP_EXE), "got %q", problem)
+	testing.expect(t, os.exists(setup.join(b.place.folder, setup.UNINSTALL_EXE)), "nothing is left to try again with")
+	_, key := setup.place_keys(b.place)
+	_, listed := shell.registry_read(key, "UninstallString")
+	testing.expect(t, listed)
+	win.CloseHandle(held)
+	_, problem = setup.uninstall(b.place)
+	testing.expect_value(t, problem, "")
+	testing.expect(t, !os.exists(b.place.folder))
+}
+
+@(test)
 entries_of_another_copy_stay :: proc(t: ^testing.T) {
 	b, ok := bed_make(t, "other")
 	if !ok do return

@@ -9,7 +9,8 @@ import "../shell"
 
 ATTEMPTS :: 150
 
-FILES := [?]string{SERVER_EXE, UNINSTALL_EXE, APP_EXE}
+// The uninstaller goes last, so a removal that stops partway can be run again.
+FILES := [?]string{SERVER_EXE, APP_EXE, UNINSTALL_EXE}
 
 @(private)
 new_name :: proc(path: string) -> string {
