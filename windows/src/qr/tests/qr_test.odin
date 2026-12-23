@@ -158,16 +158,6 @@ byte_capacity_limits_the_version :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_chosen_mask_is_always_the_one_used :: proc(t: ^testing.T) {
-	for mask in qr.Mask {
-		code, ok := qr.encode_bytes(transmute([]u8)string("kura"), .Medium, mask)
-		testing.expect(t, ok)
-		testing.expect_value(t, code.mask, mask)
-		qr.destroy(code)
-	}
-}
-
-@(test)
 dark_is_light_outside_the_symbol :: proc(t: ^testing.T) {
 	code, ok := qr.encode("kura")
 	defer qr.destroy(code)

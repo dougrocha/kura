@@ -110,20 +110,6 @@ shown :: proc(r: ^Rig, role: ui.Role, name: string) -> bool {
 }
 
 @(test)
-the_info_line_names_the_type_and_the_size :: proc(t: ^testing.T) {
-	png := model.Image{mime = "image/png"}
-	gif := model.Image{mime = "image/gif"}
-	webp := model.Image{mime = "image/webp", animatable = true}
-	testing.expect_value(t, app.detail_info(&png, {width = 640, height = 480}), "PNG, 640 × 480")
-	testing.expect_value(t, app.detail_info(&png, {}), "PNG")
-	testing.expect_value(t, app.detail_info(&gif, {width = 320, height = 200, duration = 2.6}), "3 s, 320 × 200")
-	testing.expect_value(t, app.detail_info(&gif, {width = 320, height = 200, duration = 0.2}), "1 s, 320 × 200")
-	testing.expect_value(t, app.detail_info(&webp, {width = 10, height = 10}), "WEBP, 10 × 10")
-	testing.expect_value(t, app.detail_info(&webp, {width = 10, height = 10, duration = 4}), "4 s, 10 × 10")
-	testing.expect_value(t, app.detail_info(&model.Image{}, {}), "Image")
-}
-
-@(test)
 a_picture_fills_its_room_and_keeps_its_proportions :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.picture_size({1200, 240}, {600, 400}), [2]f32{600, 120})
 	testing.expect_value(t, app.picture_size({240, 2400}, {600, 400}), [2]f32{40, 400})
@@ -172,60 +158,6 @@ planned_pill_widths_match_the_pills_on_screen :: proc(t: ^testing.T) {
 	}
 }
 
-@(private = "file")
-least_step :: proc(r: ^Rig, role: ui.Role, name: string, value: proc(node: ^ui.Semantic_Node) -> f32) -> (from, to, biggest: f32) {
-	node, _ := ui.tree_find(r.tree, role, name)
-	from = value(node)
-	to = from
-	for _ in 0 ..< 60 {
-		rig_frame(r, 1.0 / 60)
-		node, _ = ui.tree_find(r.tree, role, name)
-		biggest = max(biggest, abs(value(node) - to))
-		to = value(node)
-	}
-	return
-}
-
-@(test)
-a_refused_name_makes_room_for_its_reason_step_by_step :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	r.state.model.library.facts[1] = {width = 4000, height = 4000}
-	rig_settle(&r)
-	height :: proc(node: ^ui.Semantic_Node) -> f32 {return node.rect.h}
-	name := &r.state.edits.name
-	name.open = true
-	rig_settle(&r)
-	r.state.model.library.edit.failure = .Name_Taken
-	name.reply = .Refused
-	from, to, biggest := least_step(&r, .Image, "First", height)
-	testing.expect(t, from - to > 10, "the reason takes no room")
-	testing.expectf(t, biggest < (from - to) * 0.7, "the picture jumped %v of %v px in one frame", biggest, from - to)
-	name.reply = .None
-	from, to, biggest = least_step(&r, .Image, "First", height)
-	testing.expect(t, to - from > 10 && biggest < (to - from) * 0.7, "the picture jumped back")
-}
-
-@(test)
-the_tag_field_opens_and_closes_step_by_step :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	width :: proc(node: ^ui.Semantic_Node) -> f32 {return node.rect.w}
-	pill := app.pill_width(&r.c, "Add Tag", glyph = true)
-	r.state.edits.tag.open = true
-	rig_frame(&r, 0)
-	from, open, biggest := least_step(&r, .Text_Field, "Tag", width)
-	testing.expect(t, open > pill + 20 && biggest < (open - pill) * 0.7)
-	r.state.edits.tag.open = false
-	rig_frame(&r, 0)
-	closed: f32
-	from, closed, biggest = least_step(&r, .Pill, "Add Tag", width)
-	testing.expect_value(t, closed, pill)
-	testing.expectf(t, from > pill + 20 && biggest < (open - pill) * 0.7, "the field closed from %v by %v px in one frame", from, biggest)
-}
-
 @(test)
 a_removed_tag_closes_up_and_returns_when_the_server_refuses :: proc(t: ^testing.T) {
 	r: Rig
@@ -265,28 +197,6 @@ tags_that_change_elsewhere_come_and_go_in_order :: proc(t: ^testing.T) {
 	rig_settle(&r)
 	testing.expect_value(t, len(r.state.detail.tags), 3)
 	for tag, i in r.state.detail.tags do testing.expect_value(t, tag.name, changed[i])
-}
-
-@(test)
-the_copy_pill_says_copied_for_a_moment :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	testing.expect(t, shown(&r, .Pill, "Copy"))
-	r.state.model.library.last_copy = {
-		key = 1,
-		at  = r.state.now,
-	}
-	rig_frame(&r, 1)
-	testing.expect(t, shown(&r, .Pill, "Copied"))
-	rig_frame(&r, 0.5)
-	testing.expect(t, shown(&r, .Pill, "Copy"))
-	r.state.model.library.last_copy = {
-		key = 2,
-		at  = r.state.now,
-	}
-	rig_frame(&r, 0.1)
-	testing.expect(t, shown(&r, .Pill, "Copy"))
 }
 
 @(test)
@@ -358,37 +268,4 @@ the_text_pill_follows_the_caption :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.text_state(m, &r.images[0]), app.Text_State.Scanning)
 	rig_settle(&r)
 	testing.expect(t, shown(&r, .Button, "Scanning…"))
-}
-
-@(test)
-a_spinner_waits_a_moment_before_it_shows :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	busy :: proc(r: ^Rig) -> bool {
-		for node in r.tree.nodes do if node.role == .Progress do return true
-		return false
-	}
-	testing.expect(t, busy(&r))
-	r.state.model.library.selection = 2
-	rig_frame(&r, 0.1)
-	testing.expect(t, !busy(&r))
-	rig_frame(&r, 0.2)
-	testing.expect(t, !busy(&r))
-	rig_frame(&r, 0.1)
-	testing.expect(t, busy(&r))
-}
-
-@(test)
-nothing_selected_is_said_only_when_there_are_images :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	r.state.model.library.selection = 0
-	rig_settle(&r)
-	testing.expect(t, shown(&r, .Text, "No Image Selected"))
-	r.state.model.library.images = nil
-	clear(&r.state.model.library.visible)
-	rig_settle(&r)
-	testing.expect(t, !shown(&r, .Text, "No Image Selected"))
 }

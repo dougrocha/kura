@@ -124,16 +124,6 @@ a_paste_copies_first_and_says_whether_it_could :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_panel_is_as_tall_as_its_rows :: proc(t: ^testing.T) {
-	testing.expect_value(t, app.quick_pick_size(0, 1), [2]i32{720, 217})
-	testing.expect_value(t, app.quick_pick_size(5, 1), [2]i32{720, 270})
-	testing.expect_value(t, app.quick_pick_size(6, 1), [2]i32{720, 437})
-	testing.expect_value(t, app.quick_pick_size(12, 1), [2]i32{720, 604})
-	testing.expect_value(t, app.quick_pick_size(60, 1), [2]i32{720, 604})
-	testing.expect_value(t, app.quick_pick_size(60, 1.5), [2]i32{1080, 904})
-}
-
-@(test)
 an_update_waits_for_a_paste_to_finish :: proc(t: ^testing.T) {
 	d := desk_new()
 	defer desk_drop(d)

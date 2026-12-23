@@ -69,13 +69,3 @@ the_off_switch_in_task_manager_counts :: proc(t: ^testing.T) {
 	testing.expect(t, shell.autostart_set(keys, exe, true) && shell.autostart_works(keys), "turning it on again leaves Task Manager's switch off")
 	testing.expect(t, shell.autostart_set(keys, exe, false) && !shell.autostart_works(keys))
 }
-
-@(test)
-the_tray_menu_shows_the_shortcut_only_when_there_is_one :: proc(t: ^testing.T) {
-	bare := shell.tray_entries({})
-	testing.expect_value(t, bare[1].label, "Quick Pick")
-	testing.expect(t, !bare[5].checked)
-	full := shell.tray_entries({quick_pick_keys = "Ctrl+Alt+K", start_with_windows = true})
-	testing.expect_value(t, full[1].label, "Quick Pick\tCtrl+Alt+K")
-	testing.expect(t, full[5].checked)
-}

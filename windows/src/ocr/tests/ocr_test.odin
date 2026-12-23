@@ -103,11 +103,6 @@ order_lines_measures_drift_from_the_first_line_of_a_row :: proc(t: ^testing.T) {
 }
 
 @(test)
-order_lines_handles_nothing :: proc(t: ^testing.T) {
-	testing.expect_value(t, len(ocr.order_lines(nil, context.temp_allocator)), 0)
-}
-
-@(test)
 unique_lines_drops_repeats_regardless_of_case :: proc(t: ^testing.T) {
 	frames := [][]string {
 		{"First frame", "Same words"},

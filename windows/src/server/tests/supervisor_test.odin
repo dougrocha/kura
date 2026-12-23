@@ -181,60 +181,6 @@ start_reaches_ready_with_a_control_address :: proc(t: ^testing.T) {
 }
 
 @(test)
-unexpected_exit_posts_exited_with_the_status :: proc(t: ^testing.T) {
-	require_binary(t)
-	inbox: Inbox
-	defer inbox_destroy(&inbox)
-	dir := fixture_dir(t)
-	s: server.Supervisor
-	defer server.stop(&s)
-	testing.expect_value(t, launch.server_start(&s, fixture_options(dir), collect, &inbox), "")
-	ready, ok := expect_ready(t, &inbox)
-	if !ok do return
-	server.release(ready)
-
-	testing.expect(t, bool(win.TerminateProcess(s.child.process, 7)))
-	event, arrived := next_event(&inbox, 10 * time.Second)
-	testing.expect(t, arrived, "Exited arrives")
-	exited, is_exited := event.(model.Server_Exited)
-	testing.expectf(t, is_exited, "expected Exited, got %v", event)
-	log.infof("exited status=%d message=%q", exited.status, exited.message)
-	testing.expect_value(t, exited.status, 7)
-	testing.expect_value(t, exited.message, "Kura's server stopped with exit status 7.")
-	testing.expect(t, server.release(event), "the exit is a message the app can take as it is")
-	server.stop(&s)
-	os.remove_all(dir)
-}
-
-@(test)
-restart_replaces_the_server_without_an_exit_notice :: proc(t: ^testing.T) {
-	require_binary(t)
-	inbox: Inbox
-	defer inbox_destroy(&inbox)
-	dir := fixture_dir(t)
-	s: server.Supervisor
-	defer server.stop(&s)
-	testing.expect_value(t, launch.server_start(&s, fixture_options(dir), collect, &inbox), "")
-	first, ok := expect_ready(t, &inbox)
-	if !ok do return
-	server.release(first)
-	first_pid := s.child.pid
-
-	testing.expect_value(t, launch.server_start(&s, fixture_options(dir), collect, &inbox), "")
-	testing.expect(t, process_gone(first_pid, 0), "the first kura.exe is gone once start returns")
-	second, again := expect_ready(t, &inbox)
-	if !again do return
-	log.infof("restarted: kura.exe %d replaced %d, url %s", s.child.pid, first_pid, second.url)
-	testing.expect(t, s.child.pid != first_pid)
-	testing.expect(t, health(second.url))
-	server.release(second)
-	server.stop(&s)
-	_, more := next_event(&inbox, 0)
-	testing.expect(t, !more, "neither the restart nor the stop posts Exited")
-	os.remove_all(dir)
-}
-
-@(test)
 closing_the_job_ends_the_server :: proc(t: ^testing.T) {
 	require_binary(t)
 	inbox: Inbox

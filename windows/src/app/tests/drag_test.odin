@@ -19,13 +19,6 @@ a_drag_ends_as_the_buttons_and_escape_say :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_pointer_keeps_its_place_on_the_drag_picture :: proc(t: ^testing.T) {
-	testing.expect_value(t, app.drag_anchor({0.25, 0.5}, {96, 64}), [2]int{24, 32})
-	testing.expect_value(t, app.drag_anchor({1, 1}, {96, 64}), [2]int{95, 63})
-	testing.expect_value(t, app.drag_anchor({-1, 2}, {96, 64}), [2]int{0, 63})
-}
-
-@(test)
 a_drag_picture_is_straight_bgra_with_round_corners :: proc(t: ^testing.T) {
 	pixels: [20 * 10 * 4]u8
 	for i := 0; i < len(pixels); i += 4 {

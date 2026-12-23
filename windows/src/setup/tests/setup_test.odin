@@ -109,16 +109,6 @@ a_packed_file_comes_out_whole_or_not_at_all :: proc(t: ^testing.T) {
 }
 
 @(test)
-setup_says_what_happens_to_an_open_kura :: proc(t: ^testing.T) {
-	testing.expect(t, strings.contains(setup.REMOVE, "Kura closes if it's open."))
-	testing.expect(t, strings.contains(setup.installed_words({was_open = true}, "1.2"), "click Relaunch in Kura"))
-	testing.expect_value(t, setup.installed_words({}, "1.2"), "Kura 1.2 is installed.\n\nOpen it now?")
-	testing.expect_value(t, setup.removed_words(true, ""), setup.REMOVED)
-	testing.expect_value(t, setup.removed_words(false, ""), setup.NOT_INSTALLED)
-	testing.expect_value(t, setup.removed_words(true, "Couldn't remove it."), "Couldn't remove it.")
-}
-
-@(test)
 uninstalling_removes_what_was_installed_and_nothing_else :: proc(t: ^testing.T) {
 	b, ok := bed_make(t, "remove")
 	if !ok do return

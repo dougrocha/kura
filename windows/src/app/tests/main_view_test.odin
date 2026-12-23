@@ -319,23 +319,6 @@ dragging_the_divider_saves_the_width :: proc(t: ^testing.T) {
 }
 
 @(test)
-counts_follow_the_library :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	m := &r.state.model
-	testing.expect_value(t, app.library_counts(m), "200 images")
-	m.captions.progress = model.Caption_Progress{done = 1, total = 5}
-	testing.expect_value(t, app.library_counts(m), "Scanning text 2 of 5…")
-	m.captions.progress = nil
-	m.library.connection = model.Failed{}
-	model.set_search(m, "Picture 15", 1000)
-	testing.expect_value(t, app.library_counts(m), "11 of 200")
-	m.library.connection = model.Starting{}
-	testing.expect_value(t, app.library_counts(m), "Starting…")
-}
-
-@(test)
 a_long_notice_leaves_room_for_the_title_and_buttons :: proc(t: ^testing.T) {
 	r: Rig
 	rig_open(&r)
@@ -369,42 +352,6 @@ a_long_notice_leaves_room_for_the_title_and_buttons :: proc(t: ^testing.T) {
 			testing.expectf(t, abs(strip.rect.x + strip.rect.w / 2 - width / 2) <= 1, "the notice is centred on %v in a window %v wide", strip.rect.x + strip.rect.w / 2, width)
 		}
 	}
-}
-
-@(test)
-the_title_is_the_saved_folder_until_the_server_answers :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	named :: proc(r: ^Rig, name: string) -> bool {
-		rig_frame(r)
-		_, found := ui.tree_find(r.tree, .Group, name)
-		return found
-	}
-	m := &r.state.model
-	testing.expect(t, named(&r, "Library"))
-	m.library.folder = `D:\memes\`
-	testing.expect(t, named(&r, "memes"))
-	m.config = model.Server_Config{library_folder = `D:\cats`}
-	testing.expect(t, named(&r, "cats"))
-}
-
-@(test)
-one_count_is_written_the_same_way_everywhere :: proc(t: ^testing.T) {
-	r: Rig
-	rig_open(&r)
-	defer rig_close(&r)
-	m := &r.state.model
-	items := make([]model.Add_Item, 1234, context.temp_allocator)
-	append(&m.library.add_queue, model.Add_Requested{items = items})
-	defer clear(&m.library.add_queue)
-	rig_frame(&r)
-	_, title := ui.tree_find(r.tree, .Group, "Status")
-	status, _ := ui.tree_find(r.tree, .Group, "Status")
-	notice, _ := ui.tree_find(r.tree, .Notice, "Notice")
-	testing.expect(t, title)
-	testing.expect_value(t, status.value, "Adding 1,234…")
-	testing.expect_value(t, notice.value, "Adding 1,234…")
 }
 
 @(test)

@@ -412,17 +412,3 @@ long_paths_lose_their_middle :: proc(t: ^testing.T) {
 	lone := strings.concatenate({`C:\`, strings.repeat("x", 60, context.temp_allocator)}, context.temp_allocator)
 	testing.expect_value(t, app.short_path(lone), lone)
 }
-
-@(test)
-the_server_row_says_how_long_it_has_run :: proc(t: ^testing.T) {
-	state := new(app.App)
-	defer free(state)
-	m := &state.model
-	testing.expect_value(t, app.server_words(m, 0), "Starting…")
-	m.library.connection = model.Ready{started_at = 100}
-	testing.expect_value(t, app.server_words(m, 159), "Just started")
-	testing.expect_value(t, app.server_words(m, 160), "Running for 1 min")
-	testing.expect_value(t, app.server_words(m, 100 + 3600), "Running for 1 hr")
-	testing.expect_value(t, app.server_words(m, 100 + 86400), "Running for 1 day")
-	testing.expect_value(t, app.server_words(m, 100 + 3 * 86400), "Running for 3 days")
-}

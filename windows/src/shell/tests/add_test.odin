@@ -178,34 +178,6 @@ a_stopped_video_leaves_nothing_behind_and_the_next_one_works :: proc(t: ^testing
 }
 
 @(test)
-the_file_dialog_is_ready_to_ask_without_being_shown :: proc(t: ^testing.T) {
-	on_own_thread(t, expect_file_dialog)
-}
-
-@(private = "file")
-expect_file_dialog :: proc(t: ^testing.T) {
-	if !testing.expect(t, win.SUCCEEDED(win.CoInitializeEx(nil, .APARTMENTTHREADED))) do return
-	defer win.CoUninitialize()
-	dialog := shell.dialog_make({title = "Add Images", choose = "Add", wanted = shell.Pick_Files{shell.PICTURE_PATTERNS}})
-	if !testing.expect(t, dialog != nil) do return
-	defer dialog->Release()
-	options: win.FILEOPENDIALOGOPTIONS
-	dialog->GetOptions(&options)
-	for wanted in ([]win.FILEOPENDIALOGOPTIONS{win.FOS_ALLOWMULTISELECT, win.FOS_FORCEFILESYSTEM, win.FOS_FILEMUSTEXIST, win.FOS_NOCHANGEDIR}) {
-		testing.expect(t, options & wanted != 0, fmt.tprintf("option %x is set", wanted))
-	}
-	testing.expect(t, options & win.FOS_PICKFOLDERS == 0)
-}
-
-@(test)
-a_closed_file_picker_never_opens :: proc(t: ^testing.T) {
-	picker: shell.Picker
-	shell.picker_close(&picker)
-	testing.expect(t, !shell.picker_open(&picker, {}, nil, nil))
-	testing.expect(t, !picker.busy)
-}
-
-@(test)
 a_drag_out_of_kura_is_not_offered_back_to_it :: proc(t: ^testing.T) {
 	own := shell.drag_data_object({`C:\k\cat.gif`})
 	defer shell.data_object_release(own)

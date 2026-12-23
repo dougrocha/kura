@@ -10,12 +10,8 @@ MARATHON := #load("../../../tests/ui/files/marathon.gif")
 COUNTER := #load("../../../tests/ui/files/counter.gif")
 
 @(test)
-a_long_large_gif_stays_within_the_preview_budget :: proc(t: ^testing.T) {
+a_long_large_gif_stays_within_the_preview_and_row_budgets :: proc(t: ^testing.T) {
 	expect_within_budget(t, media.PREVIEW_LOOP)
-}
-
-@(test)
-a_long_large_gif_stays_within_the_row_budget :: proc(t: ^testing.T) {
 	expect_within_budget(t, app.row_loop(80))
 }
 

@@ -123,13 +123,14 @@ act_check :: proc(t: ^testing.T, a: Act) {
 			case model.Server_Exited:
 				testing.expectf(t, a.outcome == .Ready_Then_Exited, "%s: %v", a.name, event)
 				message = e.message
+				testing.expectf(t, message == fmt.tprintf("Kura's server stopped with exit status %d.", e.status), "%s: status %d", a.name, e.status)
 			case model.Server_Failed:
 				testing.expectf(t, a.outcome == .Failed, "%s: %v", a.name, event)
 				message = e.message
 			}
 			testing.expectf(t, arrived && message != "" && (a.message == "" || message == a.message), "%s: got %q, wanted %q", a.name, message, a.message)
 			testing.expectf(t, len(message) <= server.TAIL_LINES * (server.TAIL_LINE + 1), "%s: a message of %d bytes", a.name, len(message))
-			server.release(event)
+			testing.expectf(t, server.release(event), "%s: %v isn't a message the app can take as it is", a.name, event)
 		}
 		server.stop(&s)
 		server.stop(&s)
@@ -149,11 +150,18 @@ a_start_during_a_start_leaves_one_server :: proc(t: ^testing.T) {
 	inbox: Inbox
 	defer inbox_destroy(&inbox)
 	s: server.Supervisor
+	act_start(&s, &inbox, "write:R\n|wait", PATIENT_MS)
+	first, arrived := next_event(&inbox, 10 * time.Second)
+	_, was_ready := first.(model.Server_Ready)
+	testing.expectf(t, arrived && was_ready, "%v", first)
+	server.release(first)
+	replaced := s.child.pid
 	pids: [6]u32
 	for &pid, i in pids {
 		act_start(&s, &inbox, i % 2 == 0 ? "sleep:20|write:R\n|wait" : "write:R\n|wait", PATIENT_MS)
 		pid = s.child.pid
 	}
+	testing.expect(t, process_gone(replaced, 0), "the child that was ready is still running")
 	for pid in pids[:5] do testing.expect(t, process_gone(pid, 0), "an earlier child is still running")
 	answers := 0
 	for {
@@ -166,6 +174,10 @@ a_start_during_a_start_leaves_one_server :: proc(t: ^testing.T) {
 	testing.expect(t, answers >= 1 && server.running(&s))
 	server.stop(&s)
 	testing.expect(t, process_gone(pids[5], 0))
+	for event in inbox.events {
+		_, exited := event.(model.Server_Exited)
+		testing.expectf(t, !exited, "replacing or stopping a server posted %v", event)
+	}
 }
 
 @(private = "file")
@@ -200,7 +212,7 @@ random_act :: proc() -> string {
 
 @(test)
 random_children_for_as_long_as_asked :: proc(t: ^testing.T) {
-	seconds := strconv.parse_int(os.get_env("KURA_STORM_SECONDS", context.temp_allocator)) or_else 0
+	seconds := strconv.parse_int(os.get_env("KURA_STORM_SECONDS", context.temp_allocator)) or_else 1
 	started := time.tick_now()
 	runs := 0
 	for ; time.tick_since(started) < time.Duration(seconds) * time.Second; runs += 1 {

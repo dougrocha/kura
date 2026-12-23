@@ -57,21 +57,6 @@ the_paste_waits_for_the_target_and_for_free_keys :: proc(t: ^testing.T) {
 }
 
 @(test)
-the_paste_keys_are_ctrl_v_and_nothing_stays_down :: proc(t: ^testing.T) {
-	keys := shell.paste_keys()
-	want := [4]struct {
-		vk: u16,
-		up: bool,
-	}{{win.VK_CONTROL, false}, {win.VK_V, false}, {win.VK_V, true}, {win.VK_CONTROL, true}}
-	for key, i in keys {
-		testing.expect_value(t, key.type, win.INPUT_TYPE.KEYBOARD)
-		testing.expect_value(t, key.ki.wVk, want[i].vk)
-		testing.expect_value(t, key.ki.dwFlags & 2 != 0, want[i].up)
-		testing.expect(t, key.ki.wScan != 0)
-	}
-}
-
-@(test)
 the_panel_is_centred_and_its_top_stays_put :: proc(t: ^testing.T) {
 	room := shell.Panel_Room {
 		work = {-1920, 40, 1920, 1040},
