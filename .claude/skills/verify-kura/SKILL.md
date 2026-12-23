@@ -15,7 +15,7 @@ python .claude/skills/verify-kura/kura.py prove all         # every feature this
 
 Pick the feature from [features/README.md](features/README.md). `prove` exits 0 only when every check held. Read its `FAIL` lines: each says what should have been true and what it got.
 
-`prove` shows that the app works; it doesn't replace the tests. `just check` runs those, and decides whether a change is ready (AGENTS.md). On Windows it also plays every script that `prove windows-app` plays, so after a `just check` that printed `ready`, don't run that feature again.
+`prove` shows that the app works; it doesn't replace the tests. `just check` runs those, and decides whether a change is ready. On Windows it also plays every script that `prove windows-app` plays, so after a `just check` that printed `ready`, don't run that feature again.
 
 After changing `kura-core/src/sync/session.rs` or `kura-core/src/sync/doc.rs`, also run `just spec`. If the change alters how sync works, update `kura-core/spec/CopySync.tla` to match. It needs `mise`: `mise: command not found` means that nothing was checked, although the lines after it say FAIL.
 
