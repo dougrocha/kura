@@ -183,32 +183,26 @@ ctrl_enter_copies_through_the_library_and_closes_when_written :: proc(t: ^testin
 }
 
 @(test)
-a_failed_action_says_so_and_stays :: proc(t: ^testing.T) {
+a_copy_that_fails_stays_in_the_panel_and_is_told_once_it_has_closed :: proc(t: ^testing.T) {
 	r: Rig
 	defer rig_destroy(&r)
 	rig_make(&r, 3)
 	model.launcher_open(&r.m, 0)
 	model.launcher_handle(&r.m, .Primary, 0)
-	get := last_http(&r)
-	failed := model.Request_Failed{tag = get.tag, arena = arena(), error = {code = "unreachable"}}
+	paste := last_http(&r)
+	failed := model.Request_Failed{tag = paste.tag, arena = arena(), error = {code = "unreachable"}}
 	model.update(&r.m, failed, 0)
 	testing.expect(t, r.m.posted == nil)
 	testing.expect_value(t, r.m.launcher.message, "Paste failed: Couldn't copy Item 0")
 	testing.expect(t, r.m.launcher.open && r.m.library.copying == nil)
-
 	model.launcher_handle(&r.m, .Copy, 0)
 	copy := last_http(&r)
 	testing.expect_value(t, r.m.launcher.message, "")
 	model.update(&r.m, model.Clipboard_Written{generation = copy.tag.generation, ok = false}, 0)
 	testing.expect_value(t, r.m.launcher.message, "Copy failed: Couldn't copy Item 0")
 	testing.expect(t, r.m.launcher.open)
-}
+	model.launcher_close(&r.m, 0)
 
-@(test)
-a_copy_that_fails_stays_in_the_panel_and_is_told_once_it_has_closed :: proc(t: ^testing.T) {
-	r: Rig
-	defer rig_destroy(&r)
-	rig_make(&r, 3)
 	for closed in ([]bool{false, true}) {
 		model.launcher_open(&r.m, 0)
 		model.launcher_handle(&r.m, .Secondary, 0)

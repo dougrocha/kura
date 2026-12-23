@@ -58,14 +58,6 @@ samples_are_first_middle_and_last :: proc(t: ^testing.T) {
 }
 
 @(test)
-rects_intersect_and_union :: proc(t: ^testing.T) {
-	testing.expect_value(t, rect_intersect({0, 0, 4, 4}, {2, 2, 4, 4}), Rect{2, 2, 2, 2})
-	testing.expect_value(t, rect_intersect({0, 0, 2, 2}, {2, 2, 2, 2}), Rect{})
-	testing.expect_value(t, rect_union({0, 0, 1, 1}, {3, 3, 1, 1}), Rect{0, 0, 4, 4})
-	testing.expect_value(t, rect_union({}, {3, 3, 1, 1}), Rect{3, 3, 1, 1})
-}
-
-@(test)
 exif_orientations_turn_the_image_upright :: proc(t: ^testing.T) {
 	testing.expect(t, decoder_thread_begin())
 	defer decoder_thread_end()

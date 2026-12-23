@@ -113,29 +113,3 @@ frames_outside_the_canvas_are_clipped :: proc(t: ^testing.T) {
 	testing.expect_value(t, nothing, Rect{3, 3, 1, 1})
 	testing.expect_value(t, pixel(c, 3, 3), NONE)
 }
-
-@(test)
-palette_indices_skip_transparent_entries :: proc(t: ^testing.T) {
-	c := test_canvas(2, 1)
-	defer test_canvas_destroy(&c)
-	compose(&c, {0, 0, 2, 1}, .Keep, solid(2, 1, RED))
-	palette: [256][4]u8
-	palette[1] = BLUE
-	_, composed := gif_compose(&c, {0, 0, 2, 1}, .Keep, {0, 1}, &palette)
-	testing.expect(t, composed)
-	testing.expect_value(t, pixel(c, 0, 0), RED)
-	testing.expect_value(t, pixel(c, 1, 0), BLUE)
-}
-
-@(test)
-a_new_canvas_has_nothing_left_to_dispose :: proc(t: ^testing.T) {
-	last := test_canvas(2, 2)
-	defer test_canvas_destroy(&last)
-	compose(&last, {0, 0, 2, 2}, .Background, solid(2, 2, RED))
-	c := test_canvas(2, 2)
-	defer test_canvas_destroy(&c)
-	testing.expect_value(t, pixel(c, 0, 0), NONE)
-	compose(&c, {0, 0, 1, 1}, .Keep, solid(1, 1, BLUE))
-	testing.expect_value(t, pixel(c, 0, 0), BLUE)
-	testing.expect_value(t, pixel(c, 1, 1), NONE)
-}

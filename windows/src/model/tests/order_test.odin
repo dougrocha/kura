@@ -1,56 +1,12 @@
 package model_tests
 
-import "core:mem"
 import "core:testing"
 import model ".."
-
-@(private = "file")
-Watched :: struct {
-	lab:   ^Lab,
-	track: mem.Tracking_Allocator,
-}
-
-@(private = "file")
-watched_open :: proc(w: ^Watched) -> mem.Allocator {
-	mem.tracking_allocator_init(&w.track, context.allocator)
-	w.track.bad_free_callback = mem.tracking_allocator_bad_free_callback_add_to_array
-	return mem.tracking_allocator(&w.track)
-}
-
-@(private = "file")
-watched_close :: proc(t: ^testing.T, w: ^Watched) {
-	lab_close(w.lab)
-	testing.expect_value(t, len(w.track.allocation_map), 0)
-	testing.expect_value(t, len(w.track.bad_free_array), 0)
-	mem.tracking_allocator_destroy(&w.track)
-}
 
 @(private = "file")
 control :: proc(lab: ^Lab) {
 	send(lab, model.Server_Ready{arena = model.new_msg_arena(), url = "http://127.0.0.1:1", sync = model.Sync_Control{address = "127.0.0.1:2"}, owned = true})
 	take(lab)
-}
-
-@(test)
-answers_to_a_scan_that_was_cut_short_are_let_go :: proc(t: ^testing.T) {
-	w: Watched
-	context.allocator = watched_open(&w)
-	w.lab = lab_open()
-	defer watched_close(t, &w)
-	lab := w.lab
-	serve(t, lab, ..named("a", "b"))
-	take(lab)
-	model.captions_scan(&lab.m, key(lab, "a"))
-	reading, _, asked := file_request(take(lab), .Ocr)
-	testing.expect(t, asked)
-	send(lab, model.Server_Exited{arena = model.new_msg_arena()})
-	testing.expect(t, lab.m.captions.progress == nil)
-	take(lab)
-	send(lab, failure(reading.tag, "no_answer"))
-	send(lab, file_ready(reading.tag, .Ocr, `C:\Temp\a.png`))
-	send(lab, model.Ocr_Done{arena = model.new_msg_arena(), key = reading.tag.key, generation = reading.tag.generation, outcome = .Text})
-	testing.expect_value(t, len(take(lab)), 0)
-	testing.expect(t, model.captions_is_scanning(&lab.m, key(lab, "a")) == false)
 }
 
 @(test)
@@ -123,11 +79,12 @@ what_an_effect_carries_outlives_the_message_after_it :: proc(t: ^testing.T) {
 
 	control(lab)
 	model.pairing_join_address(&lab.m, "10.0.0.1:1")
-	model.pairing_join_address(&lab.m, "10.0.0.2:1")
-	_, first, _ := http(take(lab), model.Post_Sync_Pair)
-	testing.expect_value(t, first.address, "10.0.0.1:1")
-	model.devices_remove(&lab.m, "f1")
-	model.devices_remove(&lab.m, "f2")
+	_, joined, _ := http(take(lab), model.Post_Sync_Pair)
+	(transmute([]u8)lab.m.devices.join.target)[0] = '9'
+	testing.expect_value(t, joined.address, "10.0.0.1:1")
+	fingerprint := [2]u8{'f', '1'}
+	model.devices_remove(&lab.m, string(fingerprint[:]))
 	_, removed, _ := http(take(lab), model.Delete_Sync_Device)
+	fingerprint[1] = '2'
 	testing.expect_value(t, removed.fingerprint, "f1")
 }

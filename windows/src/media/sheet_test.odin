@@ -5,14 +5,6 @@ import "core:math"
 import "core:testing"
 
 @(test)
-side_follows_the_mac_formula :: proc(t: ^testing.T) {
-	testing.expect_value(t, animation_side(300, 1000, FRAME_BUDGET), 204)
-	testing.expect_value(t, animation_side(2, 480, FRAME_BUDGET), 480)
-	testing.expect_value(t, animation_side(100_000, 480, FRAME_BUDGET), MIN_FRAME_SIDE)
-	testing.expect_value(t, animation_side(10, 8, FRAME_BUDGET), MIN_FRAME_SIDE)
-}
-
-@(test)
 one_sheet_is_close_to_square :: proc(t: ^testing.T) {
 	plan, ok := sheet_plan(100, 50, 10)
 	testing.expect(t, ok)
@@ -25,6 +17,10 @@ one_sheet_is_close_to_square :: proc(t: ^testing.T) {
 	testing.expect_value(t, cell_of(plan, 0), Cell{0, 1, 1})
 	testing.expect_value(t, cell_of(plan, 4), Cell{0, 102 + 1, 52 + 1})
 	testing.expect_value(t, cell_of(plan, 9), Cell{0, 1, 3 * 52 + 1})
+
+	tall, _ := sheet_plan(23, 529, 211)
+	_, tall_height := sheet_size(tall, 0)
+	testing.expect_value(t, tall_height, 3 * 531)
 }
 
 @(test)
@@ -62,6 +58,8 @@ fitting_keeps_sheets_under_budget :: proc(t: ^testing.T) {
 		testing.expectf(t, sheet_bytes(plan) <= FRAME_BUDGET, "case %v uses %d bytes", c, sheet_bytes(plan))
 		testing.expect(t, max(width, height) <= c[3])
 	}
+	width, height, _, _ := fit_animation(1920, 1080, 300, 1920, FRAME_BUDGET)
+	testing.expect_value(t, [2]int{width, height}, [2]int{204, 115})
 	_, _, _, over := fit_animation(1920, 1080, 300, 1920, 100_000)
 	testing.expect(t, !over)
 }

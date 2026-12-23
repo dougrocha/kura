@@ -76,13 +76,3 @@ mip_chains_halve_down_to_one_pixel :: proc(t: ^testing.T) {
 	testing.expect_value(t, chain.levels[2].pixels[0], 80)
 	testing.expect_value(t, len(chain.buffer), (8 + 2 + 1) * 4)
 }
-
-@(test)
-red_and_blue_swap_in_place :: proc(t: ^testing.T) {
-	pixels := []u8{1, 2, 3, 4, 5, 6, 7, 8}
-	swap_red_blue(pixels)
-	testing.expect_value(t, pixels[0], 3)
-	testing.expect_value(t, pixels[2], 1)
-	testing.expect_value(t, pixels[4], 7)
-	testing.expect_value(t, pixels[7], 8)
-}

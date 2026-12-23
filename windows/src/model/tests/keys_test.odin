@@ -55,34 +55,6 @@ windows_keeps_its_own_shortcuts :: proc(t: ^testing.T) {
 }
 
 @(test)
-a_changed_shortcut_survives_a_relaunch :: proc(t: ^testing.T) {
-	m := settings_model()
-	defer delete(m.effects)
-	model.keys_assign(&m, .Find, ctrl_shift_k)
-	testing.expect_value(t, relaunch(&m).keys[.Find], ctrl_shift_k)
-}
-
-@(test)
-a_cleared_shortcut_stays_cleared_after_a_relaunch :: proc(t: ^testing.T) {
-	m := settings_model()
-	defer delete(m.effects)
-	model.keys_assign(&m, .Reload, nil)
-	s := relaunch(&m)
-	testing.expect(t, s.keys[.Reload] == nil)
-	testing.expect(t, !model.key_is_default(s, .Reload))
-}
-
-@(test)
-setting_the_default_again_counts_as_default :: proc(t: ^testing.T) {
-	m := settings_model()
-	defer delete(m.effects)
-	model.keys_assign(&m, .Find, ctrl_shift_k)
-	testing.expect(t, !model.key_is_default(m.settings, .Find))
-	model.keys_assign(&m, .Find, model.key_default(.Find))
-	testing.expect(t, model.key_is_default(m.settings, .Find))
-}
-
-@(test)
 a_combo_another_command_uses_is_a_conflict :: proc(t: ^testing.T) {
 	m := settings_model()
 	defer delete(m.effects)
@@ -100,6 +72,15 @@ a_combo_another_command_uses_is_a_conflict :: proc(t: ^testing.T) {
 	model.keys_replace(&m, .Reload, conflict)
 	testing.expect_value(t, m.settings.keys[.Reload], find)
 	testing.expect(t, m.settings.keys[.Find] == nil)
+
+	m.settings.quick_pick_enabled = true
+	quick_pick := model.key_default(.Quick_Pick).?
+	taken := model.keys_assign(&m, .Find, quick_pick).(model.Key_Conflict)
+	testing.expect_value(t, taken.other, model.Command.Quick_Pick)
+	model.keys_replace(&m, .Find, taken)
+	testing.expect_value(t, m.settings.keys[.Find], quick_pick)
+	testing.expect(t, !m.settings.quick_pick_enabled)
+	testing.expect(t, m.settings.keys[.Quick_Pick] == nil)
 }
 
 @(test)

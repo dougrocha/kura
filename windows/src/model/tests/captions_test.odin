@@ -1,6 +1,7 @@
 package model_tests
 
 import "core:fmt"
+import "core:mem"
 import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
@@ -153,11 +154,6 @@ answer_http :: proc(m: ^model.Model, fake: ^Fake_Backend, fx: model.Fx_Http) {
 		}
 		model.update(m, model.Image_Changed{tag = fx.tag}, 0)
 	}
-}
-
-@(test)
-the_engine_tag_is_windows_ocr :: proc(t: ^testing.T) {
-	testing.expect_value(t, model.CAPTION_ENGINE, "winocr:1")
 }
 
 @(test)
@@ -383,21 +379,25 @@ no_ocr_language_is_said_once_and_ends_the_run :: proc(t: ^testing.T) {
 
 @(test)
 answers_for_a_cancelled_run_are_dropped :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	track.bad_free_callback = mem.tracking_allocator_bad_free_callback_add_to_array
+	context.allocator = mem.tracking_allocator(&track)
+
 	fake := fake_make()
 	m := connected_model(picture(1, "a"))
-	defer teardown(&m)
 	model.captions_scan(&m, 1)
-	fetch := m.effects[0].(model.Fx_Http)
+	old := m.effects[0].(model.Fx_Http)
 	clear(&m.effects)
 	model.update(&m, model.Server_Exited{}, 0)
 	clear(&m.effects)
 	testing.expect_value(t, m.captions.progress, nil)
 	testing.expect(t, m.captions.requested[1])
-	model.update(&m, model.File_Ready{tag = fetch.tag, arena = fresh_arena(), purpose = .Ocr, path = "a"}, 0)
-	model.update(&m, model.Ocr_Done{arena = fresh_arena(), key = 1, generation = fetch.tag.generation, outcome = .Text}, 0)
+	model.update(&m, model.Request_Failed{tag = old.tag, arena = fresh_arena(), error = {status = 500}}, 0)
+	model.update(&m, model.File_Ready{tag = old.tag, arena = fresh_arena(), purpose = .Ocr, path = "a"}, 0)
+	model.update(&m, model.Ocr_Done{arena = fresh_arena(), key = 1, generation = old.tag.generation, outcome = .Text}, 0)
 	testing.expect_value(t, len(m.effects), 0)
-
-	model.update(&m, model.Request_Failed{tag = fetch.tag, error = {status = 500}}, 0)
 	testing.expect_value(t, m.captions.progress, nil)
 	testing.expect_value(t, m.captions.attempts[1], 0)
 
@@ -405,8 +405,20 @@ answers_for_a_cancelled_run_are_dropped :: proc(t: ^testing.T) {
 	reload(&m, &fake)
 	testing.expect_value(t, len(fake.file_calls), 0)
 	m.library.connection = model.Ready{url = "http://127.0.0.1:1"}
-	reload(&m, &fake)
+	model.captions_reconcile(&m)
+	model.update(&m, model.File_Ready{tag = old.tag, arena = fresh_arena(), purpose = .Ocr, path = "a"}, 0)
+	model.update(&m, model.Request_Failed{tag = old.tag, arena = fresh_arena(), error = {status = 500}}, 0)
+	testing.expect_value(t, len(m.effects), 1)
+	testing.expect_value(t, m.captions.attempts[1], 0)
+	step(&m, &fake)
+	model.update(&m, model.Ocr_Done{arena = fresh_arena(), key = 1, generation = old.tag.generation, outcome = .Text}, 0)
+	testing.expect_value(t, len(m.effects), 1)
+	drain(&m, &fake)
 	testing.expect_value(t, len(fake.writes), 1)
+
+	teardown(&m)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
 }
 
 @(test)

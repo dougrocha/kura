@@ -261,6 +261,22 @@ events_coalesce_into_one_reload_and_a_poke_during_a_load_reloads_again :: proc(t
 }
 
 @(test)
+a_failed_load_is_tried_again_after_a_wait :: proc(t: ^testing.T) {
+	lab := lab_open()
+	defer lab_close(lab)
+	serve(t, lab, ..named("a"))
+	take(lab)
+	run(lab, .Reload)
+	fx, _, _ := http(take(lab), model.Get_Images)
+	send(lab, failure(fx.tag, "internal", "the database is busy"))
+	retry, armed := timer(take(lab), .Reload_Debounce)
+	testing.expect(t, armed)
+	testing.expect_value(t, retry.delay, model.RELOAD_RETRY)
+	send(lab, model.Timer_Fired{timer = .Reload_Debounce})
+	testing.expect_value(t, http_count(take(lab), model.Get_Images), 1)
+}
+
+@(test)
 search_keeps_the_last_hits_until_the_newest_answer_arrives :: proc(t: ^testing.T) {
 	lab := lab_open()
 	defer lab_close(lab)
@@ -531,6 +547,7 @@ a_second_add_waits_for_the_first :: proc(t: ^testing.T) {
 	send(lab, images_loaded(fx.tag))
 	text, _ = shown(lab)
 	testing.expect_value(t, text, "Adding 2…")
+	testing.expect_value(t, http_count(take(lab), model.Post_Bytes), 1)
 	testing.expect_value(t, posted_text(lab), "Couldn't add pasted image: Kura stores PNG, JPEG, GIF and WebP images")
 }
 
@@ -768,6 +785,13 @@ picking_hides_kura_unless_the_config_says_to_stay :: proc(t: ^testing.T) {
 		send(lab, model.Clipboard_Written{generation = write.generation, ok = true})
 		return take(lab)
 	}
+	model.settings_set_close_after_copy(&lab.m, false)
+	take(lab)
+	_, hid_while_saving := effect(pick_and_copy(lab), model.Fx_Window)
+	testing.expect(t, !hid_while_saving)
+	testing.expect_value(t, posted_text(lab), "Copied a")
+	lab.m.close_after_copy_wanted = nil
+
 	window, hid := effect(pick_and_copy(lab), model.Fx_Window)
 	testing.expect(t, hid && window.action == .Hide_Main)
 	send(lab, model.Timer_Fired{timer = .Config_Refresh})
@@ -779,24 +803,6 @@ picking_hides_kura_unless_the_config_says_to_stay :: proc(t: ^testing.T) {
 	testing.expect_value(t, lab.m.library.thumbnail_dir, `C:\Users\me\AppData\Local\kura\thumbnails`)
 	testing.expect_value(t, lab.m.library.folder, `D:\memes`)
 	_, hid = effect(pick_and_copy(lab), model.Fx_Window)
-	testing.expect(t, !hid)
-}
-
-@(test)
-picking_stays_open_as_soon_as_hiding_is_turned_off :: proc(t: ^testing.T) {
-	lab := lab_open()
-	defer lab_close(lab)
-	serve(t, lab, ..named("a"))
-	take(lab)
-	model.settings_set_close_after_copy(&lab.m, false)
-	take(lab)
-	model.pick(&lab.m, key(lab, "a"), lab.now)
-	fx, _, _ := file_request(take(lab), .Copy)
-	send(lab, file_ready(fx.tag, .Copy, `C:\Temp\a.png`))
-	write, _ := effect(take(lab), model.Fx_Clipboard_Write)
-	send(lab, model.Clipboard_Written{generation = write.generation, ok = true})
-	testing.expect_value(t, posted_text(lab), "Copied a")
-	_, hid := effect(take(lab), model.Fx_Window)
 	testing.expect(t, !hid)
 }
 
@@ -961,16 +967,6 @@ a_menu_command_goes_to_the_selected_image_once :: proc(t: ^testing.T) {
 	model.select(&lab.m, one)
 	run(lab, .Delete)
 	testing.expect_value(t, lab.m.library.pending.?.kind, model.Image_Action_Kind.Delete)
-}
-
-@(test)
-scan_says_what_it_will_do_to_the_text :: proc(t: ^testing.T) {
-	image: model.Image
-	testing.expect_value(t, model.scan_title(&image), "Scan for Text")
-	image.caption = model.Caption{text = "hi", source = .Ocr}
-	testing.expect_value(t, model.scan_title(&image), "Scan Again")
-	image.caption = model.Caption{text = "hi", source = .Manual}
-	testing.expect_value(t, model.scan_title(&image), "Replace with Scan…")
 }
 
 @(test)

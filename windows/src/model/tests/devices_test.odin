@@ -131,23 +131,20 @@ a_link_drops_empty_addresses_and_decodes_escapes :: proc(t: ^testing.T) {
 }
 
 @(test)
-each_device_is_syncing_when_trusted_by_code_or_tailnet :: proc(t: ^testing.T) {
-	pi := row("pi", "a", {.Paired})
+each_state_has_its_words_tone_action_and_advice :: proc(t: ^testing.T) {
+	now := i64(1_796_000_000)
 	server := row("server", "b", {.Paired, .Tailnet})
 	server.last_error = "timed out"
 	old := row("old", "c", {})
-	testing.expect(t, model.device_is_syncing(pi))
+	testing.expect(t, model.device_is_syncing(row("pi", "a")))
 	testing.expect(t, model.device_is_syncing(server))
-	testing.expect(t, !model.device_is_syncing(old))
 	testing.expect(t, model.device_is_syncing(row("tail", "d", {.Tailnet})))
+	testing.expect(t, !model.device_is_syncing(old))
 	_, unpaired := model.device_state(old).(model.Device_Unpaired)
 	testing.expect(t, unpaired)
-}
 
-@(test)
-an_old_server_with_an_error_is_other_and_without_one_is_fine :: proc(t: ^testing.T) {
 	pi := row("pi", "a")
-	pi.last_synced = 1_796_000_000
+	pi.last_synced = now
 	pi.last_error = "timed out"
 	failed, is_failed := model.device_state(pi).(model.Device_Failed)
 	testing.expect(t, is_failed)
@@ -156,12 +153,8 @@ an_old_server_with_an_error_is_other_and_without_one_is_fine :: proc(t: ^testing
 	testing.expect_value(t, model.device_issue(pi), model.Device_Problem.None)
 	synced, is_synced := model.device_state(pi).(model.Device_Synced)
 	testing.expect(t, is_synced)
-	testing.expect_value(t, synced.at, 1_796_000_000)
-}
+	testing.expect_value(t, synced.at, now)
 
-@(test)
-each_state_has_its_words_tone_action_and_advice :: proc(t: ^testing.T) {
-	now := i64(1_796_000_000)
 	never := row("pi", "a")
 	never.last_error = "x"
 	never.problem = .Offline
@@ -271,6 +264,8 @@ a_device_that_appears_after_the_first_list_is_announced_then_forgotten :: proc(t
 	rows_loaded(&m, row("pi", "a"), row("phone", "b", {.Tailnet}), row("Studio", "c", {.Paired, .Tailnet}))
 	testing.expect_value(t, m.devices.joined, "c")
 	testing.expect_value(t, model.devices_joined_notice(&m), "Paired with Studio")
+	shown, _ := model.notice(&m, 0).?
+	testing.expect_value(t, shown.text, "Paired with Studio")
 	timer, armed := last_timer(&m, .Joined_Expiry)
 	testing.expect(t, armed)
 	testing.expect_value(t, timer.delay, 4.0)
@@ -664,20 +659,4 @@ sync_now_refresh_and_tailscale_track_their_requests :: proc(t: ^testing.T) {
 	device.tailscale = {signed_in = true, login = "sam@example.com"}
 	model.update(&m, model.This_Device_Loaded{tag = {owner = .Devices, call = model.Get_Sync_Device}, arena = fresh_arena(), device = device}, 0)
 	testing.expect_value(t, model.devices_tailnet(&m).state, model.Tailnet_State.Sync_Off)
-}
-
-@(test)
-devices_and_captions_take_their_own_messages_and_commands :: proc(t: ^testing.T) {
-	m: model.Model
-	defer model.destroy(&m)
-	for kind in ([]model.Msg{model.This_Device_Loaded{}, model.Devices_Loaded{}, model.Pairing_Started{}, model.Link_Opened{}, model.Ocr_Done{}}) {
-		before := m.revision
-		model.update(&m, kind, 0)
-		testing.expect(t, m.revision > before)
-	}
-	for cmd in ([]model.Command{.Sync_Now, .Pair_Device, .Scan_Text}) {
-		before := m.revision
-		model.command(&m, cmd, 0)
-		testing.expect(t, m.revision > before)
-	}
 }

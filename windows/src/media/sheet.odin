@@ -72,6 +72,7 @@ sheet_size :: proc(plan: Sheet_Plan, sheet: int) -> (width, height: int) {
 	assert(frames > 0)
 	columns := min(plan.columns, frames)
 	rows := (frames + plan.columns - 1) / plan.columns
+	assert(columns * plan.cell_width <= SHEET_MAX && rows * plan.cell_height <= SHEET_MAX)
 	return columns * plan.cell_width, rows * plan.cell_height
 }
 

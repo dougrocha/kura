@@ -68,13 +68,3 @@ acting_on_a_posted_notice_takes_it_down :: proc(t: ^testing.T) {
 	model.notice_act(&m, shown, 1)
 	testing.expect(t, m.posted == nil)
 }
-
-@(test)
-a_paired_device_is_told_in_the_notice_bar :: proc(t: ^testing.T) {
-	m: model.Model
-	defer delete(m.effects)
-	rows := []model.Device_Row{{name = "Studio", fingerprint = "c", trust = {.Paired}}}
-	m.devices.rows = rows
-	m.devices.joined = "c"
-	testing.expect_value(t, told(&m), "Paired with Studio")
-}
