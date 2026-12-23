@@ -2,6 +2,7 @@
 package shell_tests
 
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import win "core:sys/windows"
 import "core:testing"
@@ -83,6 +84,29 @@ a_bitmap_that_claims_more_than_it_holds_is_refused :: proc(t: ^testing.T) {
 				testing.expectf(t, !ok, "%d by %d at %d bits made a picture", side, height, depth)
 			}
 		}
+	}
+}
+
+@(test)
+a_bitmap_comes_out_the_right_way_up :: proc(t: ^testing.T) {
+	win.CoInitializeEx(nil, .MULTITHREADED)
+	defer win.CoUninitialize()
+	ROW :: 3 * 3
+	STRIDE :: ROW + 3
+	top := [ROW]u8{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	bottom := [ROW]u8{11, 12, 13, 14, 15, 16, 17, 18, 19}
+	wanted := [3 * 2 * 4]u8{1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 11, 12, 13, 255, 14, 15, 16, 255, 17, 18, 19, 255}
+	for top_down in ([2]bool{false, true}) {
+		dib := make([]u8, size_of(win.BITMAPINFOHEADER) + 2 * STRIDE, context.temp_allocator)
+		header := (^win.BITMAPINFOHEADER)(raw_data(dib))
+		header^ = {biSize = size_of(win.BITMAPINFOHEADER), biWidth = 3, biHeight = top_down ? -2 : 2, biPlanes = 1, biBitCount = 24, biCompression = win.BI_RGB}
+		rows := dib[size_of(win.BITMAPINFOHEADER):]
+		copy(rows, top_down ? top[:] : bottom[:])
+		copy(rows[STRIDE:], top_down ? bottom[:] : top[:])
+		png, made := shell.dib_to_png(dib, context.temp_allocator)
+		if !testing.expect(t, made) do continue
+		got, read := shell.bitmap_decode(png, context.temp_allocator)
+		testing.expectf(t, read && got.width == 3 && got.height == 2 && slice.equal(got.pixels, wanted[:]), "top down %v gave %v", top_down, got.pixels)
 	}
 }
 

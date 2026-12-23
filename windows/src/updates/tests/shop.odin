@@ -17,6 +17,7 @@ Shop :: struct {
 	setup:    []u8,
 	promised: int,
 	asked:    int,
+	stalls:   bool,
 	closing:  bool,
 }
 
@@ -64,7 +65,7 @@ shop_serve :: proc(shop: ^Shop) {
 	for !sync.atomic_load(&shop.closing) {
 		guest := win.accept(shop.socket, nil, nil)
 		if guest == win.INVALID_SOCKET do continue
-		shop.asked += 1
+		sync.atomic_add(&shop.asked, 1)
 		request: [4096]u8
 		read := win.recv(guest, &request[0], len(request), 0)
 		asked := string(request[:max(read, 0)])
@@ -73,12 +74,21 @@ shop_serve :: proc(shop: ^Shop) {
 			shop_answer(guest, "200 OK", transmute([]u8)shop.latest, len(shop.latest))
 		case strings.has_prefix(asked, "GET /download/v0.1.") && strings.contains(asked, "/" + setup.SETUP_EXE + " "):
 			shop_answer(guest, "200 OK", shop.setup, shop.promised)
+			if sync.atomic_load(&shop.stalls) do wait_for_hangup(guest)
 		case:
 			shop_answer(guest, "404 Not Found", nil, 0)
 		}
 		win.closesocket(guest)
 		free_all(context.temp_allocator)
 	}
+}
+
+@(private = "file")
+wait_for_hangup :: proc(guest: win.SOCKET) {
+	patience := win.DWORD(30_000)
+	win.setsockopt(guest, win.SOL_SOCKET, win.SO_RCVTIMEO, &patience, size_of(patience))
+	byte: [1]u8
+	win.recv(guest, &byte[0], len(byte), 0)
 }
 
 @(private = "file")

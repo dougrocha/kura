@@ -2,6 +2,7 @@ package net_tests
 
 import "base:runtime"
 import "core:mem/virtual"
+import "core:os"
 import "core:sync"
 import win "core:sys/windows"
 import "core:testing"
@@ -41,6 +42,39 @@ closing_never_waits_for_a_silent_server :: proc(t: ^testing.T) {
 	started := time.tick_now()
 	net.client_destroy(&c)
 	testing.expectf(t, time.tick_since(started) < time.Second, "closing took %v", time.tick_since(started))
+}
+
+@(test)
+an_answer_cut_short_of_its_length_is_a_failure :: proc(t: ^testing.T) {
+	HEAD :: "HTTP/1.1 200 OK\r\ncontent-length: 100\r\nconnection: close\r\n"
+	dir, err := os.make_directory_temp("", "kura-cut-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) do return
+	defer os.remove_all(dir)
+	listener, port := silent_server(t)
+	defer win.closesocket(listener)
+	h := harness_make(t, {}, {files_dir = dir})
+	defer harness_free(h)
+	Case :: struct {
+		args:   model.Http_Args,
+		answer: string,
+	}
+	cases := [?]Case {
+		{model.Get_Images{}, HEAD + "content-type: application/json\r\n\r\n[]"},
+		{model.Get_File{file_url = "/images/a/file", name = "cat", purpose = .Copy}, HEAD + "content-type: image/gif\r\n\r\nGIF89a"},
+	}
+	for c, i in cases {
+		net.submit(&h.state.net, {generation = u64(i + 1)}, c.args, {host = "127.0.0.1", port = port})
+		peer := win.accept(listener, nil, nil)
+		asked: [2048]u8
+		testing.expect(t, win.recv(peer, &asked, i32(len(asked)), 0) > 0)
+		answer := transmute([]u8)c.answer
+		testing.expect_value(t, win.send(peer, raw_data(answer), i32(len(answer)), 0), i32(len(answer)))
+		win.closesocket(peer)
+		msg, _ := next_reply(h)
+		_, failed := msg.(model.Request_Failed)
+		testing.expectf(t, failed, "half an answer to %v gave %v", c.args, msg)
+		net.reply_free(msg_arena(msg))
+	}
 }
 
 @(test)

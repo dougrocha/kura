@@ -2,6 +2,8 @@ package updates_tests
 
 import "core:sync"
 import "core:testing"
+import "core:thread"
+import "core:time"
 import updates ".."
 import "../../setup"
 
@@ -65,6 +67,31 @@ a_download_that_stops_partway_is_not_run :: proc(t: ^testing.T) {
 	reached, problem := updates.fetch(&f)
 	testing.expect(t, reached)
 	testing.expect_value(t, problem, updates.CUT_OFF)
+}
+
+@(test)
+a_download_stops_when_kura_quits :: proc(t: ^testing.T) {
+	Run :: struct {
+		fetch:   updates.Fetch,
+		problem: string,
+	}
+	shop: Shop
+	feed, opened := shop_open(&shop, offer(BUILD + 1), transmute([]u8)string(NOT_A_PROGRAM))
+	if !testing.expect(t, opened) do return
+	defer shop_close(&shop)
+	sync.atomic_store(&shop.promised, len(NOT_A_PROGRAM) + 100)
+	sync.atomic_store(&shop.stalls, true)
+	run := Run{fetch = {source = {build = BUILD, feed = feed}}}
+	worker := thread.create_and_start_with_poly_data(&run, proc(run: ^Run) {
+		_, run.problem = updates.fetch(&run.fetch)
+	})
+	defer thread.destroy(worker)
+	for sync.atomic_load(&shop.asked) < 2 && !thread.is_done(worker) do time.sleep(time.Millisecond)
+	started := time.tick_now()
+	updates.fetch_stop(&run.fetch)
+	thread.join(worker)
+	testing.expectf(t, time.tick_since(started) < 5 * time.Second, "stopping took %v", time.tick_since(started))
+	testing.expect(t, run.problem != "")
 }
 
 @(test)
