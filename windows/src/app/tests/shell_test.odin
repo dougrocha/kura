@@ -214,3 +214,16 @@ image_counts_read_like_the_mac_app :: proc(t: ^testing.T) {
 	testing.expect_value(t, app.image_count(1000), "1,000 images")
 	testing.expect_value(t, app.image_count(1234567), "1,234,567 images")
 }
+
+@(test)
+the_sidebar_counts_images_only_once_they_have_loaded :: proc(t: ^testing.T) {
+	state := new(app.App)
+	defer free(state)
+	defer model.destroy(&state.model)
+	m := &state.model
+	testing.expect_value(t, app.library_counts(m), "Starting…")
+	m.library.connection = model.Ready{}
+	testing.expect_value(t, app.library_counts(m), "Starting…")
+	m.library.has_library = true
+	testing.expect_value(t, app.library_counts(m), "0 images")
+}

@@ -239,6 +239,7 @@ library_counts :: proc(m: ^model.Model) -> string {
 	total := len(m.library.images)
 	if model.is_starting(m) do return "Starting…"
 	if model.cant_open(m) do return "Not open"
+	if !m.library.has_library do return "Starting…"
 	if adding := model.pending_adds(m); adding > 0 do return fmt.tprintf("Adding %s…", model.grouped(adding))
 	if progress, running := m.captions.progress.?; running do return fmt.tprintf("Scanning text %s of %s…", model.grouped(progress.done + 1), model.grouped(progress.total))
 	if model.search_query(m) == "" do return image_count(total)
