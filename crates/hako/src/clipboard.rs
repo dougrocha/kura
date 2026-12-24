@@ -203,13 +203,14 @@ mod wayland {
     }
 
     fn percent_encode_path(path: &Path) -> String {
+        use std::fmt::Write as _;
         use std::os::unix::ffi::OsStrExt;
         let mut out = String::new();
         for &byte in path.as_os_str().as_bytes() {
             if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
                 out.push(byte as char);
             } else {
-                out.push_str(&format!("%{byte:02X}"));
+                let _ = write!(out, "%{byte:02X}");
             }
         }
         out
