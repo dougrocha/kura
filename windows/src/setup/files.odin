@@ -18,6 +18,9 @@ new_name :: proc(path: string) -> string {
 }
 
 files_put :: proc(payload: Payload, folder: string) -> (problem: string) {
+	lock, locked := shell.staged_write(shell.updater_lock_name(folder), nil, flush = false, attempts = ATTEMPTS)
+	if locked != 0 do return fmt.tprintf("Couldn't write to %s.", folder)
+	defer shell.staged_drop(lock)
 	staged: [len(FILES)]shell.Staged_File
 	paths, asides: [len(FILES)]string
 	ready, placed := 0, 0
@@ -100,5 +103,6 @@ files_left :: proc(folder: string, allocator := context.temp_allocator) -> []str
 			if os.exists(aside) do append(&found, aside)
 		}
 	}
+	if lock := shell.updater_lock_name(folder, allocator); os.exists(lock) do append(&found, lock)
 	return found[:]
 }

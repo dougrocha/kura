@@ -55,8 +55,24 @@ updater_displaced :: proc(path: string, index: int, allocator := context.temp_al
 	return fmt.aprintf("%s.old%d", path, index, allocator = allocator)
 }
 
+// Setup holds this open while it may still need the old copies to undo a failed update.
+updater_lock_name :: proc(folder: string, allocator := context.temp_allocator) -> string {
+	return fmt.aprintf(`%s\setup.lock`, folder, allocator = allocator)
+}
+
+@(private = "file")
+updater_replacing :: proc(path: string) -> bool {
+	cut := strings.last_index_any(path, `/\`)
+	if cut < 0 do return false
+	name := win.utf8_to_wstring(updater_lock_name(path[:cut]), context.temp_allocator)
+	file := win.CreateFileW(name, win.GENERIC_READ, win.FILE_SHARE_READ | win.FILE_SHARE_WRITE | win.FILE_SHARE_DELETE, nil, win.OPEN_EXISTING, win.FILE_ATTRIBUTE_NORMAL, nil)
+	if file == win.INVALID_HANDLE_VALUE do return win.GetLastError() == win.ERROR_SHARING_VIOLATION
+	win.CloseHandle(file)
+	return false
+}
+
 updater_sweep :: proc(path: string) {
-	if path == "" do return
+	if path == "" || updater_replacing(path) do return
 	for i in 1 ..= DISPLACED_MAX do win.DeleteFileW(win.utf8_to_wstring(updater_displaced(path, i), context.temp_allocator))
 }
 

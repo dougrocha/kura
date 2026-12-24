@@ -5,6 +5,8 @@ import "core:os"
 import "core:strings"
 import win "core:sys/windows"
 import "core:testing"
+import "core:thread"
+import "core:time"
 import setup ".."
 import "../../shell"
 
@@ -84,6 +86,43 @@ a_file_that_cant_be_replaced_leaves_the_old_version :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(problem, "The old version is still in place"), "got %q", problem)
 	expect_edition(t, b, "one")
 	win.CloseHandle(held)
+	testing.expect_value(t, names_in(b.place.folder), len(setup.FILES))
+}
+
+@(test)
+opening_kura_during_an_update_leaves_what_setup_needs_to_undo_it :: proc(t: ^testing.T) {
+	b, ok := bed_make(t, "opened")
+	if !ok do return
+	defer bed_remove(b)
+	_, problem := setup.install(edition_of("one"), b.place, "1")
+	testing.expect_value(t, problem, "")
+	path := win.utf8_to_wstring(setup.join(b.place.folder, setup.APP_EXE), context.temp_allocator)
+	held := win.CreateFileW(path, win.GENERIC_READ, win.FILE_SHARE_READ, nil, win.OPEN_EXISTING, 0, nil)
+	defer win.CloseHandle(held)
+	Opening :: struct {
+		server: string,
+		old:    string,
+		swept:  bool,
+	}
+	opening := Opening{server = setup.join(b.place.folder, setup.SERVER_EXE)}
+	opening.old = shell.updater_displaced(opening.server, 1)
+	opened := thread.create_and_start_with_poly_data(&opening, proc(o: ^Opening) {
+		for _ in 0 ..< 2000 {
+			if os.exists(o.old) {
+				time.sleep(100 * time.Millisecond)
+				shell.updater_sweep(o.server)
+				o.swept = true
+				return
+			}
+			time.sleep(time.Millisecond)
+		}
+	})
+	_, problem = setup.install(edition_of("two"), b.place, "2")
+	thread.join(opened)
+	thread.destroy(opened)
+	testing.expect(t, opening.swept)
+	testing.expectf(t, strings.contains(problem, "The old version is still in place"), "got %q", problem)
+	expect_edition(t, b, "one")
 	testing.expect_value(t, names_in(b.place.folder), len(setup.FILES))
 }
 
