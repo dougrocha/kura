@@ -58,7 +58,7 @@ usage_write :: proc(b: ^strings.Builder, usage: map[string]Usage_Entry) {
 	options := json.Marshal_Options {
 		sort_maps_by_key = true,
 	}
-	err := json.marshal_to_builder(b, usage, &options)
+	err := json.marshal_to_builder(b, usage, options)
 	assert(err == nil)
 }
 

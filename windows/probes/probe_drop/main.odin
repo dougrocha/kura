@@ -2,7 +2,6 @@
 package main
 
 import "base:runtime"
-import "core:bytes"
 import "core:fmt"
 import "core:image/png"
 import "core:mem"
@@ -542,7 +541,7 @@ decode_png :: proc(data: []u8) -> (Rgba, bool) {
 	if err != nil || image.channels != 4 || image.depth != 8 {
 		return {}, false
 	}
-	return Rgba{pixels = bytes.buffer_to_bytes(&image.pixels), width = image.width, height = image.height}, true
+	return Rgba{pixels = image.pixels[:], width = image.width, height = image.height}, true
 }
 
 bgra_of :: proc(image: Rgba) -> shell.Bitmap {

@@ -127,7 +127,7 @@ snapshot_write :: proc(b: ^strings.Builder, s: Snapshot) {
 		thumbnail_folder = s.thumbnail_dir,
 		facts            = s.facts,
 	}
-	err := json.marshal_to_builder(b, saved, &options)
+	err := json.marshal_to_builder(b, saved, options)
 	assert(err == nil)
 }
 

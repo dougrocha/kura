@@ -77,7 +77,7 @@ Download [kura-windows-x86_64.exe](https://github.com/dougrocha/kura/releases/la
 The installed app updates itself when a new version is published.
 
 To build it you need Rust, `just`, Git for Windows, the Visual Studio C++ Build
-Tools with the Windows SDK, [Odin](https://odin-lang.org) `dev-2026-10` on your
+Tools with the Windows SDK, [Odin](https://odin-lang.org) `dev-2026-11` on your
 `PATH`, and [veil](https://github.com/dougrocha/veil), the engine it draws with,
 cloned beside this repo:
 
