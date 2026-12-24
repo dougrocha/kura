@@ -1,6 +1,7 @@
 package model
 
 import "core:mem/virtual"
+import "core:time"
 
 Image_Key :: distinct u32
 
@@ -387,7 +388,7 @@ Device_Row :: struct {
 	fingerprint:    string,
 	address:        string,
 	tailscale_name: string,
-	paired_at:      Maybe(i64),
+	paired_at:      time.Time,
 	last_synced:    Maybe(i64),
 	last_error:     string,
 	problem:        Device_Problem,

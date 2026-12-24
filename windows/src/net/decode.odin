@@ -153,7 +153,7 @@ row_from_wire :: proc(w: Wire_Row) -> model.Device_Row {
 		tailscale_name = w.tailscale_name.? or_else "",
 		last_error     = w.last_error.? or_else "",
 	}
-	if paired, has := w.paired_at.?; has do row.paired_at = unix_seconds(paired)
+	if paired, has := w.paired_at.?; has do row.paired_at, _ = time.rfc3339_to_time_utc(paired)
 	if synced, has := w.last_synced.?; has do row.last_synced = unix_seconds(synced)
 	row.problem = problem_from_wire(w.problem, row.last_error)
 	for trust in w.trust {

@@ -1,5 +1,6 @@
 package net_tests
 
+import "core:mem/virtual"
 import "core:testing"
 import net ".."
 import "../../model"
@@ -74,4 +75,16 @@ event_lines_count_across_chunks :: proc(t: ^testing.T) {
 	testing.expect_value(t, l.posted, 1)
 	testing.expect_value(t, net.line_reader_feed(&l, transmute([]u8)string("event: renamed\n")), 1)
 	testing.expect_value(t, l.posted, 27)
+}
+
+@(test)
+pairing_twice_in_the_same_second_is_two_different_times :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	defer virtual.arena_destroy(&arena)
+	body := `{"paired":[{"name":"pi","fingerprint":"a","paired_at":"2026-12-24T08:11:20.100Z"},{"name":"pi","fingerprint":"a","paired_at":"2026-12-24T08:11:20.900Z"}],"tailnet":[]}`
+	request := net.Request{reply = .Devices}
+	msg, _, ok := net.decode_success(&request, {status = 200, body = transmute([]u8)body}, &arena)
+	if !testing.expect(t, ok) do return
+	rows := msg.(model.Devices_Loaded).rows
+	testing.expect(t, rows[0].paired_at != rows[1].paired_at, "a second scan would look like no change")
 }

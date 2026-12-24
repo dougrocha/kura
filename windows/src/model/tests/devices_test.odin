@@ -4,6 +4,7 @@ import "core:encoding/json"
 import "core:mem/virtual"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import model ".."
 
 PAIR_LINK_FIXTURE :: #load("../../../../fixtures/pair-link.json", string)
@@ -487,7 +488,7 @@ the_code_closes_by_itself_when_a_device_pairs_and_says_which :: proc(t: ^testing
 	refused := row("Den", "d", {.Paired})
 	refused.problem = .Refused
 	before := [?]model.Device_Row{row("pi", "a"), row("Tower", "b", {.Tailnet}), refused}
-	before[0].paired_at = 100
+	before[0].paired_at = time.unix(100, 0)
 	show_code :: proc(m: ^model.Model, before: []model.Device_Row) {
 		model.devices_dismiss_joined(m)
 		model.pairing_open(m)
@@ -513,7 +514,7 @@ the_code_closes_by_itself_when_a_device_pairs_and_says_which :: proc(t: ^testing
 	paired := row("Tower", "b", {.Paired, .Tailnet})
 	back := row("Den", "d", {.Paired})
 	again := before[0]
-	again.paired_at = 200
+	again.paired_at = time.unix(200, 0)
 	cases := [?]struct {
 		rows:   [4]model.Device_Row,
 		notice: string,
