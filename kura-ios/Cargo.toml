@@ -4,6 +4,9 @@ description = "kura-server as a static library, for the iPhone app, which can't 
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [lib]
 crate-type = ["staticlib", "lib"]
 

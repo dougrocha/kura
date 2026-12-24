@@ -40,16 +40,20 @@ tokio-rustls = { version = "0.26.4", default-features = false }
 tokio-util = { version = "0.7.18", features = ["io"] }
 toml_edit = "0.25.19"
 
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+format_push_string = "warn"
+implicit_clone     = "warn"
+use_self           = "warn"
+
 [package]
 name = "kura"
 description = "tool to manage all your memes. Kura = Storehouse in japanese"
 version.workspace = true
 edition.workspace = true
 
-[lints.clippy]
-format_push_string = "warn"
-implicit_clone     = "warn"
-use_self           = "warn"
+[lints]
+workspace = true
 
 [profile.release]
 strip = true

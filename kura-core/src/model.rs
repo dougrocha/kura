@@ -269,8 +269,8 @@ impl From<ImageName> for ImageRef {
     }
 }
 
-impl From<&ImageRef> for ImageRef {
-    fn from(r: &ImageRef) -> Self {
+impl From<&Self> for ImageRef {
+    fn from(r: &Self) -> Self {
         r.clone()
     }
 }
