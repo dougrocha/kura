@@ -4,6 +4,9 @@ description = "Kura's library: image storage, tags and the SQLite database"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 bytes = { workspace = true }
 directories = { workspace = true }

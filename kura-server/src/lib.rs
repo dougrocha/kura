@@ -33,8 +33,9 @@
 //! Websites open in a browser on this machine can reach the server too, so it
 //! answers 403 when the page that sent the request came from anywhere else (by
 //! `Origin` and `Sec-Fetch-Site`; following a link here is fine), or when `Host`
-//! is a name a website could point at this machine. IP addresses, names without
-//! dots, `*.ts.net`, `*.local` and each `--allow-host` are answered.
+//! is a name a website could point at this machine. IP addresses, `localhost`,
+//! `*.ts.net` and each `--allow-host` are answered. Names such as `pc` and
+//! `pc.local` aren't, because the local network decides where they point.
 
 mod clock;
 mod config;
@@ -77,8 +78,8 @@ pub struct ServeArgs {
     #[arg(short, long, default_value = "127.0.0.1:7878")]
     pub bind: SocketAddr,
 
-    /// Also answer to this name, such as `kura.example.com`; repeat it for more.
-    /// IP addresses, names without dots, `*.ts.net` and `*.local` always work.
+    /// Also answer to this name, such as `kura.example.com`, `pc` or `pc.local`;
+    /// repeat it for more. IP addresses, `localhost` and `*.ts.net` always work.
     #[arg(long, value_name = "NAME", value_parser = origin::host_name)]
     pub allow_host: Vec<String>,
 

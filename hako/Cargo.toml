@@ -4,6 +4,9 @@ description = "Kura's terminal UI kit, clipboard and image type detection. Hako 
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 default = ["tui"]
 # Terminal UI building blocks (ratatui, crossterm, inline images). kura-core

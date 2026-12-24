@@ -80,11 +80,11 @@ impl Node {
         self.device.key.fingerprint()
     }
 
-    fn trust(&self, other: &Node) {
+    fn trust(&self, other: &Self) {
         self.device.pair(record(other.fingerprint(), Some(other.address.clone()))).unwrap();
     }
 
-    fn to(&self, other: &Node) -> HttpPeer {
+    fn to(&self, other: &Self) -> HttpPeer {
         HttpPeer::connect(&other.address, &self.device).unwrap()
     }
 
