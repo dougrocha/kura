@@ -51,6 +51,28 @@ struct SnapshotTests {
         #expect(model.isOpening)
     }
 
+    @Test func aLibraryIsOpeningUntilItsImagesArriveAndOnlyThenEmpty() async throws {
+        let server = FileManager.default.temporaryDirectory.appending(path: "kura-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: server, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: server) }
+        let model = LibraryModel(snapshots: store())
+        let launcher = ImagesPage(library: model)
+        #expect(launcher.emptyTitle == "Opening library…")
+
+        model.attach(KuraClient(baseURL: server))
+        #expect(model.isOpening && !model.cantOpen)
+        #expect(launcher.emptyTitle == "Opening library…")
+
+        await model.load()
+        #expect(model.cantOpen && !model.isOpening)
+        #expect(launcher.emptyTitle == "Can't Open Library")
+
+        try Data("[]".utf8).write(to: server.appending(path: "images"))
+        await model.retry()
+        #expect(!model.cantOpen && !model.isOpening)
+        #expect(launcher.emptyTitle == "No Images Yet")
+    }
+
     @Test func aThumbnailReadsFromDiskAtTheSizeAsked() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "kura-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

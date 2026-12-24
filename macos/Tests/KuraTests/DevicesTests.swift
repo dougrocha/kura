@@ -93,9 +93,12 @@ struct PairedNoticeTests {
         var list: String { rows.withLock { $0 } }
     }
 
-    private nonisolated static func row(_ name: String, trust: String = #""paired""#, problem: String? = nil) -> String {
+    private nonisolated static func row(
+        _ name: String, trust: String = #""paired""#, problem: String? = nil, day: Int? = nil
+    ) -> String {
         let issue = problem.map { #","problem":"\#($0)""# } ?? ""
-        return #"{"name":"\#(name)","fingerprint":"\#(name)","short":"a","address":null,"last_synced":null,"trust":[\#(trust)]\#(issue)}"#
+        let paired = day.map { #","paired_at":"2026-12-0\#($0)T10:00:00.123456789Z""# } ?? ""
+        return #"{"name":"\#(name)","fingerprint":"\#(name)","short":"a","address":null,"last_synced":null,"trust":[\#(trust)]\#(issue)\#(paired)}"#
     }
 
     private func withModel(_ devices: Devices, _ test: (DevicesModel) async throws -> Void) async throws {
@@ -124,10 +127,11 @@ struct PairedNoticeTests {
         (nil, row("pc"), "Paired with pc"),
         (row("pc", trust: #""tailnet""#), row("pc", trust: #""tailnet","paired""#), "Paired with pc"),
         (row("pc", problem: "refused"), row("pc"), "Paired with pc"),
+        (row("pc", day: 1), row("pc", day: 2), "Paired with pc"),
         (nil, row("pc", trust: #""tailnet""#), "Now syncing with pc"),
         (row("pc", problem: "refused"), row("pc", problem: "offline"), nil),
-        (row("pc", problem: "offline"), row("pc"), nil),
-        (row("pc"), row("pc"), nil),
+        (row("pc", problem: "offline", day: 1), row("pc", day: 1), nil),
+        (row("pc", day: 1), row("pc", day: 1), nil),
     ] as [(String?, String, String?)])
     func saysWhenAnotherDevicePairs(before: String?, after: String, notice: String?) async throws {
         let devices = Devices(before ?? Self.row("mac"))
@@ -145,8 +149,12 @@ struct PairedNoticeTests {
         }
     }
 
-    @Test func thePairWindowClosesOnlyWhenADevicePairs() async throws {
-        let devices = Devices(Self.row("mac"))
+    @Test(arguments: [
+        ([row("mac", day: 1), row("nas", trust: #""tailnet""#), row("pc", day: 2)], "Paired with pc"),
+        ([row("nas", trust: #""tailnet""#), row("mac", day: 2)], "Paired with mac"),
+    ])
+    func thePairWindowClosesOnlyWhenADevicePairs(paired: [String], notice: String) async throws {
+        let devices = Devices(Self.row("mac", day: 1))
         try await withModel(devices) { model in
             _ = NSApplication.shared
             let window = UnseenWindow(contentViewController: NSHostingController(rootView: DevicesPane(model: model)))
@@ -159,13 +167,13 @@ struct PairedNoticeTests {
                 if window.attachedSheet == nil { NotificationCenter.default.post(name: ScreenTour.showPairing, object: nil) }
                 return window.attachedSheet != nil
             }
-            devices.become(Self.row("mac"), Self.row("nas", trust: #""tailnet""#))
+            devices.become(Self.row("mac", day: 1), Self.row("nas", trust: #""tailnet""#))
             try await eventually("a device on Tailscale wasn't noticed") { model.joined?.device.name == "nas" }
             try await Task.sleep(for: .milliseconds(500))
             #expect(window.attachedSheet != nil)
-            devices.become(Self.row("mac"), Self.row("nas", trust: #""tailnet""#), Self.row("pc"))
+            devices.become(paired.joined(separator: ","))
             try await eventually("the Pair window stayed open") { window.attachedSheet == nil }
-            #expect(model.joined?.notice == "Paired with pc")
+            #expect(model.joined?.notice == notice)
         }
     }
 }
