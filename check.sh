@@ -27,7 +27,8 @@ app() {
         swift test --package-path macos
         return
     fi
-    CARGO_TARGET_DIR=$main/target cargo build -p kura --locked
+    # --workspace picks the features `server` built with, so cargo reuses its crates. `-p kura` compiles four again.
+    CARGO_TARGET_DIR=$main/target cargo build --workspace --bin kura --locked
     cd windows
     mkdir -p build
     odin build build.odin -file -out:build/build_tool.exe
