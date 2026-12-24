@@ -1984,7 +1984,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kura-ios"
+name = "kura-ffi"
 version = "0.1.0"
 dependencies = [
  "kura-core",

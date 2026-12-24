@@ -153,7 +153,7 @@ mod tests {
 mod no_url_scheme {
     #[test]
     fn the_app_registers_no_url_scheme_so_only_its_own_scanner_reads_a_pairing_link() {
-        let plist = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../ios/Info.plist")).unwrap();
+        let plist = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../ios/Info.plist")).unwrap();
         assert!(!plist.contains("CFBundleURLTypes"));
     }
 }

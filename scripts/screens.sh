@@ -25,15 +25,15 @@ if [[ $only != ios ]]; then
     export KURA_CONFIG="$work/config.toml" KURA_STATE="$work/state"
     printf '[sync]\ntailscale = false\n' >"$KURA_CONFIG"
     rm -rf "$out/mac" && mkdir -p "$out/mac"
-    swift build -q --package-path mac
+    swift build -q --package-path macos
     app="$work/Kura Screens.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-    cp mac/.build/debug/Kura "$app/Contents/MacOS/Kura"
+    cp macos/.build/debug/Kura "$app/Contents/MacOS/Kura"
     cp "$kura" "$app/Contents/MacOS/kura-server"
-    xcrun actool mac/Resources/AppIcon.icon --compile "$app/Contents/Resources" --app-icon AppIcon --platform macosx \
+    xcrun actool macos/Resources/AppIcon.icon --compile "$app/Contents/Resources" --app-icon AppIcon --platform macosx \
         --minimum-deployment-target 26.0 --output-partial-info-plist /dev/null --output-format human-readable-text >/dev/null
     version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-    sed -e "s/__VERSION__/$version/; s/__BUILD__/1/; s/>com.kura.mac</>com.kura.mac.screens</" mac/Info.plist >"$app/Contents/Info.plist"
+    sed -e "s/__VERSION__/$version/; s/__BUILD__/1/; s/>com.kura.mac</>com.kura.mac.screens</" macos/Info.plist >"$app/Contents/Info.plist"
     codesign --force --deep --sign "${KURA_SIGN_IDENTITY:--}" "$app" 2>/dev/null
     cleanups+=("defaults delete com.kura.mac.screens >/dev/null 2>&1; rm -rf ~/Library/Caches/com.kura.mac.screens")
     if [[ -n ${KURA_SCREENS_LIBRARY:-} ]]; then

@@ -3,10 +3,10 @@
    edit on each can get the same stamp. Each makes at most one edit.
    A third library holding everything either wrote is the action
    HeldElsewhere, not a library of its own.
-   Pull is kura-core/src/sync/session.rs: pull_from, cut_forks, cut_fork
+   Pull is crates/kura-core/src/sync/session.rs: pull_from, cut_forks, cut_fork
    (cut the fork, queue the cut values, take a new ID via rebirth_if_me) and
    Library::reassert (re-send the queued values). Which values reassert skips
-   is ImageDoc::reassert in kura-core/src/sync/doc.rs, given the writes
+   is ImageDoc::reassert in crates/kura-core/src/sync/doc.rs, given the writes
    readable_held_writes (session.rs) finds in the log. Run with `just spec`. *)
 EXTENDS Naturals, FiniteSets
 

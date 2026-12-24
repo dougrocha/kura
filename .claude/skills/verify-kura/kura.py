@@ -35,7 +35,7 @@ KURA = SCRATCH / f"bin/kura{EXE}"  # our own copy: its path tells our servers fr
 EVIDENCE = ROOT / "target/verify" / RUN
 SHOTS = ROOT / "windows/build/shots"
 USERS_PORTS = (7878, 7879)
-SOURCES = ("Cargo.toml", "Cargo.lock", "src", "hako/src", "kura-core/src", "kura-core/migrations", "kura-server/src")
+SOURCES = ("Cargo.toml", "Cargo.lock", "src", "crates/hako/src", "crates/kura-core/src", "crates/kura-core/migrations", "crates/kura-server/src")
 
 
 def stop_with(message):
@@ -421,9 +421,9 @@ def prove_sync(ev):
 
 def spec_reminder(ev):
     """The merge rules also have a TLA+ model, which no test here runs."""
-    rules = ["kura-core/src/sync/session.rs", "kura-core/src/sync/doc.rs"]
+    rules = ["crates/kura-core/src/sync/session.rs", "crates/kura-core/src/sync/doc.rs"]
     if subprocess.run(["git", "diff", "--quiet", "origin/main", "--", *rules], cwd=ROOT, capture_output=True).returncode == 1:
-        line = "      the merge rules changed: also run `just spec`, and update kura-core/spec/CopySync.tla if sync now works differently"
+        line = "      the merge rules changed: also run `just spec`, and update crates/kura-core/spec/CopySync.tla if sync now works differently"
         print(line), ev.note(line)
 
 

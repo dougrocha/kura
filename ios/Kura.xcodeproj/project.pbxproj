@@ -247,7 +247,7 @@
 				C5939EE99BDECEB582DED62A,
 			);
 			name = "Shared with the Mac";
-			path = ../mac/Sources/Kura;
+			path = ../macos/Sources/Kura;
 			sourceTree = "<group>";
 		};
 		FE327CA3B2E41EE1F9D34690 = {
@@ -256,7 +256,7 @@
 				3AECC07DAA4BDAEB39CA36DA,
 			);
 			name = Resources;
-			path = ../mac/Resources;
+			path = ../macos/Resources;
 			sourceTree = "<group>";
 		};
 		182D883481617DB79A71993F = {
@@ -264,8 +264,8 @@
 			children = (
 				E8E306DCD5BFEC80896EA28D,
 			);
-			name = kura-ios;
-			path = ../kura-ios/include;
+			name = kura-ffi;
+			path = ../crates/kura-ffi/include;
 			sourceTree = "<group>";
 		};
 		EEFB3105186C0CA196E6B430 = {
@@ -612,7 +612,7 @@
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../target/$(KURA_RUST_TARGET)/release";
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = (
-					"-lkura_ios",
+					"-lkura_ffi",
 					"-framework",
 					Security,
 					"-framework",
@@ -624,7 +624,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/../kura-ios/include/kura.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/../crates/kura-ffi/include/kura.h";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
@@ -649,7 +649,7 @@
 				LIBRARY_SEARCH_PATHS = "$(PROJECT_DIR)/../target/$(KURA_RUST_TARGET)/release";
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = (
-					"-lkura_ios",
+					"-lkura_ffi",
 					"-framework",
 					Security,
 					"-framework",
@@ -661,7 +661,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
-				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/../kura-ios/include/kura.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "$(PROJECT_DIR)/../crates/kura-ffi/include/kura.h";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;

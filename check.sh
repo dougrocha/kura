@@ -18,13 +18,13 @@ server() {
 }
 
 queries() {
-    CARGO_TARGET_DIR=$main/target/queries DATABASE_URL=sqlite://$tmp/queries.db cargo sqlx database setup --source kura-core/migrations
+    CARGO_TARGET_DIR=$main/target/queries DATABASE_URL=sqlite://$tmp/queries.db cargo sqlx database setup --source crates/kura-core/migrations
     CARGO_TARGET_DIR=$main/target/queries DATABASE_URL=sqlite://$tmp/queries.db cargo sqlx prepare --workspace --check
 }
 
 app() {
     if [ $system = mac ]; then
-        swift test --package-path mac
+        swift test --package-path macos
         return
     fi
     CARGO_TARGET_DIR=$main/target cargo build -p kura --locked

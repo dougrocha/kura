@@ -2,10 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-mac/bundle.sh "$@"
+macos/bundle.sh "$@"
 
-app=mac/build/Kura.app
-image=mac/build/kura-macos-arm64.dmg
+app=macos/build/Kura.app
+image=macos/build/kura-macos-arm64.dmg
 room=$(mktemp -d /tmp/kura-dmg.XXXXXX)
 trap 'rm -rf "$room"' EXIT
 

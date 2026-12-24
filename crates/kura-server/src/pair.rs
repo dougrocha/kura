@@ -510,7 +510,8 @@ mod tests {
 
     #[test]
     fn a_link_says_every_address_in_order_the_certificate_and_the_secret_and_never_prints_the_secret() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!("../../fixtures/pair-link.json")).unwrap();
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/pair-link.json")).unwrap();
         let addresses: Vec<SocketAddr> =
             fixture["addresses"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().parse().unwrap()).collect();
         let invite = Invite {

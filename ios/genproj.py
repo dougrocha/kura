@@ -76,9 +76,9 @@ group('gmain', None, [oid('gios'), oid('gshare'), oid('gshared'), oid('gres'), o
 group('gios', None, [oid('fr'+'ios'+n) for n in ios], path='Sources')
 group('gui', None, [oid('frui'+n) for n in ui_files], path='UITests')
 group('gshare', None, [oid('frshareShareViewController'), oid('frextplist'), oid('frextent')], path='ShareExtension')
-w(f"\t\t{oid('gshared')} /* Shared with the Mac */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n" + "".join(f"\t\t\t\t{oid('frshared'+n)},\n" for n in shared) + "\t\t\t);\n\t\t\tname = \"Shared with the Mac\";\n\t\t\tpath = ../mac/Sources/Kura;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n")
-w(f"\t\t{oid('gres')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('fricon')},\n\t\t\t);\n\t\t\tname = Resources;\n\t\t\tpath = ../mac/Resources;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
-w(f"\t\t{oid('grust')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frheader')},\n\t\t\t);\n\t\t\tname = kura-ios;\n\t\t\tpath = ../kura-ios/include;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+w(f"\t\t{oid('gshared')} /* Shared with the Mac */ = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n" + "".join(f"\t\t\t\t{oid('frshared'+n)},\n" for n in shared) + "\t\t\t);\n\t\t\tname = \"Shared with the Mac\";\n\t\t\tpath = ../macos/Sources/Kura;\n\t\t\tsourceTree = \"<group>\";\n\t\t};\n")
+w(f"\t\t{oid('gres')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('fricon')},\n\t\t\t);\n\t\t\tname = Resources;\n\t\t\tpath = ../macos/Resources;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
+w(f"\t\t{oid('grust')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frheader')},\n\t\t\t);\n\t\t\tname = kura-ffi;\n\t\t\tpath = ../crates/kura-ffi/include;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
 w(f"\t\t{oid('gproducts')} = {{\n\t\t\tisa = PBXGroup;\n\t\t\tchildren = (\n\t\t\t\t{oid('frapp')},\n\t\t\t\t{oid('frappex')},\n\t\t\t\t{oid('frxctest')},\n\t\t\t);\n\t\t\tname = Products;\n\t\t\tsourceTree = \"<group>\";\n\t\t}};\n")
 w("/* End PBXGroup section */\n\n/* Begin PBXNativeTarget section */\n")
 w(f"""\t\t{oid('target')} /* Kura */ = {{
@@ -247,11 +247,11 @@ tgt = {
  "ASSETCATALOG_COMPILER_APPICON_NAME":"AppIcon",
  "\"EXCLUDED_ARCHS[sdk=iphonesimulator*]\"":"x86_64",
  "SUPPORTS_MACCATALYST":"NO","SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD":"NO","SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD":"NO",
- "SWIFT_OBJC_BRIDGING_HEADER":"\"$(PROJECT_DIR)/../kura-ios/include/kura.h\"",
+ "SWIFT_OBJC_BRIDGING_HEADER":"\"$(PROJECT_DIR)/../crates/kura-ffi/include/kura.h\"",
  "\"KURA_RUST_TARGET[sdk=iphoneos*]\"":"\"aarch64-apple-ios\"",
  "\"KURA_RUST_TARGET[sdk=iphonesimulator*]\"":"\"aarch64-apple-ios-sim\"",
  "LIBRARY_SEARCH_PATHS":"\"$(PROJECT_DIR)/../target/$(KURA_RUST_TARGET)/release\"",
- "OTHER_LDFLAGS":"(\n\t\t\t\t\t\"-lkura_ios\",\n\t\t\t\t\t\"-framework\",\n\t\t\t\t\tSecurity,\n\t\t\t\t\t\"-framework\",\n\t\t\t\t\tSystemConfiguration,\n\t\t\t\t)",
+ "OTHER_LDFLAGS":"(\n\t\t\t\t\t\"-lkura_ffi\",\n\t\t\t\t\t\"-framework\",\n\t\t\t\t\tSecurity,\n\t\t\t\t\t\"-framework\",\n\t\t\t\t\tSystemConfiguration,\n\t\t\t\t)",
  "LD_RUNPATH_SEARCH_PATHS":"(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"@executable_path/Frameworks\",\n\t\t\t\t)",
  "ENABLE_PREVIEWS":"NO","DEAD_CODE_STRIPPING":"YES",
 }

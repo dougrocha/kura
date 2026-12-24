@@ -133,7 +133,7 @@ Bind `kura pick` to a hotkey that opens it in a floating terminal window.
 
 ## Hako and scuttle-sync
 
-[`hako/`](hako) (箱, "box") is my terminal UI kit, plus the clipboard and image
+[`crates/hako/`](crates/hako) (箱, "box") is my terminal UI kit, plus the clipboard and image
 type detection. `scuttle-sync`, the replication core behind sync, comes from
 [scuttle-db](https://github.com/dougrocha/scuttle-db) at a pinned commit. To change it and Kura
 together, point Kura at your checkout in `~/.cargo/config.toml` instead of

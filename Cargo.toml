@@ -1,14 +1,14 @@
 [workspace]
-members = [".", "hako", "kura-core", "kura-ios", "kura-server"]
+members = [".", "crates/*"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-hako = { path = "hako", default-features = false }
-kura-core = { path = "kura-core" }
-kura-server = { path = "kura-server" }
+hako = { path = "crates/hako", default-features = false }
+kura-core = { path = "crates/kura-core" }
+kura-server = { path = "crates/kura-server" }
 mdns-sd = "0.23"
 scuttle-sync = { git = "https://github.com/dougrocha/scuttle-db", rev = "a839062" }
 

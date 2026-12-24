@@ -3,17 +3,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 release=${1-}
-[[ $release =~ ^[0-9]*$ ]] || { echo "usage: mac/bundle.sh [build number]" >&2; exit 2; }
+[[ $release =~ ^[0-9]*$ ]] || { echo "usage: macos/bundle.sh [build number]" >&2; exit 2; }
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -z "$release" ] || version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\..*"/\1/p' Cargo.toml | head -1).$release
 CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" CFLAGS="${CFLAGS:-} -ffile-prefix-map=$HOME=~" \
     cargo build --release -p kura --bin kura
-swift build -c release --package-path mac
+swift build -c release --package-path macos
 
-app=mac/build/Kura.app
+app=macos/build/Kura.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "mac/.build/release/Kura" "$app/Contents/MacOS/Kura"
+cp "macos/.build/release/Kura" "$app/Contents/MacOS/Kura"
 # Not named `kura`: it would overwrite `Kura`, since the filesystem ignores case.
 cp target/release/kura "$app/Contents/MacOS/kura-server"
 strip -S "$app/Contents/MacOS/Kura"
@@ -33,11 +33,11 @@ if grep -qrF "$HOME/" "$app"; then
     echo "error: $app contains the path of your home folder" >&2
     exit 1
 fi
-xcrun actool mac/Resources/AppIcon.icon --compile "$app/Contents/Resources" \
+xcrun actool macos/Resources/AppIcon.icon --compile "$app/Contents/Resources" \
     --app-icon AppIcon --platform macosx --minimum-deployment-target 26.0 \
     --output-partial-info-plist /dev/null --output-format human-readable-text >/dev/null
 build=${release:-$(date +%Y%m%d%H%M%S)}
-sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" mac/Info.plist > "$app/Contents/Info.plist"
+sed -e "s/__VERSION__/$version/g" -e "s/__BUILD__/$build/g" macos/Info.plist > "$app/Contents/Info.plist"
 # Only a build made for a release carries its build number, and only those ask GitHub for an update.
 [ -z "$release" ] || /usr/libexec/PlistBuddy -c "Add :KuraBuild string $release" "$app/Contents/Info.plist" >/dev/null
 

@@ -24,6 +24,6 @@ target=$(gh release view "v$version" --json targetCommitish --jq .targetCommitis
     { echo "Kura $version isn't out on GitHub yet, so there's nothing to add the Mac app to." >&2; exit 1; }
 [ "$target" = "$commit" ] || { echo "Kura $version on GitHub is a different commit than this one." >&2; exit 1; }
 
-mac/dmg.sh "$build"
+macos/dmg.sh "$build"
 unchanged
-gh release upload "v$version" "mac/build/$app" --clobber
+gh release upload "v$version" "macos/build/$app" --clobber

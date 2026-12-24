@@ -23,7 +23,7 @@ serve:
 
 # Serve, restarting on every code change (dev)
 watch:
-    cargo watch -q -c -w src -w kura-core -w kura-server -w hako -x 'run -q --bin kura -- {{library_flag}} serve --bind {{bind}}'
+    cargo watch -q -c -w src -w crates -x 'run -q --bin kura -- {{library_flag}} serve --bind {{bind}}'
 
 # Browse the library in the terminal
 tui:
@@ -40,15 +40,15 @@ events:
 # The Mac app from source (`swift run`); it starts its own server for this environment
 mac:
     cargo build {{profile_flag}} -q -p kura --bin kura
-    cd mac && KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura" KURA_LIBRARY="{{library_path}}" swift run
+    cd macos && KURA_BIN="{{justfile_directory()}}/target/{{target_dir}}/kura" KURA_LIBRARY="{{library_path}}" swift run
 
-# Build mac/build/Kura.app (release, server inside)
+# Build macos/build/Kura.app (release, server inside)
 bundle:
-    mac/bundle.sh
+    macos/bundle.sh
 
-# Build mac/build/kura-macos-arm64.dmg, the disk image people download
+# Build macos/build/kura-macos-arm64.dmg, the disk image people download
 dmg build="":
-    mac/dmg.sh {{build}}
+    macos/dmg.sh {{build}}
 
 # Build the iPhone app and run it in the simulator (on a phone: ios/README.md)
 ios:
@@ -68,17 +68,17 @@ ios-phone-install:
 
 # Make a local signing certificate once, so macOS keeps Kura's firewall and Local Network permissions across builds
 signing-identity:
-    mac/signing-identity.sh
+    macos/signing-identity.sh
 
 # Build and open Kura.app on this environment's library
 app: bundle
-    open -n {{ if env == "dev" { "--env KURA_LIBRARY='" + dev_library + "' --env KURA_CONFIG='" + dev_library / "config.toml" + "' " } else { "" } }}mac/build/Kura.app
+    open -n {{ if env == "dev" { "--env KURA_LIBRARY='" + dev_library + "' --env KURA_CONFIG='" + dev_library / "config.toml" + "' " } else { "" } }}macos/build/Kura.app
 
 # Install Kura.app into /Applications (your real library, like any app)
 [macos]
 install: bundle
     rm -rf /Applications/.Kura.app.new
-    cp -R mac/build/Kura.app /Applications/.Kura.app.new
+    cp -R macos/build/Kura.app /Applications/.Kura.app.new
     rm -rf /Applications/Kura.app
     mv /Applications/.Kura.app.new /Applications/Kura.app
     @echo "Installed /Applications/Kura.app"
@@ -105,7 +105,7 @@ package:
 
 # Open the Mac app in Xcode (set KURA_BIN in the scheme's environment, or run `just bundle`)
 xcode:
-    open mac/Package.swift
+    open macos/Package.swift
 
 # Run a kura command under lldb, e.g. `just debug list`
 debug *args:
@@ -122,7 +122,7 @@ test *args:
 
 # The Mac app's tests (captions, URLs, decoding the server's JSON)
 mac-test:
-    swift test --package-path mac
+    swift test --package-path macos
 
 # The iPhone app's checks in the simulator; name some to run only those, e.g. `just ios-test testKeyboardAndRotation`
 ios-test *tests:
@@ -134,7 +134,7 @@ screens out only="all" *tests:
 
 # Model-check the sync re-send rule (TLA+): the current rule holds and the old ones still break
 spec:
-    kura-core/spec/check.sh
+    crates/kura-core/spec/check.sh
 
 # Formatting and clippy
 lint:
@@ -148,7 +148,7 @@ check *args:
 # Add the Mac app to this commit's GitHub release. Without the build number it only says what it would do
 [macos]
 publish-preview build="":
-    mac/publish-preview.sh {{build}}
+    macos/publish-preview.sh {{build}}
 
 # Put a new version of the Windows app on GitHub. Without the build number it only says what it would do
 [windows]
@@ -163,7 +163,7 @@ export DATABASE_URL := "sqlite://dev.db"
 # Create dev.db if missing and apply migrations: the database sqlx checks queries against
 migrate:
     cargo sqlx database create
-    cargo sqlx migrate run --source kura-core/migrations
+    cargo sqlx migrate run --source crates/kura-core/migrations
 
 # Refresh .sqlx/ after changing a query (commit the result)
 sqlx-prepare: migrate
