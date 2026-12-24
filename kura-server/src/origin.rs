@@ -60,7 +60,7 @@ fn host_and_port(text: &str) -> Option<(String, Option<u16>)> {
 
 fn is_local(name: &str) -> bool {
     let address = name.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(name);
-    address.parse::<IpAddr>().is_ok() || name == "localhost" || name.ends_with(".ts.net")
+    address.parse::<IpAddr>().is_ok() || name == "localhost"
 }
 
 fn is_same(origin: &str, host: &str) -> bool {
@@ -84,7 +84,10 @@ mod tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        match check(&request.body(Body::empty()).unwrap(), &["kura.example.com".to_owned(), "den".to_owned()]) {
+        match check(
+            &request.body(Body::empty()).unwrap(),
+            &["kura.example.com".to_owned(), "den".to_owned(), "den.tail1234.ts.net".to_owned()],
+        ) {
             Ok(()) => None,
             Err(ApiError::Request { status: StatusCode::FORBIDDEN, code, .. }) => Some(code),
             Err(_) => panic!("not a 403"),
@@ -99,10 +102,10 @@ mod tests {
             "[::1]:7878",
             "localhost:7878",
             "LOCALHOST",
-            "pc.tail1234.ts.net",
             "kura.example.com",
             "Kura.Example.com:443",
             "den:7878",
+            "den.tail1234.ts.net",
         ] {
             assert_eq!(refusal(Method::GET, "/images", &[("host", host)]), None, "{host}");
         }
@@ -110,6 +113,7 @@ mod tests {
             "evil.example:7878",
             "pc",
             "pc.local:7878",
+            "pc.tail1234.ts.net",
             "2130706433",
             "localhost.",
             "127.0.0.1.evil.example",
@@ -131,8 +135,8 @@ mod tests {
     fn a_page_from_another_origin_is_refused() {
         for (origin, host) in [
             ("http://127.0.0.1:7878", "127.0.0.1:7878"),
-            ("https://pc.tail1234.ts.net", "pc.tail1234.ts.net"),
-            ("https://pc.tail1234.ts.net", "pc.tail1234.ts.net:443"),
+            ("https://den.tail1234.ts.net", "den.tail1234.ts.net"),
+            ("https://den.tail1234.ts.net", "den.tail1234.ts.net:443"),
             ("http://kura.example.com", "KURA.example.com:80"),
         ] {
             assert_eq!(refusal(Method::POST, "/images", &[("origin", origin), ("host", host)]), None, "{origin}");
@@ -142,7 +146,7 @@ mod tests {
             ("http://127.0.0.1:3000", "127.0.0.1:7878"),
             ("http://localhost:7878", "127.0.0.1:7878"),
             ("http://localhost", "localhost:7878"),
-            ("https://other.tail1234.ts.net", "pc.tail1234.ts.net"),
+            ("https://other.tail1234.ts.net", "den.tail1234.ts.net"),
             ("chrome-extension://localhost", "localhost"),
             ("null", "127.0.0.1:7878"),
             ("", "127.0.0.1:7878"),

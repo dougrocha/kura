@@ -33,9 +33,10 @@
 //! Websites open in a browser on this machine can reach the server too, so it
 //! answers 403 when the page that sent the request came from anywhere else (by
 //! `Origin` and `Sec-Fetch-Site`; following a link here is fine), or when `Host`
-//! is a name a website could point at this machine. IP addresses, `localhost`,
-//! `*.ts.net` and each `--allow-host` are answered. Names such as `pc` and
-//! `pc.local` aren't, because the local network decides where they point.
+//! is a name a website could point at this machine. IP addresses, `localhost`
+//! and each `--allow-host` are answered. Names such as `pc`, `pc.local` and
+//! `pc.example.ts.net` aren't, because the local network can decide where they
+//! point.
 
 mod clock;
 mod config;
@@ -74,12 +75,12 @@ const REQUEST_ID: &str = "kura-request";
 #[derive(Debug, Clone, clap::Args)]
 pub struct ServeArgs {
     /// Address to listen on. Keep it on localhost and put `tailscale serve`
-    /// (or another proxy, with `--allow-host`) in front to share it.
+    /// or another proxy in front to share it, with `--allow-host` and its name.
     #[arg(short, long, default_value = "127.0.0.1:7878")]
     pub bind: SocketAddr,
 
-    /// Also answer to this name, such as `kura.example.com`, `pc` or `pc.local`;
-    /// repeat it for more. IP addresses, `localhost` and `*.ts.net` always work.
+    /// Also answer to this name, such as `pc`, `pc.local` or `pc.example.ts.net`;
+    /// repeat it for more. IP addresses and `localhost` always work.
     #[arg(long, value_name = "NAME", value_parser = origin::host_name)]
     pub allow_host: Vec<String>,
 
