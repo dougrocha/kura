@@ -61,6 +61,7 @@ Wire_Row :: struct {
 	fingerprint:    string,
 	address:        Maybe(string),
 	tailscale_name: Maybe(string),
+	paired_at:      Maybe(string),
 	last_synced:    Maybe(string),
 	last_error:     Maybe(string),
 	problem:        Maybe(string),
@@ -152,6 +153,7 @@ row_from_wire :: proc(w: Wire_Row) -> model.Device_Row {
 		tailscale_name = w.tailscale_name.? or_else "",
 		last_error     = w.last_error.? or_else "",
 	}
+	if paired, has := w.paired_at.?; has do row.paired_at = unix_seconds(paired)
 	if synced, has := w.last_synced.?; has do row.last_synced = unix_seconds(synced)
 	row.problem = problem_from_wire(w.problem, row.last_error)
 	for trust in w.trust {

@@ -634,7 +634,8 @@ just_paired :: proc(m: ^Model, row: Device_Row) -> bool {
 	if .Paired not_in row.trust do return false
 	before, known := device_row(m, row.fingerprint)
 	if !known do return row.fingerprint not_in m.devices.known
-	return .Paired not_in before.trust || device_issue(before^) == .Refused && device_issue(row) == .None
+	if .Paired not_in before.trust || before.paired_at != row.paired_at do return true
+	return device_issue(before^) == .Refused && device_issue(row) == .None
 }
 
 devices_on_pairing_started :: proc(m: ^Model, v: Pairing_Started) {
