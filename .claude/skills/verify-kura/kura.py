@@ -369,8 +369,9 @@ def prove_http_api(ev):
     ev.check(feed == ["added", "renamed", "tagged"], "the change feed replays them in order", feed)
     status, _, body = ev.http(a, "POST", "/images", data, {"Origin": "https://evil.example"})
     ev.check(status == 403 and json.loads(body)["code"] == "cross_site", "a website can't add a picture")
-    status, _, body = ev.http(a, "GET", "/images", headers={"Host": "evil.example"})
-    ev.check(status == 403 and json.loads(body)["code"] == "unknown_host", "a website that points its name here can't read")
+    for name in ("evil.example", "evil.local", "kurabox"):
+        status, _, body = ev.http(a, "GET", "/images", headers={"Host": name})
+        ev.check(status == 403 and json.loads(body)["code"] == "unknown_host", f"a website that points {name} here can't read")
     ev.check(ev.http(a, "DELETE", f"/images/{image['hash']}")[0] == 204 and a.images() == {}, "a delete empties the library")
 
 

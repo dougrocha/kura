@@ -23,7 +23,7 @@ pub(crate) async fn refuse_websites(
 }
 
 pub(crate) fn host_name(text: &str) -> Result<String, String> {
-    match host_and_port(text) {
+    match host_and_port(text.strip_suffix('.').unwrap_or(text)) {
         Some((name, None)) if !name.is_empty() => Ok(name),
         _ => Err("give only the name, such as kura.example.com".to_owned()),
     }
@@ -55,13 +55,12 @@ fn check(request: &Request, allowed: &[String]) -> Result<(), ApiError> {
 
 fn host_and_port(text: &str) -> Option<(String, Option<u16>)> {
     let authority: Authority = text.parse().ok()?;
-    let host = authority.host();
-    Some((host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase(), authority.port_u16()))
+    Some((authority.host().to_ascii_lowercase(), authority.port_u16()))
 }
 
 fn is_local(name: &str) -> bool {
     let address = name.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(name);
-    address.parse::<IpAddr>().is_ok() || !name.contains('.') || name.ends_with(".ts.net") || name.ends_with(".local")
+    address.parse::<IpAddr>().is_ok() || name == "localhost" || name.ends_with(".ts.net")
 }
 
 fn is_same(origin: &str, host: &str) -> bool {
@@ -85,7 +84,7 @@ mod tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        match check(&request.body(Body::empty()).unwrap(), &["kura.example.com".to_owned()]) {
+        match check(&request.body(Body::empty()).unwrap(), &["kura.example.com".to_owned(), "den".to_owned()]) {
             Ok(()) => None,
             Err(ApiError::Request { status: StatusCode::FORBIDDEN, code, .. }) => Some(code),
             Err(_) => panic!("not a 403"),
@@ -99,17 +98,20 @@ mod tests {
             "192.168.0.59",
             "[::1]:7878",
             "localhost:7878",
-            "LOCALHOST.",
-            "pc",
-            "pc.local:7878",
+            "LOCALHOST",
             "pc.tail1234.ts.net",
             "kura.example.com",
             "Kura.Example.com:443",
+            "den:7878",
         ] {
             assert_eq!(refusal(Method::GET, "/images", &[("host", host)]), None, "{host}");
         }
         for host in [
             "evil.example:7878",
+            "pc",
+            "pc.local:7878",
+            "2130706433",
+            "localhost.",
             "127.0.0.1.evil.example",
             "localhost.evil.example",
             "pc.ts.net.evil.example",
@@ -131,7 +133,7 @@ mod tests {
             ("http://127.0.0.1:7878", "127.0.0.1:7878"),
             ("https://pc.tail1234.ts.net", "pc.tail1234.ts.net"),
             ("https://pc.tail1234.ts.net", "pc.tail1234.ts.net:443"),
-            ("http://pc.local", "PC.local:80"),
+            ("http://kura.example.com", "KURA.example.com:80"),
         ] {
             assert_eq!(refusal(Method::POST, "/images", &[("origin", origin), ("host", host)]), None, "{origin}");
         }
