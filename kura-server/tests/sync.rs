@@ -691,3 +691,24 @@ async fn pairing_again_clears_a_refusal_on_either_device_at_once() {
     until_recovered(&mut mac).await;
     assert_eq!(problems(&mac), [None]);
 }
+
+#[tokio::test]
+async fn a_healthy_device_that_pairs_again_is_listed_with_a_newer_time_and_a_sync_leaves_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hour = Duration::from_secs(3600);
+    let (_phone_lib, phone) = start_syncing(&tmp.path().join("phone"), hour).await;
+    let (_mac_lib, mac) = start_syncing(&tmp.path().join("mac"), hour).await;
+    let listed = async |method, path| {
+        let list: serde_json::Value = control(&mac.control, method, path).send().await.unwrap().json().await.unwrap();
+        let row = &list["paired"][0];
+        assert!(row["last_error"].is_null(), "{list}");
+        row["paired_at"].as_str().unwrap_or_else(|| panic!("no pairing time in {list}")).parse::<Timestamp>().unwrap()
+    };
+
+    pair_over_control(&phone, &mac).await;
+    let first = listed(reqwest::Method::GET, "/sync/devices").await;
+    assert_eq!(listed(reqwest::Method::POST, "/sync/now").await, first);
+
+    pair_over_control(&phone, &mac).await;
+    assert!(listed(reqwest::Method::GET, "/sync/devices").await > first);
+}
