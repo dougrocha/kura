@@ -27,6 +27,18 @@ command sync_now
 wait
 expect role:list_row text:"Synced just now"
 
+tick 5000
+wait
+expect role:notice count:0
+click role:button name:"Pair a Device"
+wait
+expect role:image name:"Pairing QR code"
+peer pair
+tick 2000
+wait
+expect role:dialog name:"Pair a Device" count:0
+expect role:notice name:Notice text~"Paired with "
+
 peer remove
 command sync_now
 wait

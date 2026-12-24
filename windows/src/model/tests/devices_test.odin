@@ -487,6 +487,7 @@ the_code_closes_by_itself_when_a_device_pairs_and_says_which :: proc(t: ^testing
 	refused := row("Den", "d", {.Paired})
 	refused.problem = .Refused
 	before := [?]model.Device_Row{row("pi", "a"), row("Tower", "b", {.Tailnet}), refused}
+	before[0].paired_at = 100
 	show_code :: proc(m: ^model.Model, before: []model.Device_Row) {
 		model.devices_dismiss_joined(m)
 		model.pairing_open(m)
@@ -502,8 +503,17 @@ the_code_closes_by_itself_when_a_device_pairs_and_says_which :: proc(t: ^testing
 	testing.expect(t, has_sheet(&m, .Pairing), "a device found on Tailscale didn't pair by this code")
 	testing.expect_value(t, model.devices_joined_notice(&m), "Now syncing with box")
 
+	show_code(&m, before[:])
+	synced := before[0]
+	synced.last_synced = 200
+	rows_loaded(&m, synced, before[1], refused)
+	testing.expect(t, has_sheet(&m, .Pairing), "a paired device that only synced closed the code")
+	testing.expect_value(t, m.devices.joined, "")
+
 	paired := row("Tower", "b", {.Paired, .Tailnet})
 	back := row("Den", "d", {.Paired})
+	again := before[0]
+	again.paired_at = 200
 	cases := [?]struct {
 		rows:   [4]model.Device_Row,
 		notice: string,
@@ -511,6 +521,7 @@ the_code_closes_by_itself_when_a_device_pairs_and_says_which :: proc(t: ^testing
 		{{row("Studio", "c", {.Paired}), before[0], before[1], refused}, "Paired with Studio"},
 		{{before[0], paired, refused, row("box", "e", {.Tailnet})}, "Paired with Tower"},
 		{{before[0], before[1], back, row("box", "e", {.Tailnet})}, "Paired with Den"},
+		{{before[1], refused, row("box", "e", {.Tailnet}), again}, "Paired with pi"},
 	}
 	for &c in cases {
 		show_code(&m, before[:])

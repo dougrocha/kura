@@ -387,6 +387,7 @@ Device_Row :: struct {
 	fingerprint:    string,
 	address:        string,
 	tailscale_name: string,
+	paired_at:      Maybe(i64),
 	last_synced:    Maybe(i64),
 	last_error:     string,
 	problem:        Device_Problem,
