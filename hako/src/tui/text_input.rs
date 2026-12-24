@@ -67,7 +67,8 @@ impl TextInput {
                 let end = self.cursor;
                 let start = self.value[..end]
                     .rfind(|c: char| !c.is_whitespace())
-                    .and_then(|i| self.value[..i].rfind(char::is_whitespace).map(|j| j + 1))
+                    .and_then(|i| self.value[..i].char_indices().rfind(|(_, c)| c.is_whitespace()))
+                    .map(|(space, c)| space + c.len_utf8())
                     .unwrap_or(0);
                 self.value.drain(start..end);
                 self.cursor = start;
@@ -99,5 +100,26 @@ impl TextInput {
         let before = &self.value[..self.cursor];
         let after = &self.value[self.cursor..];
         format!("{before}|{after}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ctrl_w_deletes_the_last_word_whatever_the_space_before_it() {
+        for (typed, left) in [
+            ("hello world", "hello "),
+            ("hello\u{3000}world", "hello\u{3000}"),
+            ("hello\u{a0}world\u{a0}", "hello\u{a0}"),
+            ("\u{732b}\u{3000}\u{8e0a}\u{308b}", "\u{732b}\u{3000}"),
+            ("world", ""),
+            ("\u{3000}", ""),
+        ] {
+            let mut input = TextInput::new(typed);
+            input.handle_key(&KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+            assert_eq!(input.display(), format!("{left}|"), "{typed:?}");
+        }
     }
 }
