@@ -55,6 +55,13 @@ edition.workspace = true
 [lints]
 workspace = true
 
+# Panics still name files and lines, and linking takes much less memory. For a debugger: CARGO_PROFILE_DEV_DEBUG=full
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 strip = true
 
