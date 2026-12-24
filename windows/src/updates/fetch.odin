@@ -90,9 +90,12 @@ fetch :: proc(f: ^Fetch) -> (reached: bool, problem: string) {
 
 	folder, err := os.make_directory_temp("", "kura-update-*", context.temp_allocator)
 	if err != nil do return true, UNWRITABLE
-	defer os.remove(folder)
 	path := setup.join(folder, setup.SETUP_EXE)
-	defer os.remove(path)
+	defer {
+		os.remove(path)
+		// Setup can still be running from here when Kura quits during an update.
+		if os.remove(folder) != nil do setup.delete_once_closed(os.dir(folder), os.base(folder), "rd /s /q")
+	}
 	if problem = save(f, session, release, path); problem != "" do return true, problem
 	return true, install_checked(f, release, path)
 }

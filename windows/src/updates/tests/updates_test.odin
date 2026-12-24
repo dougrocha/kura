@@ -1,6 +1,9 @@
 package updates_tests
 
+import "core:os"
+import "core:strings"
 import "core:sync"
+import win "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -92,6 +95,61 @@ a_download_stops_when_kura_quits :: proc(t: ^testing.T) {
 	thread.join(worker)
 	testing.expectf(t, time.tick_since(started) < 5 * time.Second, "stopping took %v", time.tick_since(started))
 	testing.expect(t, run.problem != "")
+}
+
+@(private = "file")
+setup_running :: proc() -> (process: win.HANDLE, folder: string) {
+	snapshot := win.CreateToolhelp32Snapshot(win.TH32CS_SNAPPROCESS, 0)
+	defer win.CloseHandle(snapshot)
+	entry := win.PROCESSENTRY32W {
+		dwSize = size_of(win.PROCESSENTRY32W),
+	}
+	for more := win.Process32FirstW(snapshot, &entry); more; more = win.Process32NextW(snapshot, &entry) {
+		name, _ := win.utf16_to_utf8(entry.szExeFile[:], context.temp_allocator)
+		if entry.th32ParentProcessID != win.GetCurrentProcessId() || strings.trim_right_null(name) != setup.SETUP_EXE do continue
+		modules := win.CreateToolhelp32Snapshot(win.TH32CS_SNAPMODULE, entry.th32ProcessID)
+		if modules == win.INVALID_HANDLE_VALUE do return
+		defer win.CloseHandle(modules)
+		module := win.MODULEENTRY32W {
+			dwSize = size_of(win.MODULEENTRY32W),
+		}
+		if !win.Module32FirstW(modules, &module) do return
+		path, _ := win.utf16_to_utf8(module.szExePath[:], context.temp_allocator)
+		return win.OpenProcess(win.PROCESS_TERMINATE | win.SYNCHRONIZE, false, entry.th32ProcessID), os.dir(strings.trim_right_null(path))
+	}
+	return
+}
+
+@(test)
+quitting_leaves_setup_running_and_its_file_goes_once_it_closes :: proc(t: ^testing.T) {
+	never_ends, err := os.read_entire_file(setup.join(os.get_env("SystemRoot", context.temp_allocator), "System32", "cmd.exe"), context.allocator)
+	defer delete(never_ends)
+	if !testing.expect(t, err == nil) do return
+	shop: Shop
+	feed, opened := shop_open(&shop, latest_text(release_of(BUILD + 1, never_ends)), never_ends)
+	if !testing.expect(t, opened) do return
+	defer shop_close(&shop)
+	f := updates.Fetch {
+		source = {build = BUILD, feed = feed},
+	}
+	worker := thread.create_and_start_with_poly_data(&f, proc(f: ^updates.Fetch) {updates.fetch(f)})
+	defer thread.destroy(worker)
+	process, folder := setup_running()
+	for process == nil && !thread.is_done(worker) {
+		time.sleep(time.Millisecond)
+		process, folder = setup_running()
+	}
+	if !testing.expect(t, process != nil) do return
+	defer win.CloseHandle(process)
+	started := time.tick_now()
+	updates.fetch_stop(&f)
+	thread.join(worker)
+	testing.expectf(t, time.tick_since(started) < 5 * time.Second, "stopping took %v", time.tick_since(started))
+	testing.expect_value(t, win.WaitForSingleObject(process, 0), win.WAIT_TIMEOUT)
+	win.TerminateProcess(process, 0)
+	for started = time.tick_now(); os.exists(folder) && time.tick_since(started) < 20 * time.Second; do time.sleep(20 * time.Millisecond)
+	testing.expectf(t, !os.exists(folder), "%s stayed", folder)
+	os.remove_all(folder)
 }
 
 @(test)

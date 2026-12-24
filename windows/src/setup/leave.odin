@@ -6,7 +6,7 @@ import "core:os"
 import "core:strings"
 import win "core:sys/windows"
 
-DELETE_ONCE_CLOSED :: `"%s\cmd.exe" /d /c for /l %%i in (1,1,3600) do @if exist %s (ping -n 2 127.0.0.1 >nul & del /f /q %s)`
+DELETE_ONCE_CLOSED :: `"%s\cmd.exe" /d /c for /l %%i in (1,1,3600) do @if exist %s (ping -n 2 127.0.0.1 >nul & %s %s)`
 
 @(private)
 own_path :: proc() -> string {
@@ -33,8 +33,7 @@ leave_in :: proc(exe, place: string) -> bool {
 	return true
 }
 
-@(private = "file")
-delete_once_closed :: proc(folder, name: string) {
+delete_once_closed :: proc(folder, name: string, delete_with := "del /f /q") {
 	buffer: [win.MAX_PATH]u16
 	length := win.GetSystemDirectoryW(&buffer[0], len(buffer))
 	system, _ := win.utf16_to_utf8(buffer[:length], context.temp_allocator)
@@ -42,7 +41,7 @@ delete_once_closed :: proc(folder, name: string) {
 		cb = size_of(win.STARTUPINFOW),
 	}
 	created: win.PROCESS_INFORMATION
-	command := fmt.tprintf(DELETE_ONCE_CLOSED, system, name, name)
+	command := fmt.tprintf(DELETE_ONCE_CLOSED, system, name, delete_with, name)
 	if !win.CreateProcessW(wide(join(system, "cmd.exe")), wide(command), nil, nil, false, win.CREATE_NO_WINDOW, nil, wide(folder), &startup, &created) do return
 	win.CloseHandle(created.hThread)
 	win.CloseHandle(created.hProcess)
