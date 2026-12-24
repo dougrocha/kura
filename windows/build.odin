@@ -17,7 +17,7 @@ APP_NAME :: "kuraapp"
 
 SERVER_NAME :: "kura.exe"
 
-VEIL_COMMIT :: "4615c3559a70b6f8c2a34a69c133b5429db690e2"
+VEIL_COMMIT :: "96faa7fb44dfc567ccecf05a5cbbf2e36fa1d08a"
 
 VEIL_URL :: "https://github.com/dougrocha/veil"
 
