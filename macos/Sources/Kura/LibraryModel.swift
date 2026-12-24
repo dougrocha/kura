@@ -410,7 +410,7 @@ final class LibraryModel {
 
     var isStarting: Bool { client == nil && error == nil }
 
-    var isOpening: Bool { isStarting && !hasLibrary }
+    var isOpening: Bool { !hasLibrary && error == nil }
 
     func thumbnail(_ image: KuraImage, size: ThumbnailSize) -> ThumbnailSource? {
         ThumbnailSource(

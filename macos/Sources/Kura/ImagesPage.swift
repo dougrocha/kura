@@ -12,7 +12,11 @@ final class ImagesPage: LauncherPage {
     let title = "Images"
     let placeholder = "Search Images"
     let layout = LauncherLayout.grid(columns: 5)
-    var emptyTitle: String { query.isEmpty ? "No Images Yet" : "No Matches" }
+    var emptyTitle: String {
+        if library.cantOpen { return Problem.library.title }
+        if library.isOpening { return "Opening library…" }
+        return query.isEmpty ? "No Images Yet" : "No Matches"
+    }
 
     var query = "" {
         didSet { refresh() }

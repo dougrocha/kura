@@ -149,7 +149,7 @@ struct ContentView: View {
     }
 
     private var subtitle: String {
-        if library.isStarting { return "Starting…" }
+        if library.isStarting || library.isOpening { return "Starting…" }
         if library.pendingAdds > 0 { return "Adding \(library.pendingAdds)…" }
         if let progress = library.captions.progress {
             return "Scanning text \(progress.done + 1) of \(progress.total)…"
