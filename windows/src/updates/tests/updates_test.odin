@@ -98,6 +98,11 @@ a_download_stops_when_kura_quits :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
+is_update_folder :: proc(folder: string) -> bool {
+	return strings.has_prefix(os.base(folder), "kura-update-")
+}
+
+@(private = "file")
 setup_running :: proc() -> (process: win.HANDLE, folder: string) {
 	snapshot := win.CreateToolhelp32Snapshot(win.TH32CS_SNAPPROCESS, 0)
 	defer win.CloseHandle(snapshot)
@@ -115,7 +120,10 @@ setup_running :: proc() -> (process: win.HANDLE, folder: string) {
 		}
 		if !win.Module32FirstW(modules, &module) do return
 		path, _ := win.utf16_to_utf8(module.szExePath[:], context.temp_allocator)
-		return win.OpenProcess(win.PROCESS_TERMINATE | win.SYNCHRONIZE, false, entry.th32ProcessID), os.dir(strings.trim_right_null(path))
+		folder = os.dir(strings.trim_right_null(path))
+		// A process that is still starting lists only ntdll.dll, which is in System32.
+		if !is_update_folder(folder) do return nil, ""
+		return win.OpenProcess(win.PROCESS_TERMINATE | win.SYNCHRONIZE, false, entry.th32ProcessID), folder
 	}
 	return
 }
@@ -149,7 +157,7 @@ quitting_leaves_setup_running_and_its_file_goes_once_it_closes :: proc(t: ^testi
 	win.TerminateProcess(process, 0)
 	for started = time.tick_now(); os.exists(folder) && time.tick_since(started) < 20 * time.Second; do time.sleep(20 * time.Millisecond)
 	testing.expectf(t, !os.exists(folder), "%s stayed", folder)
-	os.remove_all(folder)
+	if is_update_folder(folder) do os.remove_all(folder)
 }
 
 @(test)
