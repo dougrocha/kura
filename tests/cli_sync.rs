@@ -180,9 +180,10 @@ fn only_device(body: &str, address: &str, last_synced: &str) -> String {
     let row =
         body.strip_prefix("{\"paired\":[{").and_then(|r| r.strip_suffix("}]}")).unwrap_or_else(|| panic!("{body}"));
     assert!(!row.contains("},{"), "one device: {body}");
+    let paired_at = field(body, "paired_at");
     assert!(
         row.ends_with(&format!(
-            "\"address\":\"{address}\",\"last_synced\":{last_synced},\"last_error\":null,\"problem\":null,\"trust\":[\"paired\"]"
+            "\"address\":\"{address}\",\"paired_at\":\"{paired_at}\",\"last_synced\":{last_synced},\"last_error\":null,\"problem\":null,\"trust\":[\"paired\"]"
         )),
         "{body}"
     );

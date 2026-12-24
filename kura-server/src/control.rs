@@ -137,6 +137,9 @@ pub struct Row {
     /// Its MagicDNS name, from Tailscale or as the device itself reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tailscale_name: Option<String>,
+    /// When the two last paired. Absent for a device only seen on Tailscale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_at: Option<Timestamp>,
     pub last_synced: Option<Timestamp>,
     pub last_error: Option<String>,
     /// What `last_error` means. Absent from older servers.
@@ -219,6 +222,7 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
             tailscale_name: tailnet
                 .map(|s| s.dns_name.clone().unwrap_or_else(|| s.name.clone()))
                 .or(reported.map(|name| name.0)),
+            paired_at: None,
             last_synced: status.last_synced,
             last_error: status.last_error,
             problem: status.problem,
@@ -231,7 +235,8 @@ pub fn rows(paired: &[PairedDevice], blocked: &[Blocked], status: &SyncStatus, t
         let tailnet = seen.iter().find(|(fingerprint, _)| *fingerprint == d.fingerprint).map(|(_, s)| s);
         let trust = Trust { paired: true, tailnet: tailnet.is_some() && tailscale };
         let address = tailnet.map_or(d.address.clone(), |s| Some(s.address.clone()));
-        rows.push(row(Identity::new(&d.name, d.fingerprint), address, tailnet, d.fingerprint, trust));
+        let row = row(Identity::new(&d.name, d.fingerprint), address, tailnet, d.fingerprint, trust);
+        rows.push(Row { paired_at: Some(d.paired_at), ..row });
     }
     for (fingerprint, s) in &seen {
         if paired.iter().any(|d| d.fingerprint == *fingerprint) || removed(*fingerprint, Some(s)) {
@@ -586,6 +591,7 @@ mod tests {
                 "fingerprint": "01".repeat(32),
                 "short": "0101 0101 0101",
                 "address": "100.64.0.1:7879",
+                "paired_at": "2025-11-20T09:30:00Z",
                 "last_synced": "2025-11-25T15:14:00Z",
                 "last_error": "sync failed: connection refused",
                 "problem": "offline",
