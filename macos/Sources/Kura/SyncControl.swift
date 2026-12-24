@@ -115,6 +115,7 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     let short: String
     let address: String?
     let tailscaleName: String?
+    let pairedAt: Date?
     let lastSynced: Date?
     let lastError: String?
     let problem: Problem?
@@ -122,7 +123,7 @@ struct DeviceRow: Decodable, Equatable, Identifiable, Sendable {
     var label = DeviceLabel()
 
     private enum CodingKeys: String, CodingKey {
-        case name, fingerprint, short, address, tailscaleName, lastSynced, lastError, problem, trust
+        case name, fingerprint, short, address, tailscaleName, pairedAt, lastSynced, lastError, problem, trust
     }
 
     var id: String { fingerprint }

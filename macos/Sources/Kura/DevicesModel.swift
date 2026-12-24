@@ -150,7 +150,7 @@ final class DevicesModel {
     private static func pairedAgain(from old: [DeviceRow], to new: [DeviceRow]) -> DeviceRow? {
         new.last { device in
             guard device.isPaired, let before = old.first(where: { $0.fingerprint == device.fingerprint }) else { return false }
-            return !before.isPaired || (before.issue == .refused && device.issue == nil)
+            return !before.isPaired || before.pairedAt != device.pairedAt || (before.issue == .refused && device.issue == nil)
         }
     }
     #endif
