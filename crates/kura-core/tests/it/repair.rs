@@ -3,9 +3,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-mod common;
-
-use common::copy_dir;
+use crate::common::copy_dir;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, ReplicaId, Result,
     SnapshotCursor, Source, Tag, VersionVector,
@@ -26,11 +24,11 @@ fn name(s: &str) -> ImageName {
 }
 
 async fn open(root: &Path) -> Library {
-    common::open_paths(LibraryPaths::under(root)).await.unwrap()
+    crate::common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn open_trimming(root: &Path) -> Library {
-    Library::open_with(LibraryPaths::under(root), Limits { keep_ops: 0, ..common::quick() }).await.unwrap()
+    Library::open_with(LibraryPaths::under(root), Limits { keep_ops: 0, ..crate::common::quick() }).await.unwrap()
 }
 
 async fn add(lib: &Library, seed: u8, as_name: &str) -> kura_core::Image {
