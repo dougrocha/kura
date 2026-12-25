@@ -1,5 +1,3 @@
-mod common;
-
 use std::path::{Path, PathBuf};
 
 use kura_core::{
@@ -29,7 +27,7 @@ fn name(s: &str) -> ImageName {
 }
 
 async fn open(root: &Path) -> Library {
-    common::open_paths(LibraryPaths::under(root.join("library"))).await.unwrap()
+    crate::common::open_paths(LibraryPaths::under(root.join("library"))).await.unwrap()
 }
 
 #[tokio::test]
@@ -88,7 +86,7 @@ async fn rejects_bad_sources_without_leaving_files() {
     let tmp = tempfile::tempdir().unwrap();
     let lib = Library::open_with(
         LibraryPaths::under(tmp.path().join("library")),
-        kura_core::Limits { max_image_bytes: 1024, ..common::quick() },
+        kura_core::Limits { max_image_bytes: 1024, ..crate::common::quick() },
     )
     .await
     .unwrap();
@@ -136,7 +134,7 @@ async fn thumbnails_asked_for_at_once_all_succeed() {
 async fn destroy_refuses_while_open() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = LibraryPaths::under(tmp.path().join("library"));
-    let lib = common::open_paths(paths.clone()).await.unwrap();
+    let lib = crate::common::open_paths(paths.clone()).await.unwrap();
 
     assert!(matches!(paths.clone().destroy().await, Err(Error::LibraryInUse)));
 
@@ -152,9 +150,9 @@ async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
     let paths = |root: &str| LibraryPaths { marks: marks.clone(), ..LibraryPaths::under(tmp.path().join(root)) };
     let marks_held = || std::fs::read_dir(&marks).map_or(0, Iterator::count);
 
-    let other = common::open_paths(paths("other")).await.unwrap();
+    let other = crate::common::open_paths(paths("other")).await.unwrap();
     let _ = other.add(Source::bytes(png_bytes(1), None), name("keep"), &[], None).await.unwrap();
-    let doomed = common::open_paths(paths("doomed")).await.unwrap();
+    let doomed = crate::common::open_paths(paths("doomed")).await.unwrap();
     let _ = doomed.add(Source::bytes(png_bytes(2), None), name("gone"), &[], None).await.unwrap();
     assert_eq!(marks_held(), 2);
     doomed.close().await;
@@ -167,7 +165,7 @@ async fn a_nuked_library_leaves_no_mark_and_its_place_starts_fresh() {
     assert_eq!(marks_held(), 1, "only the other library's mark is left");
     assert!(device.join("key").exists(), "the device identity outlives the library");
 
-    let fresh = common::open_paths(paths("doomed")).await.unwrap();
+    let fresh = crate::common::open_paths(paths("doomed")).await.unwrap();
     assert!(fresh.list(&ImageFilter::all()).await.unwrap().is_empty());
     let _ = fresh.add(Source::bytes(png_bytes(2), None), name("gone"), &[], None).await.unwrap();
     assert_eq!(marks_held(), 2);
@@ -419,7 +417,7 @@ async fn search_is_fresh_after_every_kind_of_write() {
 async fn concurrent_opens_of_a_fresh_library_all_succeed() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = LibraryPaths::under(tmp.path().join("library"));
-    let opens: Vec<_> = (0..8).map(|_| tokio::spawn(common::open_paths(paths.clone()))).collect();
+    let opens: Vec<_> = (0..8).map(|_| tokio::spawn(crate::common::open_paths(paths.clone()))).collect();
     for open in opens {
         open.await.unwrap().unwrap().close().await;
     }

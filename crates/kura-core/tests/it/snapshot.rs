@@ -1,11 +1,9 @@
-mod common;
-
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use common::assert_every_row_has_its_file;
+use crate::common::assert_every_row_has_its_file;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, PullRequest, Result,
     SnapshotCursor, Source, VersionVector,
@@ -28,12 +26,12 @@ async fn open_with(root: &Path, limits: Limits) -> Library {
 }
 
 async fn paging(root: &Path, pull_page: usize) -> Library {
-    open_with(root, Limits { pull_page, ..common::quick() }).await
+    open_with(root, Limits { pull_page, ..crate::common::quick() }).await
 }
 
 async fn trimmed_with_images(tmp: &Path, images: u8) -> Library {
-    let theirs = open_with(&tmp.join("theirs"), Limits { keep_ops: 0, ..common::quick() }).await;
-    let other = open_with(&tmp.join("other"), common::quick()).await;
+    let theirs = open_with(&tmp.join("theirs"), Limits { keep_ops: 0, ..crate::common::quick() }).await;
+    let other = open_with(&tmp.join("other"), crate::common::quick()).await;
     for seed in 0..images {
         add(&theirs, seed).await;
     }

@@ -1,8 +1,6 @@
-mod common;
-
 use std::path::Path;
 
-use common::copy_dir;
+use crate::common::copy_dir;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Op, Peer, PullReply, RawEdit,
     SnapshotCursor, Source, Timestamp, VersionVector,
@@ -16,7 +14,7 @@ fn png(seed: u8) -> Vec<u8> {
 }
 
 async fn open(root: &Path) -> Library {
-    common::open_paths(LibraryPaths::under(root)).await.unwrap()
+    crate::common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn add(lib: &Library, seed: u8, name: &str) -> kura_core::Image {
@@ -83,7 +81,7 @@ async fn a_page_bigger_than_asked_for_is_refused() {
 }
 
 async fn frozen_at(paths: LibraryPaths, now: fn() -> Timestamp) -> Library {
-    Library::open_with(paths, Limits { now, ..common::quick() }).await.unwrap()
+    Library::open_with(paths, Limits { now, ..crate::common::quick() }).await.unwrap()
 }
 
 fn one_instant() -> Timestamp {
@@ -139,7 +137,7 @@ async fn a_copy_and_its_original_agree_on_one_name_given_in_the_same_millisecond
 async fn a_copy_keeps_its_same_millisecond_edit_when_the_original_answers_with_a_snapshot() {
     let tmp = tempfile::tempdir().unwrap();
     let open_trimmed_and_frozen =
-        |paths| Library::open_with(paths, Limits { now: one_instant, keep_ops: 0, ..common::quick() });
+        |paths| Library::open_with(paths, Limits { now: one_instant, keep_ops: 0, ..crate::common::quick() });
     let original = open_trimmed_and_frozen(LibraryPaths::under(tmp.path().join("a"))).await.unwrap();
     let _ = add(&original, 7, "before").await;
     original.close().await;
@@ -189,7 +187,7 @@ async fn odd_created_at_values_are_survived() {
 }
 
 async fn open_trimming(root: &Path) -> Library {
-    let limits = Limits { keep_ops: 0, ..common::quick() };
+    let limits = Limits { keep_ops: 0, ..crate::common::quick() };
     Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
 }
 
@@ -307,7 +305,7 @@ async fn a_snapshot_that_fails_to_apply_leaves_no_files_behind() {
 }
 
 async fn open_paging(root: &Path, pull_page: usize) -> Library {
-    let limits = Limits { pull_page, ..common::quick() };
+    let limits = Limits { pull_page, ..crate::common::quick() };
     Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
 }
 

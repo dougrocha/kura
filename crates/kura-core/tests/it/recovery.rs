@@ -3,9 +3,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-mod common;
-
-use common::{assert_every_row_has_its_file, copy_dir};
+use crate::common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, Result, SnapshotCursor,
     Source, Tag, VersionVector,

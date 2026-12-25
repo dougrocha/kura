@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "each test binary uses some of these")]
-
 use std::path::Path;
 
 use kura_core::{ImageFilter, Library, LibraryPaths, Limits};

@@ -1,8 +1,6 @@
-mod common;
-
 use std::path::Path;
 
-use common::{assert_every_row_has_its_file, copy_dir};
+use crate::common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
     CaptionEdit, CaptionText, Engine, ImageFilter, ImageName, Library, LibraryPaths, NewName, PullReport, Source, Tag,
 };
@@ -22,11 +20,11 @@ fn name(s: &str) -> ImageName {
 }
 
 async fn open(root: &Path) -> Library {
-    common::open_paths(LibraryPaths::under(root)).await.unwrap()
+    crate::common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn open_trimming(root: &Path) -> Library {
-    let limits = kura_core::Limits { keep_ops: 0, ..common::quick() };
+    let limits = kura_core::Limits { keep_ops: 0, ..crate::common::quick() };
     Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
 }
 
@@ -204,7 +202,7 @@ async fn a_restore_is_caught_on_open_by_the_mark() {
     let tmp = tempfile::tempdir().unwrap();
     let marks = tmp.path().join("marks");
     let paths = |root: &str| LibraryPaths { marks: marks.clone(), ..LibraryPaths::under(tmp.path().join(root)) };
-    let arsene = common::open_paths(paths("arsene")).await.unwrap();
+    let arsene = crate::common::open_paths(paths("arsene")).await.unwrap();
     add(&arsene, 1, "cat", &[]).await;
     copy_dir(&tmp.path().join("arsene"), &tmp.path().join("backup"));
     add(&arsene, 2, "dog", &[]).await;
@@ -213,7 +211,7 @@ async fn a_restore_is_caught_on_open_by_the_mark() {
 
     std::fs::remove_dir_all(tmp.path().join("arsene")).unwrap();
     std::fs::rename(tmp.path().join("backup"), tmp.path().join("arsene")).unwrap();
-    let restored = common::open_paths(paths("arsene")).await.unwrap();
+    let restored = crate::common::open_paths(paths("arsene")).await.unwrap();
     assert_ne!(restored.sync_status().await.unwrap().replica, old_id);
 }
 
@@ -225,7 +223,7 @@ async fn open_frozen_with_id(root: &Path, id: u8) -> Library {
     let limits = kura_core::Limits {
         now: || kura_core::Timestamp::from_second(1_700_000_000).unwrap(),
         replica: Some(kura_core::ReplicaId::from_bytes([id; 32])),
-        ..common::quick()
+        ..crate::common::quick()
     };
     Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
 }

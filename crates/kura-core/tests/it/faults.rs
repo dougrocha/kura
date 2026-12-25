@@ -1,5 +1,3 @@
-mod common;
-
 use std::{path::Path, time::Duration};
 
 use kura_core::{Error, Image, ImageName, Library, LibraryPaths, Limits, Source, ThumbSize};
@@ -12,7 +10,7 @@ fn png(side: u32) -> Vec<u8> {
 }
 
 async fn open(root: &Path) -> Library {
-    common::open_paths(LibraryPaths::under(root)).await.unwrap()
+    crate::common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 
 async fn add(lib: &Library, name: &str, bytes: Vec<u8>) -> kura_core::Result<Image> {
@@ -43,7 +41,7 @@ async fn a_broken_picture_is_added_without_a_thumbnail() {
 async fn an_upload_that_goes_silent_is_given_up_and_leaves_nothing() {
     use futures::StreamExt;
     let tmp = tempfile::tempdir().unwrap();
-    let limits = Limits { give_up_after_silence: Duration::from_millis(20), ..common::quick() };
+    let limits = Limits { give_up_after_silence: Duration::from_millis(20), ..crate::common::quick() };
     let lib = Library::open_with(LibraryPaths::under(tmp.path()), limits).await.unwrap();
     let begun = futures::stream::iter([Ok::<_, std::io::Error>(png(8).into())]).chain(futures::stream::pending());
     let gave_up =

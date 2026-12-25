@@ -1,5 +1,3 @@
-mod common;
-
 use std::path::Path;
 
 use kura_core::{CaptionEdit, CaptionText, ImageFilter, ImageName, Library, LibraryPaths, Source, Tag, Timestamp};
@@ -15,7 +13,7 @@ fn name(s: &str) -> ImageName {
     ImageName::parse(s).unwrap()
 }
 async fn open(root: &Path) -> Library {
-    common::open_paths(LibraryPaths::under(root)).await.unwrap()
+    crate::common::open_paths(LibraryPaths::under(root)).await.unwrap()
 }
 async fn add(lib: &Library, seed: u32, as_name: &str) -> kura_core::Image {
     lib.add(Source::bytes(png(seed), None), name(as_name), &[], None).await.unwrap().into_image()
