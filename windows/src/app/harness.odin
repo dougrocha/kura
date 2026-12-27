@@ -18,7 +18,7 @@ import backend "veil:graphics/backend"
 import "veil:input"
 import "veil:platform"
 import "veil:ui"
-import "veil:uitest"
+import "../uitest"
 
 foreign import kernel32 "system:Kernel32.lib"
 

@@ -3,7 +3,7 @@ package app
 import "core:fmt"
 import "core:path/filepath"
 import "../shell"
-import "veil:uitest"
+import "../uitest"
 
 harness_drag_out :: proc(h: ^Harness, args: []string) -> uitest.Problem {
 	app := h.app

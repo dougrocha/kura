@@ -9,7 +9,7 @@ import win "core:sys/windows"
 import "core:time"
 import "../model"
 import "../net"
-import "veil:uitest"
+import "../uitest"
 
 PEER_POLL :: 50 * time.Millisecond
 
