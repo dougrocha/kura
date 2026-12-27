@@ -69,29 +69,29 @@ pairing_sheet :: proc(app: ^App, c: ^ui.Context) {
 	}
 	cancel := ui.id_child(PAIR, "cancel")
 	ui.overlay_open(c, PAIR)
-	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = STAGE_SIDE + 2 * STAGE_PAD), pad = ui.pad_all(STAGE_PAD), focus_id = cancel, sticky = true}) do return
-	defer ui.modal_end(c)
-	ui.box_describe(ui.parent_box(c).parent, .Dialog, "Pair a Device")
+	if ui.modal(c, PAIR, "", {width = ui.fill(max = STAGE_SIDE + 2 * STAGE_PAD), pad = ui.pad_all(STAGE_PAD), focus_id = cancel, sticky = true}) {
+		ui.box_describe(ui.parent_box(c).parent, .Dialog, "Pair a Device")
 
-	ui.parent_box(c).align = .Center
-	p := &m.devices.pairing
-	switch p.phase {
-	case .Idle, .Requesting:
-		pairing_stage(app, c, nil)
-	case .Showing:
-		pairing_stage(app, c, code_for(app, p.link))
-	case .Failed:
-		if pairing_failed(c, model.SYNC_PROBLEMS[p.problem]) {
-			model.pairing_start(m)
-			m.revision += 1
+		ui.parent_box(c).align = .Center
+		p := &m.devices.pairing
+		switch p.phase {
+		case .Idle, .Requesting:
+			pairing_stage(app, c, nil)
+		case .Showing:
+			pairing_stage(app, c, code_for(app, p.link))
+		case .Failed:
+			if pairing_failed(c, model.SYNC_PROBLEMS[p.problem]) {
+				model.pairing_start(m)
+				m.revision += 1
+			}
 		}
-	}
 
-	ui.modal_footer(c)
-	if ui.button(c, ui.id(c, "address"), "Enter Address", width = ui.fill()).clicked do model.sheet_push(m, {kind = .Enter_Address})
-	if !ui.button(c, cancel, "Cancel", width = ui.fill()).clicked do return
-	model.pairing_close(m)
-	m.revision += 1
+		ui.modal_footer(c)
+		if ui.button(c, "Enter Address", width = ui.fill(), id = "address").clicked do model.sheet_push(m, {kind = .Enter_Address})
+		if !ui.button(c, "Cancel", width = ui.fill(), id = cancel).clicked do return
+		model.pairing_close(m)
+		m.revision += 1
+	}
 }
 
 @(private = "file")
@@ -125,9 +125,10 @@ pairing_stage :: proc(app: ^App, c: ^ui.Context, shown: Maybe(qr.Code)) {
 	}
 	if c.theme.dark do ui.spacer(c, ui.dip(STAGE_PAD))
 	ui.label(c, copy_shown(app, c, id) ? "Link copied" : SCAN_HINT, options = {align = .Center}, width = ui.fill())
-	if !showing || !ui.menu_begin(c, CODE_MENU, "QR Code") do return
-	defer ui.menu_end(c)
-	if ui.menu_item(c, "Copy Link", {glyph = ui.ICON_COPY}) do copy_text(app, c, id, app.model.devices.pairing.link)
+	if !showing do return
+	if ui.menu(c, CODE_MENU, "QR Code") {
+		if ui.menu_item(c, "Copy Link", {glyph = ui.ICON_COPY}) do copy_text(app, c, id, app.model.devices.pairing.link)
+	}
 }
 
 @(private = "file")
@@ -136,15 +137,18 @@ stage_style :: proc(gap: f32) -> ui.Stack_Style {
 }
 
 @(private = "file")
-pairing_failed :: proc(c: ^ui.Context, problem: model.Problem) -> bool {
-	stage := ui.column(c, ui.id(c, "failed"), stage_style(6))
-	ui.box_describe(stage, .Notice, problem.title, problem.detail)
-	ui.icon(c, ui.ICON_WARNING, 28, problem.needs_you ? .Warning : .Muted)
-	ui.spacer(c, ui.dip(2))
-	ui.label(c, problem.title, .Title, .Strong, {align = .Center, wrap = .Word}, ui.fill()).role = .None
-	ui.label(c, problem.detail, .Body, .Muted, {align = .Center, wrap = .Word}, ui.fill()).role = .None
-	ui.spacer(c, ui.dip(4))
-	return ui.button(c, ui.id(c, "again"), "Try Again").clicked
+pairing_failed :: proc(c: ^ui.Context, problem: model.Problem) -> (again: bool) {
+	if ui.column(c, stage_style(6), id = "failed") {
+		stage := ui.parent_box(c)
+		ui.box_describe(stage, .Notice, problem.title, problem.detail)
+		ui.icon(c, ui.ICON_WARNING, 28, problem.needs_you ? .Warning : .Muted)
+		ui.spacer(c, ui.dip(2))
+		ui.label(c, problem.title, .Title, .Strong, {align = .Center, wrap = .Word}, ui.fill()).role = .None
+		ui.label(c, problem.detail, .Body, .Muted, {align = .Center, wrap = .Word}, ui.fill()).role = .None
+		ui.spacer(c, ui.dip(4))
+		again = ui.button(c, "Try Again").clicked
+	}
+	return
 }
 
 @(private = "file")
@@ -199,57 +203,60 @@ address_sheet :: proc(app: ^App, c: ^ui.Context) {
 		ui.focus(c, field)
 	}
 	ui.overlay_open(c, PAIR)
-	if !ui.modal_begin(c, PAIR, "", {width = ui.fill(max = ADDRESS_WIDTH), gap = DEVICE_GAP, focus_id = field, sticky = true}) do return
-	defer ui.modal_end(c)
-	ui.box_describe(ui.parent_box(c).parent, .Dialog, "Enter Address")
+	if ui.modal(c, PAIR, "", {width = ui.fill(max = ADDRESS_WIDTH), gap = DEVICE_GAP, focus_id = field, sticky = true}) {
+		ui.box_describe(ui.parent_box(c).parent, .Dialog, "Enter Address")
 
-	j := &m.devices.join
-	mine := !j.opened
-	working := mine && j.phase == .Working
-	typed := strings.trim_space(text.edit_text(&s.new_name))
-	target := strings.trim_space(text.edit_text(&s.address))
-	automatic := model.device_icon_for_name(typed != "" ? typed : target)
-	label, icon, chosen := name_box(c, name, &s.new_name, s.new_icon, automatic, "Optional", disabled = working)
-	if chosen do s.new_icon = icon
-	entry: ui.Field_Signal
-	{
-		field_box(c, "Address", field)
-		entry = ui.text_field(c, field, &s.address, {name = "Address", placeholder = "Address or pairing link", look = .Bare, disabled = working})
-	}
-	if entry.changed && mine && j.phase == .Failed {
-		model.pairing_join_dismiss(m)
-		m.revision += 1
-	}
-	if mine && j.phase == .Failed {
-		ui.column(c, 0, {width = ui.fill(), pad = {SETTINGS_INSET, 6, SETTINGS_INSET, 0}})
-		address_problem(c, model.SYNC_PROBLEMS[j.problem])
-	}
+		j := &m.devices.join
+		mine := !j.opened
+		working := mine && j.phase == .Working
+		typed := strings.trim_space(text.edit_text(&s.new_name))
+		target := strings.trim_space(text.edit_text(&s.address))
+		automatic := model.device_icon_for_name(typed != "" ? typed : target)
+		label, icon, chosen := name_box(c, name, &s.new_name, s.new_icon, automatic, "Optional", disabled = working)
+		if chosen do s.new_icon = icon
+		entry: ui.Field_Signal
+		if field_box(c, "Address", field) {
+			entry = ui.text_field(c, &s.address, {name = "Address", placeholder = "Address or pairing link", look = .Bare, disabled = working}, id = field)
+		}
+		if entry.changed && mine && j.phase == .Failed {
+			model.pairing_join_dismiss(m)
+			m.revision += 1
+		}
+		if mine && j.phase == .Failed {
+			if ui.column(c, {width = ui.fill(), pad = {SETTINGS_INSET, 6, SETTINGS_INSET, 0}}) {
+				address_problem(c, model.SYNC_PROBLEMS[j.problem])
+			}
+		}
 
-	ui.modal_footer(c)
-	back := ui.button(c, ui.id(c, "back"), "Show QR Code", width = ui.fill()).clicked || entry.cancelled || label.cancelled || ui.shortcut(c, {key = .Escape})
-	cancel := ui.button(c, ui.id(c, "cancel"), "Cancel", width = ui.fill()).clicked
-	pair := ui.button(c, ui.id(c, "pair"), "Pair", .Primary, disabled = target == "", busy = working, width = ui.fill()).clicked
-	switch {
-	case cancel:
-		model.pairing_close(m)
-		m.revision += 1
-	case back:
-		address_back(app)
-		ui.focus(c, ui.id_child(PAIR, "address"))
-	case (pair || entry.submitted || label.submitted) && target != "" && !working:
-		model.pairing_join_address(m, target, typed, s.new_icon)
-		m.revision += 1
+		ui.modal_footer(c)
+		back := ui.button(c, "Show QR Code", width = ui.fill()).clicked || entry.cancelled || label.cancelled || ui.shortcut(c, {key = .Escape})
+		cancel := ui.button(c, "Cancel", width = ui.fill()).clicked
+		pair := ui.button(c, "Pair", .Primary, disabled = target == "", busy = working, width = ui.fill()).clicked
+		switch {
+		case cancel:
+			model.pairing_close(m)
+			m.revision += 1
+		case back:
+			address_back(app)
+			ui.focus(c, ui.id_child(PAIR, "address"))
+		case (pair || entry.submitted || label.submitted) && target != "" && !working:
+			model.pairing_join_address(m, target, typed, s.new_icon)
+			m.revision += 1
+		}
 	}
 }
 
 @(private = "file")
 address_problem :: proc(c: ^ui.Context, problem: model.Problem) {
-	note := ui.row(c, ui.id(c, "problem"), {width = ui.fill(), gap = 10, align = .Start})
-	ui.box_describe(note, .Notice, problem.title, problem.detail)
-	problem_icon(c, problem.needs_you ? .Warning : .Muted)
-	ui.column(c, 0, {width = ui.fill(), gap = 2})
-	ui.label(c, problem.title, .Strong, .Text, {wrap = .Word}, ui.fill()).role = .None
-	ui.label(c, problem.detail, .Caption, .Muted, {wrap = .Word}, ui.fill()).role = .None
+	if ui.row(c, {width = ui.fill(), gap = 10, align = .Start}, id = "problem") {
+		note := ui.parent_box(c)
+		ui.box_describe(note, .Notice, problem.title, problem.detail)
+		problem_icon(c, problem.needs_you ? .Warning : .Muted)
+		if ui.column(c, {width = ui.fill(), gap = 2}) {
+			ui.label(c, problem.title, .Strong, .Text, {wrap = .Word}, ui.fill()).role = .None
+			ui.label(c, problem.detail, .Caption, .Muted, {wrap = .Word}, ui.fill()).role = .None
+		}
+	}
 }
 
 @(private = "file")
@@ -274,35 +281,35 @@ link_prompt :: proc(app: ^App, c: ^ui.Context) {
 		model.devices_refresh(m)
 		ui.focus(c, no)
 	}
-	if !ui.modal_begin(c, LINK, "", {width = ui.fill(max = 380), pad = ui.Edges{16, 18, 16, 18}, gap = 6, focus_id = no}) do return
-	defer ui.modal_end(c)
-	link, _ := model.pair_link_parse(j.target)
-	failed := j.phase == .Failed
-	title, message := link_question(m, link)
-	if failed do title, message = model.SYNC_PROBLEMS[j.problem].title, model.SYNC_PROBLEMS[j.problem].detail
-	ui.box_describe(ui.parent_box(c).parent, .Dialog, title, message)
-	ui.label(c, title, .Title, .Strong, {wrap = .Word}, ui.fill()).role = .None
-	ui.label(c, message, .Body, .Muted, {wrap = .Word}, ui.fill()).role = .None
-	if len(link.addresses) > 0 do link_addresses(c, link.addresses)
+	if ui.modal(c, LINK, "", {width = ui.fill(max = 380), pad = ui.Edges{16, 18, 16, 18}, gap = 6, focus_id = no}) {
+		link, _ := model.pair_link_parse(j.target)
+		failed := j.phase == .Failed
+		title, message := link_question(m, link)
+		if failed do title, message = model.SYNC_PROBLEMS[j.problem].title, model.SYNC_PROBLEMS[j.problem].detail
+		ui.box_describe(ui.parent_box(c).parent, .Dialog, title, message)
+		ui.label(c, title, .Title, .Strong, {wrap = .Word}, ui.fill()).role = .None
+		ui.label(c, message, .Body, .Muted, {wrap = .Word}, ui.fill()).role = .None
+		if len(link.addresses) > 0 do link_addresses(c, link.addresses)
 
-	ui.modal_footer(c)
-	words := j.phase == .Asking ? "Not Now" : "Close"
-	if ui.button(c, no, words, .Primary, width = BUTTON).clicked || ui.shortcut(c, {key = .Enter}) {
-		link_dismiss(m)
-		return
-	}
-	switch {
-	case !failed:
-		if ui.button(c, yes, "Pair", busy = j.phase == .Working, width = BUTTON).clicked {
-			model.pairing_join_link(m)
-			m.revision += 1
+		ui.modal_footer(c)
+		words := j.phase == .Asking ? "Not Now" : "Close"
+		if ui.button(c, words, .Primary, width = BUTTON, id = no).clicked || ui.shortcut(c, {key = .Enter}) {
+			link_dismiss(m)
+			return
 		}
-	case j.problem == .Unreachable || j.problem == .Pair_Failed:
-		if ui.button(c, yes, "Try Again", width = BUTTON).clicked {
-			model.pairing_ask_link(m, strings.clone(j.target, context.temp_allocator))
-			s.prompt = j.attempt
-			model.pairing_join_link(m)
-			m.revision += 1
+		switch {
+		case !failed:
+			if ui.button(c, "Pair", busy = j.phase == .Working, width = BUTTON, id = yes).clicked {
+				model.pairing_join_link(m)
+				m.revision += 1
+			}
+		case j.problem == .Unreachable || j.problem == .Pair_Failed:
+			if ui.button(c, "Try Again", width = BUTTON, id = yes).clicked {
+				model.pairing_ask_link(m, strings.clone(j.target, context.temp_allocator))
+				s.prompt = j.attempt
+				model.pairing_join_link(m)
+				m.revision += 1
+			}
 		}
 	}
 }
@@ -339,15 +346,18 @@ link_host :: proc(address: string) -> string {
 link_addresses :: proc(c: ^ui.Context, addresses: []string) {
 	colors := &c.theme.colors
 	ui.spacer(c, ui.dip(6))
-	block := ui.row(c, 0, {width = ui.fill(), gap = 10, pad = ui.pad_xy(12, 9), align = .Start})
-	block.paint = {
-		fill         = colors.field,
-		stroke       = colors.field_border,
-		stroke_width = 1,
-		radii        = c.theme.metrics.control_radius,
+	if ui.row(c, {width = ui.fill(), gap = 10, pad = ui.pad_xy(12, 9), align = .Start}) {
+		block := ui.parent_box(c)
+		block.paint = {
+			fill         = colors.field,
+			stroke       = colors.field_border,
+			stroke_width = 1,
+			radii        = c.theme.metrics.control_radius,
+		}
+		ui.box_describe(block, .Text, "Address", strings.join(addresses, ", ", context.temp_allocator))
+		ui.icon(c, ui.ICON_DEVICE, 14, .Muted)
+		if ui.column(c, {width = ui.fill(), gap = 2}) {
+			for address in addresses do ui.label(c, address, options = {wrap = .Anywhere}, width = ui.fill()).role = .None
+		}
 	}
-	ui.box_describe(block, .Text, "Address", strings.join(addresses, ", ", context.temp_allocator))
-	ui.icon(c, ui.ICON_DEVICE, 14, .Muted)
-	ui.column(c, 0, {width = ui.fill(), gap = 2})
-	for address in addresses do ui.label(c, address, options = {wrap = .Anywhere}, width = ui.fill()).role = .None
 }

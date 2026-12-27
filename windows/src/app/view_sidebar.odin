@@ -54,10 +54,11 @@ sidebar :: proc(app: ^App, c: ^ui.Context) {
 	line := ui.box(c)
 	line.width, line.height = ui.fill(), ui.hairline(c)
 	line.paint.fill = ui.color_alpha(c.theme.colors.divider, clamp(ui.scroll_offset(c, LIBRARY_LIST).y / ui.px(c, 8), 0, 1))
-	ui.column(c, ui.id(c, "results"), {width = ui.fill(), height = ui.fill()})
-	image_list(app, c)
-	row_menu(app, c)
-	if query := model.search_query(&app.model); query != "" && len(app.model.library.visible) == 0 do no_results(c, query)
+	if ui.column(c, {width = ui.fill(), height = ui.fill()}, id = "results") {
+		image_list(app, c)
+		row_menu(app, c)
+		if query := model.search_query(&app.model); query != "" && len(app.model.library.visible) == 0 do no_results(c, query)
+	}
 }
 
 @(private = "file")
@@ -72,15 +73,16 @@ search_box :: proc(app: ^App, c: ^ui.Context) {
 		ui.focus(c, LIBRARY_SEARCH)
 	}
 
-	ui.row(c, 0, {width = ui.fill(), pad = ui.pad_all(6)})
-	field := ui.search_field(c, LIBRARY_SEARCH, edit, "Search", {hint = "/", disabled = !m.library.has_library})
-	if field.changed {
-		model.set_search(m, text.edit_text(edit), app.now)
-		main.searched = true
+	if ui.row(c, {width = ui.fill(), pad = ui.pad_all(6)}) {
+		field := ui.search_field(c, edit, "Search", {hint = "/", disabled = !m.library.has_library}, id = LIBRARY_SEARCH)
+		if field.changed {
+			model.set_search(m, text.edit_text(edit), app.now)
+			main.searched = true
+		}
+		if field.submitted do model.pick_best_match(m, app.now)
+		if ui.box_key(c, field.box, {key = .Escape}) do ui.focus(c, LIBRARY_LIST)
+		if ui.box_key(c, field.box, {key = .Down}) do enter_list(app, c)
 	}
-	if field.submitted do model.pick_best_match(m, app.now)
-	if ui.box_key(c, field.box, {key = .Escape}) do ui.focus(c, LIBRARY_LIST)
-	if ui.box_key(c, field.box, {key = .Down}) do enter_list(app, c)
 }
 
 @(private = "file")
@@ -174,14 +176,15 @@ image_row :: proc(app: ^App, c: ^ui.Context, list: ^ui.List, row: int) {
 	thumb := thumbnail(app, c, image, THUMB_SIDE, THUMB_RADIUS)
 	(^Thumb)(thumb.draw_data).moving = row_plays(app, c, thumb, image, item.hovered && !item.dragging)
 	copy_burst(app, c, thumb, image.key, THUMB_RADIUS)
-	ui.column(c, 0, {width = ui.fill(), gap = 1})
-	name := ui.box(c)
-	name.width = ui.fill()
-	ui.box_text(c, name, image.name, c.theme.text[.Body], item.selected ? c.theme.colors.text_strong : item.ink, {trim = .Ellipsis})
-	if note.str == "" do return
-	line := ui.box(c)
-	line.width = ui.fill()
-	ui.box_text(c, line, note.str, c.theme.text[.Caption], item.soft, {trim = .Ellipsis, spans = note.spans, colors = {item.soft, c.theme.colors.text_strong}})
+	if ui.column(c, {width = ui.fill(), gap = 1}) {
+		name := ui.box(c)
+		name.width = ui.fill()
+		ui.box_text(c, name, image.name, c.theme.text[.Body], item.selected ? c.theme.colors.text_strong : item.ink, {trim = .Ellipsis})
+		if note.str == "" do return
+		line := ui.box(c)
+		line.width = ui.fill()
+		ui.box_text(c, line, note.str, c.theme.text[.Caption], item.soft, {trim = .Ellipsis, spans = note.spans, colors = {item.soft, c.theme.colors.text_strong}})
+	}
 }
 
 @(private = "file")
@@ -267,11 +270,13 @@ snippet_lead :: proc(lead, match: string) -> (kept: string, shortened: bool) {
 no_results :: proc(c: ^ui.Context, query: string) {
 	title := strings.concatenate({"No Results for “", query, "”"}, context.temp_allocator)
 	note := "Check the spelling or try a new search."
-	state := ui.column(c, ui.id(c, "no results"), {flags = {.Floating}, width = ui.fill(), height = ui.fill(), align = .Center, justify = .Center, pad = {20, 0, 20, 40}})
-	ui.box_describe(state, .Group, title, note)
-	ui.icon(c, ui.ICON_SEARCH, 28, .Faint)
-	ui.spacer(c, ui.dip(12))
-	ui.label(c, title, .Strong, .Strong, {align = .Center, wrap = .Anywhere, trim = .Ellipsis, max_lines = 3}, ui.fill())
-	ui.spacer(c, ui.dip(4))
-	ui.label(c, note, .Caption, .Muted, {align = .Center, wrap = .Word}, ui.fill())
+	if ui.column(c, {flags = {.Floating}, width = ui.fill(), height = ui.fill(), align = .Center, justify = .Center, pad = {20, 0, 20, 40}}, id = "no results") {
+		state := ui.parent_box(c)
+		ui.box_describe(state, .Group, title, note)
+		ui.icon(c, ui.ICON_SEARCH, 28, .Faint)
+		ui.spacer(c, ui.dip(12))
+		ui.label(c, title, .Strong, .Strong, {align = .Center, wrap = .Anywhere, trim = .Ellipsis, max_lines = 3}, ui.fill())
+		ui.spacer(c, ui.dip(4))
+		ui.label(c, note, .Caption, .Muted, {align = .Center, wrap = .Word}, ui.fill())
+	}
 }

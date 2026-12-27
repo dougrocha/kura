@@ -48,10 +48,12 @@ Main_View :: struct {
 
 main_view :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	gap := c.theme.metrics.pane_gap
-	ui.column(c, 0, {width = ui.fill(), height = ui.fill()})
-	title_bar(app, c, frame)
-	ui.column(c, 0, {width = ui.fill(), height = ui.fill(), pad = {gap, 0, gap, gap}})
-	panes(app, c, frame)
+	if ui.column(c, {width = ui.fill(), height = ui.fill()}) {
+		title_bar(app, c, frame)
+		if ui.column(c, {width = ui.fill(), height = ui.fill(), pad = {gap, 0, gap, gap}}) {
+			panes(app, c, frame)
+		}
+	}
 }
 
 main_view_close :: proc(main: ^Main_View) {
@@ -73,15 +75,15 @@ panes :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 		reset      = model.SIDEBAR_WIDTH,
 	}
 	split := ui.split_begin(c, LIBRARY_SPLIT, &main.sidebar_width, style)
-	{
-		pane_dress(c, ui.split_first(&split))
+	if ui.split_first(&split) {
+		pane_dress(c, ui.parent_box(c))
 		sidebar(app, c)
 	}
-	{
-		ui.split_second(&split)
-		pane := ui.column(c, DETAIL_PANE, {width = ui.fill(), height = ui.fill()})
-		pane_dress(c, pane)
-		detail(app, c, frame)
+	if ui.split_second(&split) {
+		if ui.column(c, {width = ui.fill(), height = ui.fill()}, id = DETAIL_PANE) {
+			pane_dress(c, ui.parent_box(c))
+			detail(app, c, frame)
+		}
 	}
 	result := ui.split_end(&split)
 	main.resizing = result.dragging
@@ -107,35 +109,41 @@ title_bar :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	m := &app.model
 	colors := &c.theme.colors
 	height := ui.dip(c.theme.metrics.title_bar_height)
-	bar := ui.row(c, ui.id(c, "title bar"), {width = ui.fill(), height = height, gap = TITLE_GAP})
-	bar.region = .Caption
-	{
-		ui.row(c, 0, {width = ui.fill(), height = ui.fill(), gap = TITLE_GAP, pad = {12, 0, 0, 0}})
-		app_tile(c)
-		app_menu(app, c, ui.icon_button(c, ui.id(c, "Menu"), ui.ICON_MENU, "Menu"))
-		ui.separator(c, ui.dip(18))
-		ui.row(c, 0, {width = ui.fill(), gap = 9, pad = {4, 0, 0, 0}})
-		ui.icon(c, GLYPH_LIBRARY, 12, .Muted)
-		title, counts := library_title(m), library_counts(m)
-		names := ui.column(c, ui.id(c, "library"), {width = ui.fill(), pad = {0, 0, 0, 2}})
-		ui.box_describe(names, .Group, title, counts)
-		title_line(c, title, .Strong, frame.active ? colors.text_strong : colors.text_muted, 15)
-		ui.box_describe(title_line(c, counts, .Caption, colors.text_muted, 12), .Group, "Status", counts)
+	if ui.row(c, {width = ui.fill(), height = height, gap = TITLE_GAP}, id = "title bar") {
+		bar := ui.parent_box(c)
+		bar.region = .Caption
+		if ui.row(c, {width = ui.fill(), height = ui.fill(), gap = TITLE_GAP, pad = {12, 0, 0, 0}}) {
+			app_tile(c)
+			app_menu(app, c, ui.icon_button(c, ui.ICON_MENU, "Menu"))
+			ui.separator(c, ui.dip(18))
+			if ui.row(c, {width = ui.fill(), gap = 9, pad = {4, 0, 0, 0}}) {
+				ui.icon(c, GLYPH_LIBRARY, 12, .Muted)
+				title, counts := library_title(m), library_counts(m)
+				if ui.column(c, {width = ui.fill(), pad = {0, 0, 0, 2}}, id = "library") {
+					names := ui.parent_box(c)
+					ui.box_describe(names, .Group, title, counts)
+					title_line(c, title, .Strong, frame.active ? colors.text_strong : colors.text_muted, 15)
+					ui.box_describe(title_line(c, counts, .Caption, colors.text_muted, 12), .Group, "Status", counts)
+				}
+			}
+		}
+		room := ui.to_dip(c, frame.size.x) - 2 * (TITLE_SIDE + TITLE_GAP)
+		noticed := !m.popups.settings_open && notice_strip(app, c, LIBRARY_LIST, ui.fit(max = room))
+		if ui.row(c, {width = noticed ? ui.fill() : ui.fit(), height = ui.fill(), gap = TITLE_GAP, justify = .End}) {
+			combo: Maybe(input.Key_Combo)
+			if keys, set := model.key_shown(m.settings, .Add_Images).?; set do combo = key_combo_shown(keys)
+			add := ui.icon_button(c, ui.ICON_ADD, "", disabled = !model.is_ready(m), id = "Add Images")
+			ui.box_describe(add.box, .Button, "Add Images")
+			ui.tooltip(c, add, ADD_HINT, combo)
+			if add.clicked do model.command(m, .Add_Images, app.now)
+			ui.separator(c, ui.dip(18))
+			if ui.row(c, {height = ui.fill()}, id = "caption buttons") {
+				caption_button(c, "Minimize", GLYPH_MINIMIZE, .Minimize)
+				caption_button(c, frame.maximized ? "Restore" : "Maximize", frame.maximized ? GLYPH_RESTORE : GLYPH_MAXIMIZE, .Maximize)
+				caption_button(c, "Close", ui.ICON_CLOSE, .Close)
+			}
+		}
 	}
-	room := ui.to_dip(c, frame.size.x) - 2 * (TITLE_SIDE + TITLE_GAP)
-	noticed := !m.popups.settings_open && notice_strip(app, c, LIBRARY_LIST, ui.fit(max = room))
-	ui.row(c, 0, {width = noticed ? ui.fill() : ui.fit(), height = ui.fill(), gap = TITLE_GAP, justify = .End})
-	combo: Maybe(input.Key_Combo)
-	if keys, set := model.key_shown(m.settings, .Add_Images).?; set do combo = key_combo_shown(keys)
-	add := ui.icon_button(c, ui.id(c, "Add Images"), ui.ICON_ADD, "", disabled = !model.is_ready(m))
-	ui.box_describe(add.box, .Button, "Add Images")
-	ui.tooltip(c, add, ADD_HINT, combo)
-	if add.clicked do model.command(m, .Add_Images, app.now)
-	ui.separator(c, ui.dip(18))
-	ui.row(c, ui.id(c, "caption buttons"), {height = ui.fill()})
-	caption_button(c, "Minimize", GLYPH_MINIMIZE, .Minimize)
-	caption_button(c, frame.maximized ? "Restore" : "Maximize", frame.maximized ? GLYPH_RESTORE : GLYPH_MAXIMIZE, .Maximize)
-	caption_button(c, "Close", ui.ICON_CLOSE, .Close)
 }
 
 ADD_HINT :: "Add images. You can also drop or paste them."
@@ -206,26 +214,31 @@ opening_state :: proc(app: ^App, c: ^ui.Context) {
 		ui.wake(c, due)
 		return
 	}
-	state := ui.row(c, ui.id(c, "opening"), {width = ui.fill(), height = ui.fill(), gap = 10, justify = .Center})
-	state.opacity = ui.anim(c, state.id, 1, ui.ANIM_SLOW, from = f32(0))
-	ui.box_describe(state, .Group, "Opening library…")
-	ui.spinner(c)
-	ui.label(c, "Opening library…", .Body, .Muted)
+	if ui.row(c, {width = ui.fill(), height = ui.fill(), gap = 10, justify = .Center}, id = "opening") {
+		state := ui.parent_box(c)
+		state.opacity = ui.anim(c, state.id, 1, ui.ANIM_SLOW, from = f32(0))
+		ui.box_describe(state, .Group, "Opening library…")
+		ui.spinner(c)
+		ui.label(c, "Opening library…", .Body, .Muted)
+	}
 }
 
 empty_state :: proc(c: ^ui.Context, glyph, title: string, note := "", action := "") -> (acted: bool) {
-	state := ui.column(c, ui.id(c, title), {width = ui.fill(), height = ui.fill(), align = .Center, justify = .Center, pad = {24, 0, 24, 24}})
-	ui.box_describe(state, .Group, title, note)
-	ui.icon(c, glyph, 36, .Faint)
-	ui.spacer(c, ui.dip(14))
-	ui.label(c, title, .Title, .Strong)
-	if note != "" {
-		ui.spacer(c, ui.dip(4))
-		ui.label(c, note, .Body, .Muted, {align = .Center, wrap = .Word}, ui.fill(max = STATE_WIDTH))
+	if ui.column(c, {width = ui.fill(), height = ui.fill(), align = .Center, justify = .Center, pad = {24, 0, 24, 24}}, id = title) {
+		state := ui.parent_box(c)
+		ui.box_describe(state, .Group, title, note)
+		ui.icon(c, glyph, 36, .Faint)
+		ui.spacer(c, ui.dip(14))
+		ui.label(c, title, .Title, .Strong)
+		if note != "" {
+			ui.spacer(c, ui.dip(4))
+			ui.label(c, note, .Body, .Muted, {align = .Center, wrap = .Word}, ui.fill(max = STATE_WIDTH))
+		}
+		if action == "" do return false
+		ui.spacer(c, ui.dip(16))
+		acted = ui.button(c, action, .Primary).clicked
 	}
-	if action == "" do return false
-	ui.spacer(c, ui.dip(16))
-	return ui.button(c, ui.id(c, action), action, .Primary).clicked
+	return
 }
 
 library_title :: proc(m: ^model.Model) -> string {

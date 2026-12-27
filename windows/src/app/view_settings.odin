@@ -92,25 +92,26 @@ settings_card :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 settings_sidebar :: proc(app: ^App, c: ^ui.Context) {
 	m := &app.model
 	round := c.theme.metrics.popup_radius - 1
-	side := ui.column(c, ui.id(c, "sidebar"), {width = ui.dip(SETTINGS_SIDEBAR), height = ui.fill(), pad = {8, 0, 8, 8}})
-	side.paint = {
-		fill  = c.theme.colors.window,
-		radii = {round, 0, 0, round},
-	}
-	{
-		ui.row(c, 0, {width = ui.fill(), height = ui.dip(SETTINGS_HEADER), pad = ui.pad_xy(10, 0)})
-		ui.label(c, "Settings", .Title, .Strong)
-	}
-	items := ui.Items {
-		count    = len(model.Settings_Pane),
-		selected = int(m.popups.pane),
-	}
-	list := ui.list_begin(c, SECTIONS, "Sections", items, {width = ui.fill(), height = ui.fill(), gap = 2, row_height = SECTION_HEIGHT})
-	for i in list.first ..= list.last do section_row(app, c, &list, model.Settings_Pane(i))
-	result := ui.list_end(&list)
-	if chosen, ok := result.select.?; ok {
-		m.popups.pane = model.Settings_Pane(chosen)
-		m.revision += 1
+	if ui.column(c, {width = ui.dip(SETTINGS_SIDEBAR), height = ui.fill(), pad = {8, 0, 8, 8}}, id = "sidebar") {
+		side := ui.parent_box(c)
+		side.paint = {
+			fill  = c.theme.colors.window,
+			radii = {round, 0, 0, round},
+		}
+		if ui.row(c, {width = ui.fill(), height = ui.dip(SETTINGS_HEADER), pad = ui.pad_xy(10, 0)}) {
+			ui.label(c, "Settings", .Title, .Strong)
+		}
+		items := ui.Items {
+			count    = len(model.Settings_Pane),
+			selected = int(m.popups.pane),
+		}
+		list := ui.list_begin(c, SECTIONS, "Sections", items, {width = ui.fill(), height = ui.fill(), gap = 2, row_height = SECTION_HEIGHT})
+		for i in list.first ..= list.last do section_row(app, c, &list, model.Settings_Pane(i))
+		result := ui.list_end(&list)
+		if chosen, ok := result.select.?; ok {
+			m.popups.pane = model.Settings_Pane(chosen)
+			m.revision += 1
+		}
 	}
 }
 
@@ -142,28 +143,30 @@ section_note :: proc(m: ^model.Model, pane: model.Settings_Pane) -> string {
 
 @(private = "file")
 settings_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In, pane: model.Settings_Pane) {
-	ui.column(c, ui.id(c, "pane"), {width = ui.fill(), height = ui.fill()})
-	{
-		row, paged := device_page_row(app)
-		ui.row(c, 0, {width = ui.fill(), height = ui.dip(SETTINGS_HEADER), gap = 8, pad = {paged ? 14 : 20, 0, 10, 0}})
-		if paged && ui.icon_button(c, DEVICE_BACK, GLYPH_BACK, "Back", combo = input.Key_Combo{key = .Escape}, glyph_size = 14).clicked do device_page_leave(app, c)
-		title := paged ? model.device_title(&app.model, row) : SETTINGS_SECTIONS[pane].title
-		ui.label(c, title, .Title, .Strong, {trim = .Ellipsis})
+	if ui.column(c, {width = ui.fill(), height = ui.fill()}, id = "pane") {
 		{
-			ui.row(c, 0, {width = ui.fill(), justify = .Center})
-			notice_strip(app, c, SECTIONS, ui.fit())
+			row, paged := device_page_row(app)
+			if ui.row(c, {width = ui.fill(), height = ui.dip(SETTINGS_HEADER), gap = 8, pad = {paged ? 14 : 20, 0, 10, 0}}) {
+				if paged && ui.icon_button(c, GLYPH_BACK, "Back", combo = input.Key_Combo{key = .Escape}, glyph_size = 14, id = DEVICE_BACK).clicked do device_page_leave(app, c)
+				title := paged ? model.device_title(&app.model, row) : SETTINGS_SECTIONS[pane].title
+				ui.label(c, title, .Title, .Strong, {trim = .Ellipsis})
+				if ui.row(c, {width = ui.fill(), justify = .Center}) {
+					notice_strip(app, c, SECTIONS, ui.fit())
+				}
+				if pane == .Devices && !paged && devices_can_pair(&app.model) && pair_button(c) do model.command(&app.model, .Pair_Device, app.now)
+				combo: Maybe(input.Key_Combo)
+				if !paged do combo = input.Key_Combo{key = .Escape}
+				if ui.icon_button(c, ui.ICON_CLOSE, "Close", combo = combo, glyph_size = 14).clicked do model.settings_close(&app.model)
+			}
 		}
-		if pane == .Devices && !paged && devices_can_pair(&app.model) && pair_button(c) do model.command(&app.model, .Pair_Device, app.now)
-		combo: Maybe(input.Key_Combo)
-		if !paged do combo = input.Key_Combo{key = .Escape}
-		if ui.icon_button(c, ui.id(c, "close"), ui.ICON_CLOSE, "Close", combo = combo, glyph_size = 14).clicked do model.settings_close(&app.model)
+		scroll := ui.id(c, "scroll", int(pane))
+		line := ui.box(c)
+		line.width, line.height = ui.fill(), ui.hairline(c)
+		line.paint.fill = ui.color_alpha(c.theme.colors.divider, clamp(ui.scroll_offset(c, scroll).y / ui.px(c, 8), 0, 1))
+		if ui.scroll_area(c, scroll, {width = ui.fill(), height = ui.fill(), pad = {20, 2, 20, 20}, gap = 20}) {
+			SETTINGS_SECTIONS[pane].view(app, c, frame)
+		}
 	}
-	scroll := ui.id(c, "scroll", int(pane))
-	line := ui.box(c)
-	line.width, line.height = ui.fill(), ui.hairline(c)
-	line.paint.fill = ui.color_alpha(c.theme.colors.divider, clamp(ui.scroll_offset(c, scroll).y / ui.px(c, 8), 0, 1))
-	ui.scroll_area(c, scroll, {width = ui.fill(), height = ui.fill(), pad = {20, 2, 20, 20}, gap = 20})
-	SETTINGS_SECTIONS[pane].view(app, c, frame)
 }
 
 devices_failing :: proc(m: ^model.Model) -> bool {
@@ -173,7 +176,7 @@ devices_failing :: proc(m: ^model.Model) -> bool {
 
 @(private = "file")
 pair_button :: proc(c: ^ui.Context) -> bool {
-	s := ui.icon_button(c, ui.id(c, "pair"), GLYPH_QR, "Pair a Device", size = ROUND_BUTTON, glyph_size = 14)
+	s := ui.icon_button(c, GLYPH_QR, "Pair a Device", size = ROUND_BUTTON, glyph_size = 14)
 	colors := &c.theme.colors
 	s.box.paint = {
 		fill         = ui.color_mix(ui.color_mix(colors.control, colors.control_hover, s.hot_t), colors.control_down, s.down_t),
@@ -189,25 +192,20 @@ server_problem :: proc(m: ^model.Model) -> string {
 	return model.is_starting(m) ? "Starting" : ""
 }
 
-@(private = "file")
-Settings_Group :: struct {
-	column, rows: ^ui.Box,
-}
-
-@(deferred_out = settings_group_end)
-settings_group :: proc(c: ^ui.Context, title: string, heading := true) -> Settings_Group {
-	group: Settings_Group
-	group.column = ui.stack_box(c, ui.id(c, title), .Column, {width = ui.fill(), gap = 8})
-	ui.box_describe(group.column, .Group, title)
-	ui.push(c, group.column)
+@(deferred_in = settings_group_end, require_results)
+settings_group :: proc(c: ^ui.Context, title: string, heading := true) -> bool {
+	column := ui.stack_box(c, ui.id(c, title), .Column, {width = ui.fill(), gap = 8})
+	ui.box_describe(column, .Group, title)
+	ui.push(c, column)
 	if heading {
-		ui.row(c, 0, {pad = ui.pad_xy(2, 0)})
-		ui.label(c, title, .Strong, .Strong)
+		if ui.row(c, {pad = ui.pad_xy(2, 0)}) {
+			ui.label(c, title, .Strong, .Strong)
+		}
 	}
-	group.rows = ui.stack_box(c, ui.id(c, "rows"), .Column, {width = ui.fill()})
-	group.rows.paint = settings_box_paint(c)
-	ui.push(c, group.rows)
-	return group
+	rows := ui.stack_box(c, ui.id(c, "rows"), .Column, {width = ui.fill()})
+	rows.paint = settings_box_paint(c)
+	ui.push(c, rows)
+	return true
 }
 
 settings_box_open :: proc(c: ^ui.Context, id: ui.Id, style: ui.Stack_Style) -> ^ui.Box {
@@ -217,9 +215,15 @@ settings_box_open :: proc(c: ^ui.Context, id: ui.Id, style: ui.Stack_Style) -> ^
 	return line
 }
 
-@(deferred_out = ui.pop)
-settings_box :: proc(c: ^ui.Context, id: ui.Id, style: ui.Stack_Style) -> ^ui.Box {
-	return settings_box_open(c, id, style)
+@(deferred_in = settings_box_end, require_results)
+settings_box :: proc(c: ^ui.Context, id: ui.Id, style: ui.Stack_Style) -> bool {
+	settings_box_open(c, id, style)
+	return true
+}
+
+@(private = "file")
+settings_box_end :: proc(c: ^ui.Context, _: ui.Id, _: ui.Stack_Style) {
+	ui.pop(ui.parent_box(c))
 }
 
 @(private = "file")
@@ -236,9 +240,9 @@ settings_group_fill :: proc(c: ^ui.Context) -> draw.Color {
 	return ui.color_alpha(c.theme.colors.text, c.theme.dark ? 0.035 : 0.02)
 }
 
-settings_group_end :: proc(group: Settings_Group) {
-	ui.pop(group.rows)
-	ui.pop(group.column)
+settings_group_end :: proc(c: ^ui.Context, _: string, _: bool) {
+	ui.pop(ui.parent_box(c))
+	ui.pop(ui.parent_box(c))
 }
 
 settings_rule :: proc(c: ^ui.Context) {
@@ -247,25 +251,30 @@ settings_rule :: proc(c: ^ui.Context) {
 
 settings_toggle :: proc(c: ^ui.Context, title: string, on: bool, disabled := false) -> (next: bool, changed: bool) {
 	settings_rule(c)
-	ui.settings_row(c, ui.id(c, title), title, disabled = disabled)
-	next = on
-	changed = ui.toggle(c, ui.id(c, "toggle"), &next)
+	if ui.settings_row(c, title, disabled = disabled) {
+		next = on
+		changed = ui.toggle(c, &next, id = "toggle")
+	}
 	return
 }
 
 problem_icon :: proc(c: ^ui.Context, tone: ui.Tone) {
-	ui.row(c, 0, {height = ui.dip(c.theme.text[.Strong].line_height)})
-	ui.icon(c, ui.ICON_WARNING, 14, tone)
+	if ui.row(c, {height = ui.dip(c.theme.text[.Strong].line_height)}) {
+		ui.icon(c, ui.ICON_WARNING, 14, tone)
+	}
 }
 
 settings_problem :: proc(c: ^ui.Context, title, detail: string) {
 	settings_rule(c)
-	note := ui.row(c, ui.id(c, title), {width = ui.fill(), gap = 10, pad = ui.pad_xy(SETTINGS_INSET, 10), align = .Start})
-	ui.box_describe(note, .Notice, title, detail)
-	problem_icon(c, .Warning)
-	ui.column(c, 0, {width = ui.fill(), gap = 2})
-	ui.label(c, title, .Strong, .Text)
-	ui.label(c, detail, .Caption, .Muted, {wrap = .Word}, ui.fill())
+	if ui.row(c, {width = ui.fill(), gap = 10, pad = ui.pad_xy(SETTINGS_INSET, 10), align = .Start}, id = title) {
+		note := ui.parent_box(c)
+		ui.box_describe(note, .Notice, title, detail)
+		problem_icon(c, .Warning)
+		if ui.column(c, {width = ui.fill(), gap = 2}) {
+			ui.label(c, title, .Strong, .Text)
+			ui.label(c, detail, .Caption, .Muted, {wrap = .Word}, ui.fill())
+		}
+	}
 }
 
 @(private = "file")

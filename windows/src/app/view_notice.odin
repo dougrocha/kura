@@ -36,32 +36,34 @@ notice_strip :: proc(app: ^App, c: ^ui.Context, back: ui.Id, width: ui.Size) -> 
 
 	colors := &c.theme.colors
 	acts := notice.action != .None
-	strip := ui.row(c, id, {width = width, height = ui.dip(NOTICE_HEIGHT), gap = 8, pad = {14, 0, acts ? 2 : 16, 0}})
-	strip.region = .Client
-	strip.opacity = opacity
-	strip.paint = {
-		fill         = colors.control,
-		stroke       = colors.control_border,
-		stroke_width = 1,
-		radii        = NOTICE_HEIGHT / 2,
+	if ui.row(c, {width = width, height = ui.dip(NOTICE_HEIGHT), gap = 8, pad = {14, 0, acts ? 2 : 16, 0}}, id = id) {
+		strip := ui.parent_box(c)
+		strip.region = .Client
+		strip.opacity = opacity
+		strip.paint = {
+			fill         = colors.control,
+			stroke       = colors.control_border,
+			stroke_width = 1,
+			radii        = NOTICE_HEIGHT / 2,
+		}
+		if live do ui.box_describe(strip, .Notice, "Notice", notice.text)
+		fraction, measured := notice.fraction.?
+		if !measured do notice_mark(c, notice.kind)
+		words := ui.id(c, "words")
+		if ui.row(c, {flags = {.Block}}, id = words) {
+			line := ui.parent_box(c)
+			text := ui.label(c, notice.text, .Body, .Text, {trim = .Ellipsis})
+			if !live do text.role = .None
+			reached, known := ui.rect_of(c, words)
+			if live && known && reached.w < text_width(c, notice.text) do ui.tooltip(c, ui.signal(c, line), notice.text)
+		}
+		if measured {
+			bar := ui.progress(c, "notice progress", fraction, notice.text, ui.dip(NOTICE_PROGRESS))
+			if !live do bar.role = .None
+		}
+		if acts && notice_button(c, notice.action_title, back, live) do model.notice_act(&app.model, notice, app.now)
+		if notice.dismissible && notice_hide(c, back, live) do model.command(&app.model, .Dismiss_Notice, app.now)
 	}
-	if live do ui.box_describe(strip, .Notice, "Notice", notice.text)
-	fraction, measured := notice.fraction.?
-	if !measured do notice_mark(c, notice.kind)
-	words := ui.id(c, "words")
-	{
-		line := ui.row(c, words, {flags = {.Block}})
-		text := ui.label(c, notice.text, .Body, .Text, {trim = .Ellipsis})
-		if !live do text.role = .None
-		reached, known := ui.rect_of(c, words)
-		if live && known && reached.w < text_width(c, notice.text) do ui.tooltip(c, ui.signal(c, line), notice.text)
-	}
-	if measured {
-		bar := ui.progress(c, ui.id(c, "notice progress"), fraction, notice.text, ui.dip(NOTICE_PROGRESS))
-		if !live do bar.role = .None
-	}
-	if acts && notice_button(c, notice.action_title, back, live) do model.notice_act(&app.model, notice, app.now)
-	if notice.dismissible && notice_hide(c, back, live) do model.command(&app.model, .Dismiss_Notice, app.now)
 	return true
 }
 
@@ -97,24 +99,27 @@ notice_mark :: proc(c: ^ui.Context, kind: model.Notice_Kind) {
 notice_button :: proc(c: ^ui.Context, title: string, back: ui.Id, live: bool) -> (clicked: bool) {
 	colors := &c.theme.colors
 	flags := live ? ui.Flags{.Clickable, .Focusable, .Keep_Focus} : {}
-	button := ui.row(c, ui.id(c, "notice action"), {flags = flags, height = ui.dip(NOTICE_HEIGHT - 4), pad = ui.pad_xy(10, 0)})
-	s := ui.signal(c, button)
-	button.ring = .Outside
-	button.paint = {
-		fill  = ui.color_mix(ui.color_mix(ui.color_alpha(colors.text, 0.08), ui.color_alpha(colors.text, 0.14), s.hot_t), colors.down, s.down_t),
-		radii = NOTICE_HEIGHT / 2 - 2,
+	if ui.row(c, {flags = flags, height = ui.dip(NOTICE_HEIGHT - 4), pad = ui.pad_xy(10, 0)}, id = "notice action") {
+		button := ui.parent_box(c)
+		s := ui.signal(c, button)
+		button.ring = .Outside
+		button.paint = {
+			fill  = ui.color_mix(ui.color_mix(ui.color_alpha(colors.text, 0.08), ui.color_alpha(colors.text, 0.14), s.hot_t), colors.down, s.down_t),
+			radii = NOTICE_HEIGHT / 2 - 2,
+		}
+		ui.label(c, title).role = .None
+		if !live do return false
+		ui.box_describe(button, .Button, title)
+		if s.clicked && c.focus == button.id do ui.focus(c, back)
+		clicked = s.clicked
 	}
-	ui.label(c, title).role = .None
-	if !live do return false
-	ui.box_describe(button, .Button, title)
-	if s.clicked && c.focus == button.id do ui.focus(c, back)
-	return s.clicked
+	return
 }
 
 @(private = "file")
 notice_hide :: proc(c: ^ui.Context, back: ui.Id, live: bool) -> (clicked: bool) {
 	id := ui.id(c, "hide notice")
-	s := ui.icon_button(c, id, ui.ICON_CLOSE, live ? "Hide" : "", size = NOTICE_HIDE, dim = true)
+	s := ui.icon_button(c, ui.ICON_CLOSE, live ? "Hide" : "", size = NOTICE_HIDE, dim = true, id = id)
 	s.box.paint.radii = NOTICE_HIDE / 2
 	s.box.flags += {.Keep_Focus}
 	if !live {
@@ -130,22 +135,26 @@ search_fallback :: proc(app: ^App, c: ^ui.Context) {
 	problem := app.model.library.search.error
 	if problem == "" do return
 	colors := &c.theme.colors
-	line := ui.row(c, ui.id(c, "search fallback"), {flags = {.Block}, width = ui.fill(), gap = 8, pad = {12, 0, 6, 6}})
-	ui.box_describe(line, .Notice, SEARCH_FALLBACK, problem)
-	ui.label(c, SEARCH_FALLBACK, .Caption, .Muted, {trim = .Ellipsis}, ui.fill()).role = .None
+	if ui.row(c, {flags = {.Block}, width = ui.fill(), gap = 8, pad = {12, 0, 6, 6}}, id = "search fallback") {
+		line := ui.parent_box(c)
+		ui.box_describe(line, .Notice, SEARCH_FALLBACK, problem)
+		ui.label(c, SEARCH_FALLBACK, .Caption, .Muted, {trim = .Ellipsis}, ui.fill()).role = .None
 
-	retry := ui.row(c, ui.id(c, "retry search"), {flags = {.Clickable, .Focusable, .Keep_Focus}, height = ui.dip(20), pad = ui.pad_xy(8, 0)})
-	s := ui.signal(c, retry)
-	retry.ring = .Inside
-	retry.paint = {
-		fill  = ui.color_mix(ui.color_alpha(colors.hover, s.hot_t), colors.down, s.down_t),
-		radii = 5,
+		if ui.row(c, {flags = {.Clickable, .Focusable, .Keep_Focus}, height = ui.dip(20), pad = ui.pad_xy(8, 0)}, id = "retry search") {
+			retry := ui.parent_box(c)
+			s := ui.signal(c, retry)
+			retry.ring = .Inside
+			retry.paint = {
+				fill  = ui.color_mix(ui.color_alpha(colors.hover, s.hot_t), colors.down, s.down_t),
+				radii = 5,
+			}
+			ui.box_describe(retry, .Button, "Retry")
+			ui.label(c, "Retry", .Caption, .Accent).role = .None
+			if s.clicked {
+				if c.focus == retry.id do ui.focus(c, LIBRARY_SEARCH)
+				model.retry_search(&app.model, app.now)
+			}
+			ui.tooltip(c, ui.signal(c, line), problem)
+		}
 	}
-	ui.box_describe(retry, .Button, "Retry")
-	ui.label(c, "Retry", .Caption, .Accent).role = .None
-	if s.clicked {
-		if c.focus == retry.id do ui.focus(c, LIBRARY_SEARCH)
-		model.retry_search(&app.model, app.now)
-	}
-	ui.tooltip(c, ui.signal(c, line), problem)
 }

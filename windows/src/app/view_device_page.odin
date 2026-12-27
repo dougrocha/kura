@@ -57,47 +57,52 @@ device_text_keep :: proc(kept: ^string, wanted: string) {
 
 device_page :: proc(app: ^App, c: ^ui.Context, row: model.Device_Row) {
 	m, s := &app.model, &app.device_sheets
-	page := ui.column(c, ui.id(c, row.fingerprint), {width = ui.fill(), gap = DEVICE_GAP})
-	page.opacity = ui.anim(c, page.id, 1, ui.ANIM_NORMAL, from = f32(0))
-	ui.box_describe(page, .Group, "Device")
+	if ui.column(c, {width = ui.fill(), gap = DEVICE_GAP}, id = row.fingerprint) {
+		page := ui.parent_box(c)
+		page.opacity = ui.anim(c, page.id, 1, ui.ANIM_NORMAL, from = f32(0))
+		ui.box_describe(page, .Group, "Device")
 
-	icon := model.device_icon_chosen(m, row.fingerprint)
-	entry, next, chosen := name_box(c, NAME, &s.name, icon, model.device_icon_for_name(row.name), row.name)
-	if entry.changed || chosen {
-		name := strings.trim_space(text.edit_text(&s.name))
-		if name == row.name do name = ""
-		model.devices_set_label(m, row.fingerprint, name, next)
-		m.revision += 1
+		icon := model.device_icon_chosen(m, row.fingerprint)
+		entry, next, chosen := name_box(c, NAME, &s.name, icon, model.device_icon_for_name(row.name), row.name)
+		if entry.changed || chosen {
+			name := strings.trim_space(text.edit_text(&s.name))
+			if name == row.name do name = ""
+			model.devices_set_label(m, row.fingerprint, name, next)
+			m.revision += 1
+		}
+		if address := model.device_address(row); address != "" {
+			if field_box(c, "Address") {
+				line := ui.parent_box(c)
+				line.flags += {.Block}
+				words := ui.label(c, address, tone = .Muted, options = {wrap = .Anywhere}, width = ui.fill())
+				ui.box_describe(words, .Text, "Address", address)
+				copy_on_hover(app, c, line.id, address)
+			}
+		}
+		status_box(app, c, model.device_state(row))
+		if ui.row(c, {width = ui.fill(), justify = .End, pad = {0, 4, 0, 0}}) {
+			if ui.button(c, REMOVE_TITLE, .Secondary_Destructive, id = "remove").clicked do device_remove_ask(app, c, row.fingerprint)
+			if entry.cancelled || ui.shortcut(c, {key = .Escape}) do device_page_leave(app, c)
+		}
 	}
-	if address := model.device_address(row); address != "" {
-		line := field_box(c, "Address")
-		line.flags += {.Block}
-		words := ui.label(c, address, tone = .Muted, options = {wrap = .Anywhere}, width = ui.fill())
-		ui.box_describe(words, .Text, "Address", address)
-		copy_on_hover(app, c, line.id, address)
-	}
-	status_box(app, c, model.device_state(row))
-	ui.row(c, 0, {width = ui.fill(), justify = .End, pad = {0, 4, 0, 0}})
-	if ui.button(c, ui.id(c, "remove"), REMOVE_TITLE, .Secondary_Destructive).clicked do device_remove_ask(app, c, row.fingerprint)
-	if entry.cancelled || ui.shortcut(c, {key = .Escape}) do device_page_leave(app, c)
 }
 
 @(private = "file")
 status_box :: proc(app: ^App, c: ^ui.Context, state: model.Device_State) {
-	field_box(c, "Status")
-	{
-		ui.column(c, 0, {width = ui.fill(), gap = 2})
-		words := device_status(app, state)
-		tone := model.device_state_tone(state) == .Red ? ui.Tone.Danger : .Muted
-		ui.box_describe(ui.label(c, words, tone = tone, options = {wrap = .Word}, width = ui.fill()), .Text, "Status", words)
-		if advice := model.device_state_advice(state); advice != "" do ui.label(c, advice, .Caption, .Muted, {wrap = .Word}, ui.fill())
+	if field_box(c, "Status") {
+		if ui.column(c, {width = ui.fill(), gap = 2}) {
+			words := device_status(app, state)
+			tone := model.device_state_tone(state) == .Red ? ui.Tone.Danger : .Muted
+			ui.box_describe(ui.label(c, words, tone = tone, options = {wrap = .Word}, width = ui.fill()), .Text, "Status", words)
+			if advice := model.device_state_advice(state); advice != "" do ui.label(c, advice, .Caption, .Muted, {wrap = .Word}, ui.fill())
+		}
+		if !model.device_state_can_try_again(state) do return
+		if ui.button(c, "Try Again", busy = app.model.devices.syncing).clicked do device_try_again(app)
 	}
-	if !model.device_state_can_try_again(state) do return
-	if ui.button(c, ui.id(c, "again"), "Try Again", busy = app.model.devices.syncing).clicked do device_try_again(app)
 }
 
-@(deferred_out = ui.pop)
-field_box :: proc(c: ^ui.Context, title: string, field := ui.Id(0)) -> ^ui.Box {
+@(deferred_in = field_box_end, require_results)
+field_box :: proc(c: ^ui.Context, title: string, field := ui.Id(0)) -> bool {
 	style := ui.Stack_Style {
 		width  = ui.fill(),
 		height = ui.fit(min = FIELD_HEIGHT),
@@ -112,7 +117,12 @@ field_box :: proc(c: ^ui.Context, title: string, field := ui.Id(0)) -> ^ui.Box {
 		line.paint.stroke = ui.color_mix(line.paint.stroke, c.theme.colors.focus_ring, lit)
 	}
 	ui.label(c, title, width = ui.dip(FIELD_LABEL)).role = .None
-	return line
+	return true
+}
+
+@(private = "file")
+field_box_end :: proc(c: ^ui.Context, _: string, _: ui.Id) {
+	ui.pop(ui.parent_box(c))
 }
 
 name_box :: proc(
@@ -128,9 +138,10 @@ name_box :: proc(
 	next: Maybe(model.Device_Icon),
 	chosen: bool,
 ) {
-	field_box(c, "Name", field)
-	entry = ui.text_field(c, field, edit, {name = "Name", placeholder = placeholder, look = .Bare, disabled = disabled})
-	next, chosen = icon_menu(c, ui.id_child(field, "icon"), icon, automatic, disabled)
+	if field_box(c, "Name", field) {
+		entry = ui.text_field(c, edit, {name = "Name", placeholder = placeholder, look = .Bare, disabled = disabled}, id = field)
+		next, chosen = icon_menu(c, ui.id_child(field, "icon"), icon, automatic, disabled)
+	}
 	return
 }
 
@@ -150,12 +161,8 @@ icon_menu :: proc(
 	if !picked do shown = automatic
 	menu := ui.combo_menu(id)
 	open := ui.overlay_is_open(c, menu)
-	{
-		button := ui.row(
-			c,
-			id,
-			{flags = {.Clickable, .Focusable}, height = ui.dip(c.theme.metrics.control_height), gap = 6, pad = ui.pad_xy(8, 0)},
-		)
+	if ui.row(c, {flags = {.Clickable, .Focusable}, height = ui.dip(c.theme.metrics.control_height), gap = 6, pad = ui.pad_xy(8, 0)}, id = id) {
+		button := ui.parent_box(c)
 		button.disabled ||= disabled
 		button.ring = .Inside
 		s := ui.signal(c, button)
@@ -172,12 +179,12 @@ icon_menu :: proc(
 		ui.icon(c, ui.ICON_CHEVRON_DOWN, 8, .Muted)
 		ui.tooltip(c, s, open ? "" : "Icon")
 	}
-	if !ui.menu_begin(c, menu, "Icon") do return
-	defer ui.menu_end(c)
-	if ui.menu_item(c, "Automatic", {checked = !picked}) do next, chosen = nil, true
-	ui.menu_separator(c)
-	for title, choice in model.DEVICE_ICON_TITLES {
-		if ui.menu_item(c, title, {checked = picked && shown == choice, glyph = DEVICE_GLYPHS[choice]}) do next, chosen = choice, true
+	if ui.menu(c, menu, "Icon") {
+		if ui.menu_item(c, "Automatic", {checked = !picked}) do next, chosen = nil, true
+		ui.menu_separator(c)
+		for title, choice in model.DEVICE_ICON_TITLES {
+			if ui.menu_item(c, title, {checked = picked && shown == choice, glyph = DEVICE_GLYPHS[choice]}) do next, chosen = choice, true
+		}
 	}
 	return
 }

@@ -28,13 +28,15 @@ drop_overlay :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 		radii        = metrics.pane_radius,
 	}
 	ui.box_describe(area, .Group, DROP_LABEL)
-	card := ui.row(c, 0, {gap = 8, align = .Center, pad = ui.pad_xy(14, 8)})
-	card.paint = {
-		fill         = colors.popup,
-		stroke       = colors.popup_border,
-		stroke_width = 1,
-		radii        = 8,
+	if ui.row(c, {gap = 8, align = .Center, pad = ui.pad_xy(14, 8)}) {
+		card := ui.parent_box(c)
+		card.paint = {
+			fill         = colors.popup,
+			stroke       = colors.popup_border,
+			stroke_width = 1,
+			radii        = 8,
+		}
+		ui.icon(c, ui.ICON_ADD, 14, .Accent)
+		ui.label(c, DROP_LABEL, .Strong)
 	}
-	ui.icon(c, ui.ICON_ADD, 14, .Accent)
-	ui.label(c, DROP_LABEL, .Strong)
 }
