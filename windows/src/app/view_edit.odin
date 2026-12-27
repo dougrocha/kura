@@ -400,23 +400,25 @@ tag_list :: proc(app: ^App, c: ^ui.Context, field: ui.Id, matches: []string) -> 
 	style.width = ui.dip(MATCHES_WIDTH)
 	style.pad = ui.pad_all(c.theme.metrics.popup_pad)
 	style.paint = ui.popup_paint(c)
-	ui.box_describe(ui.float(c, ui.id_child(field, "matches"), style), .Menu, "Tags")
 	colors := &c.theme.colors
-	for match, i in matches {
-		if ui.row(c, {flags = {.Clickable, .Keep_Focus}, width = ui.fill(), height = ui.dip(c.theme.metrics.row_height), gap = 10, pad = ui.pad_xy(10, 0)}, id = match) {
-			row := ui.parent_box(c)
-			s := ui.signal(c, row)
-			if s.hovered && c.mouse_moved && tag.lit != i {
-				tag.lit = i
-				c.rebuild = true
+	if ui.float(c, ui.id_child(field, "matches"), style) {
+		ui.box_describe(ui.parent_box(c), .Menu, "Tags")
+		for match, i in matches {
+			if ui.row(c, {flags = {.Clickable, .Keep_Focus}, width = ui.fill(), height = ui.dip(c.theme.metrics.row_height), gap = 10, pad = ui.pad_xy(10, 0)}, id = match) {
+				row := ui.parent_box(c)
+				s := ui.signal(c, row)
+				if s.hovered && c.mouse_moved && tag.lit != i {
+					tag.lit = i
+					c.rebuild = true
+				}
+				lit := tag.lit == i
+				row.paint.radii = c.theme.metrics.row_radius
+				if lit do row.paint.fill = ui.color_mix(colors.accent, colors.accent_down, s.down_t)
+				ui.box_describe(row, .Menu_Item, match, "", lit ? {.Selected} : {})
+				ui.icon(c, ui.ICON_TAG, 12, lit ? .On_Accent : .Muted)
+				ui.label(c, match, .Body, lit ? .On_Accent : .Text, {trim = .Ellipsis}, ui.fill()).role = .None
+				if s.clicked do picked = match
 			}
-			lit := tag.lit == i
-			row.paint.radii = c.theme.metrics.row_radius
-			if lit do row.paint.fill = ui.color_mix(colors.accent, colors.accent_down, s.down_t)
-			ui.box_describe(row, .Menu_Item, match, "", lit ? {.Selected} : {})
-			ui.icon(c, ui.ICON_TAG, 12, lit ? .On_Accent : .Muted)
-			ui.label(c, match, .Body, lit ? .On_Accent : .Text, {trim = .Ellipsis}, ui.fill()).role = .None
-			if s.clicked do picked = match
 		}
 	}
 	return

@@ -106,8 +106,7 @@ pairing_stage :: proc(app: ^App, c: ^ui.Context, shown: Maybe(qr.Code)) {
 	code, showing := shown.?
 	if showing do style.flags = {.Focusable, .Context_Menu}
 	plate := ui.stack_box(c, id, .Column, style)
-	{
-		ui.within(c, plate)
+	if ui.within(c, plate) {
 		if showing {
 			plate.paint = {
 				fill  = c.theme.dark ? draw.WHITE : c.theme.colors.popup,

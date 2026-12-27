@@ -20,23 +20,25 @@ drop_overlay :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 	style.width = ui.dip(ui.to_dip(c, frame.size.x) - 2 * gap)
 	style.height = ui.dip(ui.to_dip(c, frame.size.y) - top - gap)
 	style.align, style.justify = .Center, .Center
-	area := ui.float(c, DROP_OVERLAY, style)
-	area.paint = {
-		fill         = ui.color_alpha(colors.accent, 0.08),
-		stroke       = colors.accent,
-		stroke_width = 2,
-		radii        = metrics.pane_radius,
-	}
-	ui.box_describe(area, .Group, DROP_LABEL)
-	if ui.row(c, {gap = 8, align = .Center, pad = ui.pad_xy(14, 8)}) {
-		card := ui.parent_box(c)
-		card.paint = {
-			fill         = colors.popup,
-			stroke       = colors.popup_border,
-			stroke_width = 1,
-			radii        = 8,
+	if ui.float(c, DROP_OVERLAY, style) {
+		area := ui.parent_box(c)
+		area.paint = {
+			fill         = ui.color_alpha(colors.accent, 0.08),
+			stroke       = colors.accent,
+			stroke_width = 2,
+			radii        = metrics.pane_radius,
 		}
-		ui.icon(c, ui.ICON_ADD, 14, .Accent)
-		ui.label(c, DROP_LABEL, .Strong)
+		ui.box_describe(area, .Group, DROP_LABEL)
+		if ui.row(c, {gap = 8, align = .Center, pad = ui.pad_xy(14, 8)}) {
+			card := ui.parent_box(c)
+			card.paint = {
+				fill         = colors.popup,
+				stroke       = colors.popup_border,
+				stroke_width = 1,
+				radii        = 8,
+			}
+			ui.icon(c, ui.ICON_ADD, 14, .Accent)
+			ui.label(c, DROP_LABEL, .Strong)
+		}
 	}
 }

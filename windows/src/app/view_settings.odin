@@ -119,13 +119,15 @@ settings_sidebar :: proc(app: ^App, c: ^ui.Context) {
 section_row :: proc(app: ^App, c: ^ui.Context, list: ^ui.List, pane: model.Settings_Pane) {
 	section := SETTINGS_SECTIONS[pane]
 	note := section_note(&app.model, pane)
-	item := ui.list_row(list, int(pane))
-	ui.box_describe(item.box, .List_Row, section.title, note, item.selected ? {.Selected} : {})
-	item.box.pad = ui.pad_xy(10, 0)
-	item.box.gap = 10
-	plain(c, section.title, .Body, item.ink, ui.fill())
-	if note != "" do plain(c, note, .Caption, item.soft)
-	if item.clicked && item.selected do device_page_close(app)
+	if ui.list_row(list, int(pane)) {
+		item := list.item
+		ui.box_describe(item.box, .List_Row, section.title, note, item.selected ? {.Selected} : {})
+		item.box.pad = ui.pad_xy(10, 0)
+		item.box.gap = 10
+		plain(c, section.title, .Body, item.ink, ui.fill())
+		if note != "" do plain(c, note, .Caption, item.soft)
+		if item.clicked && item.selected do device_page_close(app)
+	}
 }
 
 @(private = "file")

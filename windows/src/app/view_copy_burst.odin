@@ -40,10 +40,11 @@ copy_burst :: proc(app: ^App, c: ^ui.Context, over: ^ui.Box, key: model.Image_Ke
 
 	burst := ui.frame_new(c, Burst)
 	burst^ = {f32(progress), still, c.theme.colors.text, ui.px(c, radius)}
-	ui.within(c, over)
-	b := ui.box(c, 0, {.Floating})
-	b.width, b.height = ui.fill(), ui.fill()
-	b.draw, b.draw_data = burst_draw, burst
+	if ui.within(c, over) {
+		b := ui.box(c, 0, {.Floating})
+		b.width, b.height = ui.fill(), ui.fill()
+		b.draw, b.draw_data = burst_draw, burst
+	}
 }
 
 @(private = "file")

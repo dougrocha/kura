@@ -168,22 +168,24 @@ row_prefetch :: proc(app: ^App, c: ^ui.Context, row: int) {
 image_row :: proc(app: ^App, c: ^ui.Context, list: ^ui.List, row: int) {
 	image := model.visible_image(&app.model, row)
 	note := row_note(&app.model, image)
-	item := ui.list_row(list, row)
-	item.box.gap = 10
-	item.box.pad = {ROW_PAD, 0, 10, 0}
-	ui.box_describe(item.box, .List_Row, image.name, row_words(app, image, note), item.selected ? {.Selected} : {})
-	drag_watch(app, item, image.key, row_thumb(c, item.rect), .Its_Box)
-	thumb := thumbnail(app, c, image, THUMB_SIDE, THUMB_RADIUS)
-	(^Thumb)(thumb.draw_data).moving = row_plays(app, c, thumb, image, item.hovered && !item.dragging)
-	copy_burst(app, c, thumb, image.key, THUMB_RADIUS)
-	if ui.column(c, {width = ui.fill(), gap = 1}) {
-		name := ui.box(c)
-		name.width = ui.fill()
-		ui.box_text(c, name, image.name, c.theme.text[.Body], item.selected ? c.theme.colors.text_strong : item.ink, {trim = .Ellipsis})
-		if note.str == "" do return
-		line := ui.box(c)
-		line.width = ui.fill()
-		ui.box_text(c, line, note.str, c.theme.text[.Caption], item.soft, {trim = .Ellipsis, spans = note.spans, colors = {item.soft, c.theme.colors.text_strong}})
+	if ui.list_row(list, row) {
+		item := list.item
+		item.box.gap = 10
+		item.box.pad = {ROW_PAD, 0, 10, 0}
+		ui.box_describe(item.box, .List_Row, image.name, row_words(app, image, note), item.selected ? {.Selected} : {})
+		drag_watch(app, item, image.key, row_thumb(c, item.rect), .Its_Box)
+		thumb := thumbnail(app, c, image, THUMB_SIDE, THUMB_RADIUS)
+		(^Thumb)(thumb.draw_data).moving = row_plays(app, c, thumb, image, item.hovered && !item.dragging)
+		copy_burst(app, c, thumb, image.key, THUMB_RADIUS)
+		if ui.column(c, {width = ui.fill(), gap = 1}) {
+			name := ui.box(c)
+			name.width = ui.fill()
+			ui.box_text(c, name, image.name, c.theme.text[.Body], item.selected ? c.theme.colors.text_strong : item.ink, {trim = .Ellipsis})
+			if note.str == "" do return
+			line := ui.box(c)
+			line.width = ui.fill()
+			ui.box_text(c, line, note.str, c.theme.text[.Caption], item.soft, {trim = .Ellipsis, spans = note.spans, colors = {item.soft, c.theme.colors.text_strong}})
+		}
 	}
 }
 

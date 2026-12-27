@@ -262,50 +262,54 @@ edge :: proc(c: ^ui.Context, side: f32, height: ui.Size, color: draw.Color, opac
 tile :: proc(app: ^App, c: ^ui.Context, grid: ^ui.List, index: int, key: model.Image_Key, frame: View_In) -> (clicked: bool) {
 	image := model.image_for(&app.model, key) or_return
 	colors := &c.theme.colors
-	item := ui.grid_cell(grid, index)
-	side := grid.cell.x
+	if ui.grid_cell(grid, index) {
+		item := grid.item
+		side := grid.cell.x
 
-	face := ui.frame_new(c, Tile)
-	face.still = media.still(&app.media, image, media.thumb_variant(side))
-	face.hover, face.down = item.hot_t, item.down_t
-	face.current = item.selected
-	if image.animatable && frame.active && !app.platform.look.reduce_motion {
-		loop := media.Loop {
-			side   = int(side),
-			budget = media.CELL_BUDGET,
-			cover  = true,
+		face := ui.frame_new(c, Tile)
+		face.still = media.still(&app.media, image, media.thumb_variant(side))
+		face.hover, face.down = item.hot_t, item.down_t
+		face.current = item.selected
+		if image.animatable && frame.active && !app.platform.look.reduce_motion {
+			loop := media.Loop {
+				side   = int(side),
+				budget = media.CELL_BUDGET,
+				cover  = true,
+			}
+			face.loop = media.playback(&app.media, image, loop, app.quick_pick.opened_at)
 		}
-		face.loop = media.playback(&app.media, image, loop, app.quick_pick.opened_at)
-	}
-	_, animated := media.loop_duration(&app.media, key)
-	animated ||= image.mime == "image/gif"
-	ui.box_describe(item.box, .Grid_Cell, image.name, animated ? "GIF" : "", {.Selected} if item.selected else {})
+		_, animated := media.loop_duration(&app.media, key)
+		animated ||= image.mime == "image/gif"
+		ui.box_describe(item.box, .Grid_Cell, image.name, animated ? "GIF" : "", {.Selected} if item.selected else {})
 
-	{
-		picture := ui.box(c)
-		picture.width, picture.height = ui.fill(), ui.dip(ui.to_dip(c, side))
-		picture.draw_data = face
-		picture.draw = tile_draw
-		if face.still.state == .Missing || face.still.state == .Failed {
-			style := c.theme.text[.Icon]
-			style.size, style.line_height = 24, 24
-			ui.box_text(c, picture, ui.ICON_PICTURE, style, colors.text_faint, {align = .Center})
+		{
+			picture := ui.box(c)
+			picture.width, picture.height = ui.fill(), ui.dip(ui.to_dip(c, side))
+			picture.draw_data = face
+			picture.draw = tile_draw
+			if face.still.state == .Missing || face.still.state == .Failed {
+				style := c.theme.text[.Icon]
+				style.size, style.line_height = 24, 24
+				ui.box_text(c, picture, ui.ICON_PICTURE, style, colors.text_faint, {align = .Center})
+			}
+			if ui.within(c, picture) {
+				if animated do gif_badge(c, TILE_BADGE)
+			}
 		}
-		ui.within(c, picture)
-		if animated do gif_badge(c, TILE_BADGE)
+		name := ui.box(c)
+		name.width, name.height = ui.fill(), ui.dip(NAME_HEIGHT)
+		name.flags += {.Floating}
+		name.place = {
+			at    = {0, 1},
+			pivot = {0, 1},
+		}
+		style := c.theme.text[.Caption]
+		style.weight = 500
+		ink := item.selected ? colors.accent_text : ui.color_mix(colors.text_muted, colors.text, item.hot_t)
+		ui.box_text(c, name, image.name, style, ink, {align = .Center, trim = .Ellipsis})
+		clicked = item.clicked
 	}
-	name := ui.box(c)
-	name.width, name.height = ui.fill(), ui.dip(NAME_HEIGHT)
-	name.flags += {.Floating}
-	name.place = {
-		at    = {0, 1},
-		pivot = {0, 1},
-	}
-	style := c.theme.text[.Caption]
-	style.weight = 500
-	ink := item.selected ? colors.accent_text : ui.color_mix(colors.text_muted, colors.text, item.hot_t)
-	ui.box_text(c, name, image.name, style, ink, {align = .Center, trim = .Ellipsis})
-	return item.clicked
+	return
 }
 
 @(private = "file")

@@ -262,8 +262,6 @@ picture :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, room: [2]f32) {
 	case .Ready, .Loading:
 	case .Missing, .Failed, .No_Room, .Not_Animated:
 		if ui.column(c, {width = ui.dip(ui.to_dip(c, room.x)), height = ui.dip(ui.to_dip(c, room.y))}) {
-			slot := ui.parent_box(c)
-			ui.within(c, slot)
 			empty_state(c, ui.ICON_WARNING, "Can't Load Preview")
 			return
 		}
@@ -294,8 +292,9 @@ picture :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, room: [2]f32) {
 		ui.wake(c, due)
 		return
 	}
-	ui.within(c, b)
-	ui.spinner(c, 20)
+	if ui.within(c, b) {
+		ui.spinner(c, 20)
+	}
 }
 
 @(private = "file")
@@ -411,19 +410,20 @@ pill_cell :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, cell: ^Pill_Ce
 		b.width = ui.dip(ui.to_dip(c, math.round(cell.width * cell.presence)))
 		b.opacity = cell.presence
 	}
-	ui.within(c, b)
-	pill: ^ui.Box
-	switch cell.part {
-	case .Copy:
-		pill = copy_pill(app, c, image)
-	case .Tag:
-		pill = tag_pill(app, c, image, cell.tag)
-	case .Add_Tag:
-		pill = add_tag_pill(app, c, image)
-	case .Text:
-		pill = text_pill(app, c, image)
+	if ui.within(c, b) {
+		pill: ^ui.Box
+		switch cell.part {
+		case .Copy:
+			pill = copy_pill(app, c, image)
+		case .Tag:
+			pill = tag_pill(app, c, image, cell.tag)
+		case .Add_Tag:
+			pill = add_tag_pill(app, c, image)
+		case .Text:
+			pill = text_pill(app, c, image)
+		}
+		if !whole do pill.width = ui.dip(ui.to_dip(c, cell.width - ui.px(c, PILL_GAP)))
 	}
-	if !whole do pill.width = ui.dip(ui.to_dip(c, cell.width - ui.px(c, PILL_GAP)))
 }
 
 @(private = "file")

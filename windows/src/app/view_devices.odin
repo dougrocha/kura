@@ -122,19 +122,20 @@ device_line_words :: proc(c: ^ui.Context, title, detail: string) {
 @(private = "file")
 device_icon_dotted :: proc(c: ^ui.Context, glyph: string, tone: model.Device_Tone, behind: draw.Color) {
 	if ui.row(c, {width = ui.dip(DEVICE_ICON_SIDE), justify = .Center}) {
-		ui.within(c, ui.icon(c, glyph, 20))
-		side := f32(DOT_SIDE + 2 * DOT_RING)
-		dot := ui.box(c, 0, {.Floating})
-		dot.width, dot.height = ui.dip(side), ui.dip(side)
-		dot.place = {
-			at    = {1, 1},
-			pivot = {0.5, 0.5},
-		}
-		dot.paint = {
-			fill         = DOT_COLORS[tone],
-			stroke       = ui.color_over(ui.color_over(c.theme.colors.popup, settings_group_fill(c)), behind),
-			stroke_width = DOT_RING,
-			radii        = side / 2,
+		if ui.within(c, ui.icon(c, glyph, 20)) {
+			side := f32(DOT_SIDE + 2 * DOT_RING)
+			dot := ui.box(c, 0, {.Floating})
+			dot.width, dot.height = ui.dip(side), ui.dip(side)
+			dot.place = {
+				at    = {1, 1},
+				pivot = {0.5, 0.5},
+			}
+			dot.paint = {
+				fill         = DOT_COLORS[tone],
+				stroke       = ui.color_over(ui.color_over(c.theme.colors.popup, settings_group_fill(c)), behind),
+				stroke_width = DOT_RING,
+				radii        = side / 2,
+			}
 		}
 	}
 }

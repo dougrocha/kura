@@ -101,9 +101,10 @@ detail_plays :: proc(app: ^App, c: ^ui.Context, b: ^ui.Box, image: ^model.Image)
 	if !badge do return
 
 	b.value = !moves ? "GIF" : p.showing ? "GIF, playing" : "GIF, paused"
-	ui.within(c, b)
-	gif_badge(c, DETAIL_BADGE)
-	flash(c, p)
+	if ui.within(c, b) {
+		gif_badge(c, DETAIL_BADGE)
+		flash(c, p)
+	}
 	return
 }
 
@@ -122,8 +123,9 @@ row_plays :: proc(app: ^App, c: ^ui.Context, thumb: ^ui.Box, image: ^model.Image
 		moving = play(app, c, p, image, row_loop(ui.px(c, THUMB_SIDE)), wanted)
 	}
 	if !has_gif_badge(app, image) do return
-	ui.within(c, thumb)
-	gif_badge(c, ROW_BADGE, 1 - moving.opacity)
+	if ui.within(c, thumb) {
+		gif_badge(c, ROW_BADGE, 1 - moving.opacity)
+	}
 	return
 }
 
