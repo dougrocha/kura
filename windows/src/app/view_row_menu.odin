@@ -19,9 +19,9 @@ row_menu :: proc(app: ^App, c: ^ui.Context) {
 		ui.overlay_close(c, ROW_MENU)
 		return
 	}
-	if !ui.menu_begin(c, ROW_MENU, "Image") do return
-	defer ui.menu_end(c)
-	image_menu_items(app, c, &app.model.library.images[position])
+	if ui.menu(c, ROW_MENU, "Image") {
+		image_menu_items(app, c, &app.model.library.images[position])
+	}
 }
 
 image_menu_items :: proc(app: ^App, c: ^ui.Context, image: ^model.Image) {

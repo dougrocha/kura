@@ -73,8 +73,7 @@ rig_frame :: proc(r: ^Rig, events: ..input.Event) {
 		theme         = &r.theme,
 	}
 	ui.begin(&r.c, frame, &r.list)
-	{
-		ui.column(&r.c, ui.id(&r.c, "test"), {width = ui.fill(), height = ui.fill()})
+	if ui.column(&r.c, {width = ui.fill(), height = ui.fill()}, id = "test") {
 		r.view(r.state, &r.c, {events = events, now = r.state.now})
 	}
 	r.tree = ui.end(&r.c).tree

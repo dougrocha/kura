@@ -27,8 +27,6 @@ WINDOW_MIN_SIZE :: [2]i32{760, 480}
 
 GPU_VARIABLE :: "KURA_GPU"
 
-MAX_IMAGES :: draw.DEFAULT_MAX_TEXTURES + 64
-
 EXIT_NO_WINDOW :: 1
 
 EXIT_USAGE :: 2
@@ -118,9 +116,8 @@ gpu_open :: proc(app: ^App) -> (problem: string) {
 	}
 	if !backend.instance_init(&app.gpu, instance) do return NO_VULKAN
 	device := backend.DeviceDesc {
-		profile    = .UI,
-		prefer     = os.get_env(GPU_VARIABLE, context.temp_allocator) == "discrete" ? .High_Performance : .Low_Power,
-		max_images = MAX_IMAGES,
+		profile = .UI,
+		prefer  = os.get_env(GPU_VARIABLE, context.temp_allocator) == "discrete" ? .High_Performance : .Low_Power,
 	}
 	if !backend.device_init(&app.gpu, device) do return NO_VULKAN
 

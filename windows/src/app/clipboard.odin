@@ -10,13 +10,13 @@ clipboard_read :: proc(data: rawptr, allocator := context.temp_allocator) -> str
 	return text
 }
 
-clipboard_write :: proc(data: rawptr, text: string) {
+clipboard_write :: proc(data: rawptr, text: string) -> bool {
 	app := (^App)(data)
 	if app.background {
 		clipboard_fake(app, text)
-		return
+		return true
 	}
-	platform.clipboard_set_text(&app.platform, text)
+	return platform.clipboard_set_text(&app.platform, text)
 }
 
 clipboard_fake :: proc(app: ^App, text: string) {

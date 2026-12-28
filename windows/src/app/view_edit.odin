@@ -325,7 +325,7 @@ add_tag_width :: proc(app: ^App, c: ^ui.Context) -> f32 {
 
 add_tag_pill :: proc(app: ^App, c: ^ui.Context, image: ^model.Image) -> ^ui.Box {
 	if app.edits.tag.open do return tag_field(app, c, image)
-	pill := ui.pill(c, ui.id(c, "add tag"), "Add Tag", ui.ICON_ADD)
+	pill := ui.pill(c, "Add Tag", ui.ICON_ADD, id = "add tag")
 	pill.box.width = ui.dip(ui.to_dip(c, add_tag_width(app, c)))
 	ui.tooltip(c, pill, "Add a tag", command_keys(app, .Add_Tag))
 	if pill.clicked do tag_start(app, c, pill.focus_visible ? pill.box.id : LIBRARY_LIST)
@@ -348,7 +348,7 @@ tag_field :: proc(app: ^App, c: ^ui.Context, image: ^model.Image) -> ^ui.Box {
 		radius      = c.theme.metrics.control_height / 2,
 		invalid     = tag.problem != "",
 	}
-	s := ui.text_field(c, id, &tag.field, style)
+	s := ui.text_field(c, &tag.field, style, id = id)
 	if s.changed {
 		tag.lit = -1
 		tag.problem = ""
@@ -400,22 +400,26 @@ tag_list :: proc(app: ^App, c: ^ui.Context, field: ui.Id, matches: []string) -> 
 	style.width = ui.dip(MATCHES_WIDTH)
 	style.pad = ui.pad_all(c.theme.metrics.popup_pad)
 	style.paint = ui.popup_paint(c)
-	ui.box_describe(ui.float(c, ui.id_child(field, "matches"), style), .Menu, "Tags")
 	colors := &c.theme.colors
-	for match, i in matches {
-		row := ui.row(c, ui.id(c, match), {flags = {.Clickable, .Keep_Focus}, width = ui.fill(), height = ui.dip(c.theme.metrics.row_height), gap = 10, pad = ui.pad_xy(10, 0)})
-		s := ui.signal(c, row)
-		if s.hovered && c.mouse_moved && tag.lit != i {
-			tag.lit = i
-			c.rebuild = true
+	if ui.float(c, ui.id_child(field, "matches"), style) {
+		ui.box_describe(ui.parent_box(c), .Menu, "Tags")
+		for match, i in matches {
+			if ui.row(c, {flags = {.Clickable, .Keep_Focus}, width = ui.fill(), height = ui.dip(c.theme.metrics.row_height), gap = 10, pad = ui.pad_xy(10, 0)}, id = match) {
+				row := ui.parent_box(c)
+				s := ui.signal(c, row)
+				if s.hovered && c.mouse_moved && tag.lit != i {
+					tag.lit = i
+					c.rebuild = true
+				}
+				lit := tag.lit == i
+				row.paint.radii = c.theme.metrics.row_radius
+				if lit do row.paint.fill = ui.color_mix(colors.accent, colors.accent_down, s.down_t)
+				ui.box_describe(row, .Menu_Item, match, "", lit ? {.Selected} : {})
+				ui.icon(c, ui.ICON_TAG, 12, lit ? .On_Accent : .Muted)
+				ui.label(c, match, .Body, lit ? .On_Accent : .Text, {trim = .Ellipsis}, ui.fill()).role = .None
+				if s.clicked do picked = match
+			}
 		}
-		lit := tag.lit == i
-		row.paint.radii = c.theme.metrics.row_radius
-		if lit do row.paint.fill = ui.color_mix(colors.accent, colors.accent_down, s.down_t)
-		ui.box_describe(row, .Menu_Item, match, "", lit ? {.Selected} : {})
-		ui.icon(c, ui.ICON_TAG, 12, lit ? .On_Accent : .Muted)
-		ui.label(c, match, .Body, lit ? .On_Accent : .Text, {trim = .Ellipsis}, ui.fill()).role = .None
-		if s.clicked do picked = match
 	}
 	return
 }
@@ -456,30 +460,30 @@ text_popover :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, pill: ui.Id
 	caption := image.caption.? or_else {}
 	shown := &app.edits.shown
 	if text.edit_text(shown) != caption.text do text.edit_set_text(shown, caption.text)
-	if !ui.popover_begin(c, TEXT, ui.anchor_box(pill, .Below, .Center, 6), "Text", {width = ui.dip(POPOVER_WIDTH), pad = ui.pad_all(14), gap = 12}) do return
-	defer ui.popover_end(c)
-	words := ui.id(c, "words")
-	{
-		ui.column(c, 0, {width = ui.fill()})
-		ui.text_editor(c, words, shown, {name = "Text", look = .Bare, read_only = true, height = ui.fit(max = POPOVER_TEXT_HEIGHT)})
-		area := ui.id_child(words, "area")
-		above, below := ui.scroll_offset(c, area).y, ui.scroll_state(c, area).limit.y
-		text_fade(c, 0, above)
-		text_fade(c, 1, below - above)
-	}
-	ui.row(c, 0, {width = ui.fill(), gap = 8})
-	if ui.button(c, ui.id(c, "copy text"), "Copy").clicked {
-		c.clipboard.write(c.clipboard.data, caption.text)
-		ui.overlay_close(c, TEXT)
-	}
-	if ui.button(c, ui.id(c, "edit text"), "Edit…").clicked {
-		ui.overlay_close(c, TEXT)
-		model.command(&app.model, .Edit_Caption, app.now)
-	}
-	ui.spacer(c, ui.fill())
-	if ui.button(c, ui.id(c, "scan text"), model.scan_title(image)).clicked {
-		ui.overlay_close(c, TEXT)
-		model.command(&app.model, .Scan_Text, app.now)
+	if ui.popover(c, TEXT, ui.anchor_box(pill, .Below, .Center, 6), "Text", {width = ui.dip(POPOVER_WIDTH), pad = ui.pad_all(14), gap = 12}) {
+		words := ui.id(c, "words")
+		if ui.column(c, {width = ui.fill()}) {
+			ui.text_editor(c, shown, {name = "Text", look = .Bare, read_only = true, height = ui.fit(max = POPOVER_TEXT_HEIGHT)}, id = words)
+			area := ui.id_child(words, "area")
+			above, below := ui.scroll_offset(c, area).y, ui.scroll_state(c, area).limit.y
+			text_fade(c, 0, above)
+			text_fade(c, 1, below - above)
+		}
+		if ui.row(c, {width = ui.fill(), gap = 8}) {
+			if ui.button(c, "Copy").clicked {
+				c.clipboard.write(c.clipboard.data, caption.text)
+				ui.overlay_close(c, TEXT)
+			}
+			if ui.button(c, "Edit…").clicked {
+				ui.overlay_close(c, TEXT)
+				model.command(&app.model, .Edit_Caption, app.now)
+			}
+			ui.spacer(c, ui.fill())
+			if ui.button(c, model.scan_title(image), id = "scan text").clicked {
+				ui.overlay_close(c, TEXT)
+				model.command(&app.model, .Scan_Text, app.now)
+			}
+		}
 	}
 }
 
@@ -496,9 +500,9 @@ scan_menu :: proc(app: ^App, c: ^ui.Context, pill: ui.Signal) {
 	pill.box.flags += {.Context_Menu}
 	menu := ui.id_child(pill.box.id, "menu")
 	if at, asked := pill.context_at.?; asked do ui.menu_open(c, menu, ui.anchor_point(at))
-	if !ui.menu_begin(c, menu, "Text") do return
-	if ui.menu_item(c, "Add Text…", {glyph = ui.ICON_EDIT}) do model.command(&app.model, .Edit_Caption, app.now)
-	ui.menu_end(c)
+	if ui.menu(c, menu, "Text") {
+		if ui.menu_item(c, "Add Text…", {glyph = ui.ICON_EDIT}) do model.command(&app.model, .Edit_Caption, app.now)
+	}
 }
 
 @(private = "file")
@@ -531,27 +535,27 @@ caption_sheet :: proc(app: ^App, c: ^ui.Context, key: model.Image_Key) {
 
 	ui.overlay_open(c, CAPTION)
 	title := fmt.tprintf("Text in “%s”", image.name)
-	if !ui.modal_begin(c, CAPTION, title, {width = ui.fill(max = CAPTION_WIDTH), gap = 10, focus_id = field, sticky = true}) do return
-	defer ui.modal_end(c)
-	closed := !ui.overlay_is_open(c, CAPTION)
-	ui.label(c, CAPTION_HINT, .Body, .Muted, {wrap = .Word}, ui.fill())
-	entry := ui.text_editor(c, field, &caption.field, {name = "Text", height = ui.dip(CAPTION_HEIGHT)})
-	if entry.changed && caption.reply == .Refused do caption.reply = .None
+	if ui.modal(c, CAPTION, title, {width = ui.fill(max = CAPTION_WIDTH), gap = 10, focus_id = field, sticky = true}) {
+		closed := !ui.overlay_is_open(c, CAPTION)
+		ui.label(c, CAPTION_HINT, .Body, .Muted, {wrap = .Word}, ui.fill())
+		entry := ui.text_editor(c, &caption.field, {name = "Text", height = ui.dip(CAPTION_HEIGHT)}, id = field)
+		if entry.changed && caption.reply == .Refused do caption.reply = .None
 
-	ui.modal_footer(c)
-	if caption.reply == .Refused do ui.label(c, model.edit_failure_message(m.library.edit), .Body, .Danger, {trim = .Ellipsis}, ui.fill())
-	else do ui.spacer(c, ui.fill())
-	if ui.button(c, ui.id(c, "cancel"), "Cancel", width = BUTTON).clicked do closed = true
-	save := ui.button(c, ui.id(c, "save"), "Save", .Primary, busy = caption.reply == .Waiting, width = BUTTON)
-	ui.tooltip(c, save, "Save", input.Key_Combo{.Enter, {.Ctrl}})
-	wanted := save.clicked || entry.submitted || ui.shortcut(c, {key = .Enter})
-	switch {
-	case closed:
-		caption_close(app)
-	case wanted && caption.reply != .Waiting:
-		caption.id = model.set_caption(m, key, text.edit_text(&caption.field))
-		caption.reply = .Waiting
-		c.rebuild = true
+		ui.modal_footer(c)
+		if caption.reply == .Refused do ui.label(c, model.edit_failure_message(m.library.edit), .Body, .Danger, {trim = .Ellipsis}, ui.fill())
+		else do ui.spacer(c, ui.fill())
+		if ui.button(c, "Cancel", width = BUTTON).clicked do closed = true
+		save := ui.button(c, "Save", .Primary, busy = caption.reply == .Waiting, width = BUTTON)
+		ui.tooltip(c, save, "Save", input.Key_Combo{.Enter, {.Ctrl}})
+		wanted := save.clicked || entry.submitted || ui.shortcut(c, {key = .Enter})
+		switch {
+		case closed:
+			caption_close(app)
+		case wanted && caption.reply != .Waiting:
+			caption.id = model.set_caption(m, key, text.edit_text(&caption.field))
+			caption.reply = .Waiting
+			c.rebuild = true
+		}
 	}
 }
 

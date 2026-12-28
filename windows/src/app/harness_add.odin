@@ -6,7 +6,7 @@ import "core:strconv"
 import win "core:sys/windows"
 import "../shell"
 import "../sys"
-import "veil:uitest"
+import "../uitest"
 
 @(private = "file")
 MANY_PADDING :: 512 << 10

@@ -28,23 +28,22 @@ Keys_Pane :: struct {
 }
 
 keys_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
-	pane := ui.column(c, ui.id(c, "shortcuts"), {width = ui.fill(), gap = 20})
-	state := ui.data(c, pane.id, Keys_Pane)
-	{
-		settings_group(c, "From Any App")
-		keys_row(app, c, state, .Quick_Pick)
-	}
-	{
-		settings_group(c, "In Kura")
-		for cmd in model.KEY_COMMANDS do if !model.key_is_global(cmd) do keys_row(app, c, state, cmd)
-	}
-	{
-		ui.row(c, 0, {width = ui.fill(), justify = .End})
-		if ui.button(c, ui.id(c, "restore"), "Restore Defaults", disabled = !model.key_can_restore_defaults(app.model.settings)).clicked {
-			model.keys_reset_all(&app.model)
+	if ui.column(c, {width = ui.fill(), gap = 20}, id = "shortcuts") {
+		pane := ui.parent_box(c)
+		state := ui.data(c, pane.id, Keys_Pane)
+		if settings_group(c, "From Any App") {
+			keys_row(app, c, state, .Quick_Pick)
 		}
+		if settings_group(c, "In Kura") {
+			for cmd in model.KEY_COMMANDS do if !model.key_is_global(cmd) do keys_row(app, c, state, cmd)
+		}
+		if ui.row(c, {width = ui.fill(), justify = .End}) {
+			if ui.button(c, "Restore Defaults", disabled = !model.key_can_restore_defaults(app.model.settings)).clicked {
+				model.keys_reset_all(&app.model)
+			}
+		}
+		keys_questions(app, c, state)
 	}
-	keys_questions(app, c, state)
 }
 
 keys_judge :: proc(combo: input.Key_Combo) -> ui.Recorder_Answer {
@@ -70,39 +69,40 @@ keys_row :: proc(app: ^App, c: ^ui.Context, state: ^Keys_Pane, cmd: model.Comman
 	title := model.key_title(cmd)
 	shown, bound := model.key_shown(settings, cmd).?
 	taken := model.key_taken(&app.model, cmd)
-	line := ui.row(c, ui.id(c, title), {width = ui.fill(), height = ui.fit(min = 44), gap = 14, pad = ui.pad_xy(SETTINGS_INSET, 7)})
-	detail, tone := keys_detail(&app.model, state^, cmd)
-	ui.box_describe(line, .Group, title, detail)
-	{
-		ui.column(c, 0, {width = ui.fill(), gap = 1})
-		ui.label(c, title, options = {trim = .Ellipsis})
-		if detail != "" do ui.label(c, detail, .Caption, tone, {wrap = .Word}, ui.fill())
-	}
-	current: Maybe(input.Key_Combo)
-	if bound do current = key_combo_shown(shown)
-	style := ui.Recorder_Style {
-		name      = title,
-		judge     = model.key_is_global(cmd) ? keys_judge_global : keys_judge,
-		can_reset = !bound || !model.key_is_default(settings, cmd),
-		warning   = taken,
-	}
-	recorder := ui.id(c, "recorder")
-	s := ui.key_recorder(c, recorder, current, style)
-	if !s.recording do ui.tooltip(c, s, "Click to record a different shortcut.")
-	keys_follow(app, c, state, cmd, s)
-	if combo, recorded := s.recorded.?; recorded do keys_assign(app, state, cmd, key_combo_from(combo.key, combo.mods))
-	if s.cleared do keys_assign(app, state, cmd, nil)
-	if s.reset do keys_assign(app, state, cmd, model.key_default(cmd))
+	if ui.row(c, {width = ui.fill(), height = ui.fit(min = 44), gap = 14, pad = ui.pad_xy(SETTINGS_INSET, 7)}, id = title) {
+		line := ui.parent_box(c)
+		detail, tone := keys_detail(&app.model, state^, cmd)
+		ui.box_describe(line, .Group, title, detail)
+		if ui.column(c, {width = ui.fill(), gap = 1}) {
+			ui.label(c, title, options = {trim = .Ellipsis})
+			if detail != "" do ui.label(c, detail, .Caption, tone, {wrap = .Word}, ui.fill())
+		}
+		current: Maybe(input.Key_Combo)
+		if bound do current = key_combo_shown(shown)
+		style := ui.Recorder_Style {
+			name      = title,
+			judge     = model.key_is_global(cmd) ? keys_judge_global : keys_judge,
+			can_reset = !bound || !model.key_is_default(settings, cmd),
+			warning   = taken,
+		}
+		recorder := ui.id(c, "recorder")
+		s := ui.key_recorder(c, recorder, current, style)
+		if !s.recording do ui.tooltip(c, s, "Click to record a different shortcut.")
+		keys_follow(app, c, state, cmd, s)
+		if combo, recorded := s.recorded.?; recorded do keys_assign(app, state, cmd, key_combo_from(combo.key, combo.mods))
+		if s.cleared do keys_assign(app, state, cmd, nil)
+		if s.reset do keys_assign(app, state, cmd, model.key_default(cmd))
 
-	menu := ui.id_child(recorder, "menu")
-	if at, asked := s.context_at.?; asked && !s.recording do ui.menu_open(c, menu, ui.anchor_point(at))
-	if !ui.menu_begin(c, menu, title) do return
-	standard := model.key_default(cmd).? or_else {}
-	if ui.menu_item(c, fmt.tprintf("Use Default (%s)", keys_shown_label(standard)), {disabled = !style.can_reset}) {
-		keys_assign(app, state, cmd, standard)
+		menu := ui.id_child(recorder, "menu")
+		if at, asked := s.context_at.?; asked && !s.recording do ui.menu_open(c, menu, ui.anchor_point(at))
+		if ui.menu(c, menu, title) {
+			standard := model.key_default(cmd).? or_else {}
+			if ui.menu_item(c, fmt.tprintf("Use Default (%s)", keys_shown_label(standard)), {disabled = !style.can_reset}) {
+				keys_assign(app, state, cmd, standard)
+			}
+			if ui.menu_item(c, "Clear", {disabled = !bound}) do keys_assign(app, state, cmd, nil)
+		}
 	}
-	if ui.menu_item(c, "Clear", {disabled = !bound}) do keys_assign(app, state, cmd, nil)
-	ui.menu_end(c)
 }
 
 @(private = "file")

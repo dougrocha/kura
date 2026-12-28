@@ -157,11 +157,10 @@ host_has_input :: proc(host: ^Host) -> bool {
 }
 
 host_clear_input :: proc(host: ^Host) {
-	if host.window == nil {
-		clear(&host.canvas.events)
-	} else {
-		platform.window_clear_events(host.window)
-	}
+	clear(&host.canvas.events)
+	if host.window == nil do return
+	clear(&host.window.events)
+	host.window.damaged = false
 }
 
 host_take_window_events :: proc(app: ^App, host: ^Host) {
@@ -192,7 +191,7 @@ host_take_window_events :: proc(app: ^App, host: ^Host) {
 		host_request_close(app, host)
 		effects_run(app)
 	}
-	if !host_drawable(host) do platform.window_clear_events(w)
+	if !host_drawable(host) do host_clear_input(host)
 }
 
 host_wants_frame :: proc(app: ^App, host: ^Host) -> bool {
@@ -268,7 +267,7 @@ host_frame :: proc(app: ^App, host: ^Host) -> (presented: bool) {
 	media.frame_begin(&app.media, int(host.kind), frame.now, frame.look.reduce_motion)
 	out := host_build(app, host, frame)
 	media_end(app, &out)
-	host_clear_input(host)
+	clear(&host.canvas.events)
 	host.animating = out.animating
 	host.ambient = out.ambient
 	host.rebuild = out.rebuild
@@ -318,7 +317,7 @@ host_view_in :: proc(app: ^App, host: ^Host) -> View_In {
 	}
 	frame.maximized = host.canvas.maximized
 	if w := host.window; w != nil {
-		frame.events = w.events[:]
+		frame.events, _ = platform.window_begin_frame(w)
 		frame.scale = w.scale
 		frame.active = w.active
 		frame.maximized = w.maximized
@@ -399,9 +398,8 @@ host_present :: proc(app: ^App, host: ^Host, clear: draw.Color) -> Shown {
 	for _ in 0 ..< ACQUIRE_TRIES {
 		cmd := backend.frame_begin(&app.gpu, &host.swapchain, width, height) or_continue
 		result := draw.render(&app.renderer, cmd, backend.frame_backbuffer(&host.swapchain), &host.list, clear, host.gamma, content)
-		backend.frame_end_direct(&app.gpu, &host.swapchain, cmd)
+		platform.window_present(w, backend.frame_end_direct, &app.gpu, &host.swapchain, cmd) or_continue
 		host.hash = result.hash
-		platform.window_presented(w)
 		return .Presented
 	}
 	return .Blocked

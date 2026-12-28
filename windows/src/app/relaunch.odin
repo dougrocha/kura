@@ -112,8 +112,15 @@ show_resumed :: proc(app: ^App, host: ^Host) {
 	}
 	if app.resumed.window == .Minimized {
 		win.ShowWindow(win.HWND(host.window.hwnd), win.SW_SHOWMINNOACTIVE)
-		platform.window_presented(host.window)
+		window_uncloak(host.window)
 	}
+}
+
+@(private = "file")
+window_uncloak :: proc(w: ^platform.Window) {
+	cloaked := win.BOOL(false)
+	win.DwmSetWindowAttribute(win.HWND(w.hwnd), u32(win.DWMWINDOWATTRIBUTE.DWMWA_CLOAK), &cloaked, size_of(cloaked))
+	w.cloaked = false
 }
 
 app_finish :: proc(app: ^App) -> int {

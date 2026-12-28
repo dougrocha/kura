@@ -17,27 +17,30 @@ TAILSCALE_APP :: "Tailscale\\tailscale-ipn.exe"
 
 tailscale_group :: proc(app: ^App, c: ^ui.Context) {
 	m := &app.model
-	settings_group(c, "Tailscale", heading = false)
-	line := ui.row(c, ui.id(c, "state"), device_line_style())
-	tailnet := model.devices_tailnet(m)
-	title, detail := tailscale_words(tailnet)
-	ui.box_describe(line, .Group, title, detail)
-	tailscale_icon(c)
-	device_line_words(c, title, detail)
-	switch tailnet.state {
-	case .Checking, .Syncing:
-	case .Sync_Off:
-		if ui.button(c, ui.id(c, "turn on"), "Turn On", busy = m.devices.tailscale_pending).clicked {
-			model.devices_set_tailscale(m, true)
-			m.revision += 1
+	if settings_group(c, "Tailscale", heading = false) {
+		if ui.row(c, device_line_style(), id = "state") {
+			line := ui.parent_box(c)
+			tailnet := model.devices_tailnet(m)
+			title, detail := tailscale_words(tailnet)
+			ui.box_describe(line, .Group, title, detail)
+			tailscale_icon(c)
+			device_line_words(c, title, detail)
+			switch tailnet.state {
+			case .Checking, .Syncing:
+			case .Sync_Off:
+				if ui.button(c, "Turn On", busy = m.devices.tailscale_pending).clicked {
+					model.devices_set_tailscale(m, true)
+					m.revision += 1
+				}
+			case .Off:
+				if ui.button(c, "Open").clicked {
+					target := tailscale_app(os.get_env("ProgramFiles", context.temp_allocator))
+					model.emit(m, model.Fx_Open{target = model.fx_string(target)})
+				}
+			case .Not_Installed:
+				if ui.button(c, "Get").clicked do model.emit(m, model.Fx_Open{target = TAILSCALE_DOWNLOAD})
+			}
 		}
-	case .Off:
-		if ui.button(c, ui.id(c, "open"), "Open").clicked {
-			target := tailscale_app(os.get_env("ProgramFiles", context.temp_allocator))
-			model.emit(m, model.Fx_Open{target = model.fx_string(target)})
-		}
-	case .Not_Installed:
-		if ui.button(c, ui.id(c, "get"), "Get").clicked do model.emit(m, model.Fx_Open{target = TAILSCALE_DOWNLOAD})
 	}
 }
 

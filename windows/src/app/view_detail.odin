@@ -109,47 +109,50 @@ detail_draw :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 
 	id := ui.id_root(DETAIL)
 	pane, _ := ui.rect_of(c, id)
-	area := ui.scroll_area(c, id, {width = ui.fill(), height = ui.fill(), align = .Center, justify = .Center, pad = PAD})
-	ui.box_describe(area, .Group, "Details")
-	planned := ui.frame_new(c, [2]f32)
-	planned^ = {pane.w, pane.h}
-	area.draw_data = planned
-	area.draw = plan_check
-	if ui.rect_empty(pane) do return
+	if ui.scroll_area(c, id, {width = ui.fill(), height = ui.fill(), align = .Center, justify = .Center, pad = PAD}) {
+		area := ui.parent_box(c)
+		ui.box_describe(area, .Group, "Details")
+		planned := ui.frame_new(c, [2]f32)
+		planned^ = {pane.w, pane.h}
+		area.draw_data = planned
+		area.draw = plan_check
+		if ui.rect_empty(pane) do return
 
-	inner := [2]f32{pane.w - ui.px(c, PAD[0]) - ui.px(c, PAD[2]), pane.h - ui.px(c, PAD[1]) - ui.px(c, PAD[3])}
-	inner = {max(inner.x, 1), max(inner.y, 1)}
-	failure := detail_failure(app)
-	cells := pill_cells(app, c, image)
-	lines, count := pill_lines(cells, min(inner.x, ui.px(c, PILLS_WIDTH)), context.temp_allocator)
-	pills := f32(count) * ui.px(c, c.theme.metrics.control_height) + f32(count - 1) * ui.px(c, PILL_GAP)
-	if failure != "" do pills += ui.px(c, PILL_GAP) + ui.px(c, FAILURE_HEIGHT)
-	pills = math.round(ui.anim(c, ui.id_child(id, "pills height", int(image.key)), pills, ui.ANIM_NORMAL))
+		inner := [2]f32{pane.w - ui.px(c, PAD[0]) - ui.px(c, PAD[2]), pane.h - ui.px(c, PAD[1]) - ui.px(c, PAD[3])}
+		inner = {max(inner.x, 1), max(inner.y, 1)}
+		failure := detail_failure(app)
+		cells := pill_cells(app, c, image)
+		lines, count := pill_lines(cells, min(inner.x, ui.px(c, PILLS_WIDTH)), context.temp_allocator)
+		pills := f32(count) * ui.px(c, c.theme.metrics.control_height) + f32(count - 1) * ui.px(c, PILL_GAP)
+		if failure != "" do pills += ui.px(c, PILL_GAP) + ui.px(c, FAILURE_HEIGHT)
+		pills = math.round(ui.anim(c, ui.id_child(id, "pills height", int(image.key)), pills, ui.ANIM_NORMAL))
 
-	misnamed := name_failure(app)
-	refusal := misnamed != "" ? ui.px(c, FAILURE_HEIGHT) + ui.px(c, INFO_GAP) : 0
-	refusal = math.round(ui.anim(c, ui.id_child(id, "name failure height", int(image.key)), refusal, ui.ANIM_NORMAL))
-	below := pills + refusal
-	for part in ([?]f32{PICTURE_GAP, NAME_HEIGHT, INFO_GAP, INFO_HEIGHT, PILLS_GAP}) do below += ui.px(c, part)
-	picture(app, c, image, {inner.x, max(inner.y - below, ui.px(c, PICTURE_LEAST))})
-	ui.spacer(c, ui.dip(PICTURE_GAP))
-	name_field(app, c, image)
-	ui.spacer(c, ui.dip(INFO_GAP))
-	{
-		ui.column(c, 0, {flags = {.Clip}, width = ui.fill(), height = ui.dip(ui.to_dip(c, refusal)), align = .Center})
-		if misnamed != "" do failure_line(c, misnamed)
+		misnamed := name_failure(app)
+		refusal := misnamed != "" ? ui.px(c, FAILURE_HEIGHT) + ui.px(c, INFO_GAP) : 0
+		refusal = math.round(ui.anim(c, ui.id_child(id, "name failure height", int(image.key)), refusal, ui.ANIM_NORMAL))
+		below := pills + refusal
+		for part in ([?]f32{PICTURE_GAP, NAME_HEIGHT, INFO_GAP, INFO_HEIGHT, PILLS_GAP}) do below += ui.px(c, part)
+		picture(app, c, image, {inner.x, max(inner.y - below, ui.px(c, PICTURE_LEAST))})
+		ui.spacer(c, ui.dip(PICTURE_GAP))
+		name_field(app, c, image)
+		ui.spacer(c, ui.dip(INFO_GAP))
+		if ui.column(c, {flags = {.Clip}, width = ui.fill(), height = ui.dip(ui.to_dip(c, refusal)), align = .Center}) {
+			if misnamed != "" do failure_line(c, misnamed)
+		}
+		info := ui.label(c, detail_info(image, app.model.library.facts[image.key] or_else {}), .Body, .Muted, {trim = .Ellipsis})
+		info.height = ui.dip(INFO_HEIGHT)
+		ui.spacer(c, ui.dip(PILLS_GAP))
+
+		if ui.column(c, {width = ui.fill(), height = ui.dip(ui.to_dip(c, pills)), gap = PILL_GAP, align = .Center}, id = ui.id_child(id, "pills")) {
+			for line in 0 ..< count {
+				if ui.row(c, {height = ui.dip(c.theme.metrics.control_height)}) {
+					for &cell, i in cells do if lines[i] == line do pill_cell(app, c, image, &cell)
+				}
+			}
+			if failure == "" do return
+			failure_line(c, failure)
+		}
 	}
-	info := ui.label(c, detail_info(image, app.model.library.facts[image.key] or_else {}), .Body, .Muted, {trim = .Ellipsis})
-	info.height = ui.dip(INFO_HEIGHT)
-	ui.spacer(c, ui.dip(PILLS_GAP))
-
-	ui.column(c, ui.id_child(id, "pills"), {width = ui.fill(), height = ui.dip(ui.to_dip(c, pills)), gap = PILL_GAP, align = .Center})
-	for line in 0 ..< count {
-		ui.row(c, 0, {height = ui.dip(c.theme.metrics.control_height)})
-		for &cell, i in cells do if lines[i] == line do pill_cell(app, c, image, &cell)
-	}
-	if failure == "" do return
-	failure_line(c, failure)
 }
 
 @(private = "file")
@@ -258,10 +261,10 @@ picture :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, room: [2]f32) {
 	switch over.state {
 	case .Ready, .Loading:
 	case .Missing, .Failed, .No_Room, .Not_Animated:
-		slot := ui.column(c, 0, {width = ui.dip(ui.to_dip(c, room.x)), height = ui.dip(ui.to_dip(c, room.y))})
-		ui.within(c, slot)
-		empty_state(c, ui.ICON_WARNING, "Can't Load Preview")
-		return
+		if ui.column(c, {width = ui.dip(ui.to_dip(c, room.x)), height = ui.dip(ui.to_dip(c, room.y))}) {
+			empty_state(c, ui.ICON_WARNING, "Can't Load Preview")
+			return
+		}
 	}
 
 	facts := app.model.library.facts[image.key] or_else {}
@@ -289,8 +292,9 @@ picture :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, room: [2]f32) {
 		ui.wake(c, due)
 		return
 	}
-	ui.within(c, b)
-	ui.spinner(c, 20)
+	if ui.within(c, b) {
+		ui.spinner(c, 20)
+	}
 }
 
 @(private = "file")
@@ -406,19 +410,20 @@ pill_cell :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, cell: ^Pill_Ce
 		b.width = ui.dip(ui.to_dip(c, math.round(cell.width * cell.presence)))
 		b.opacity = cell.presence
 	}
-	ui.within(c, b)
-	pill: ^ui.Box
-	switch cell.part {
-	case .Copy:
-		pill = copy_pill(app, c, image)
-	case .Tag:
-		pill = tag_pill(app, c, image, cell.tag)
-	case .Add_Tag:
-		pill = add_tag_pill(app, c, image)
-	case .Text:
-		pill = text_pill(app, c, image)
+	if ui.within(c, b) {
+		pill: ^ui.Box
+		switch cell.part {
+		case .Copy:
+			pill = copy_pill(app, c, image)
+		case .Tag:
+			pill = tag_pill(app, c, image, cell.tag)
+		case .Add_Tag:
+			pill = add_tag_pill(app, c, image)
+		case .Text:
+			pill = text_pill(app, c, image)
+		}
+		if !whole do pill.width = ui.dip(ui.to_dip(c, cell.width - ui.px(c, PILL_GAP)))
 	}
-	if !whole do pill.width = ui.dip(ui.to_dip(c, cell.width - ui.px(c, PILL_GAP)))
 }
 
 @(private = "file")
@@ -426,7 +431,7 @@ copy_pill :: proc(app: ^App, c: ^ui.Context, image: ^model.Image) -> ^ui.Box {
 	last := app.model.library.last_copy
 	copied := last.key == image.key && app.now < last.at + COPIED_SECONDS
 	if copied do ui.wake(c, last.at + COPIED_SECONDS)
-	pill := ui.pill(c, ui.id(c, "copy"), copied ? "Copied" : "Copy", copied ? ui.ICON_CHECK : ui.ICON_COPY, .Primary, icon_only = true)
+	pill := ui.pill(c, copied ? "Copied" : "Copy", copied ? ui.ICON_CHECK : ui.ICON_COPY, .Primary, icon_only = true, id = "copy")
 	ui.tooltip(c, pill, "Copy the image", input.Key_Combo{key = .C, mods = {.Ctrl}})
 	if pill.clicked do model.command(&app.model, .Copy, app.now)
 	return pill.box
@@ -435,7 +440,7 @@ copy_pill :: proc(app: ^App, c: ^ui.Context, image: ^model.Image) -> ^ui.Box {
 @(private = "file")
 tag_pill :: proc(app: ^App, c: ^ui.Context, image: ^model.Image, tag: ^Shown_Tag) -> ^ui.Box {
 	tags := ui.id(c, "tags")
-	pill := ui.pill(c, ui.id_child(tags, tag.name), tag.name, kind = .Tag, removable = true)
+	pill := ui.pill(c, tag.name, kind = .Tag, removable = true, id = ui.id_child(tags, tag.name))
 	if !pill.remove || tag.removing || !slice.contains(image.tags, tag.name) do return pill.box
 	app.detail.edit = model.remove_tag(&app.model, image.key, tag.name)
 	tag.removing = true
@@ -453,18 +458,18 @@ text_pill :: proc(app: ^App, c: ^ui.Context, image: ^model.Image) -> ^ui.Box {
 	title := TEXT_TITLES[state]
 	switch state {
 	case .Scanning:
-		busy := ui.button(c, id, title, glyph = GLYPH_SCAN, busy = true)
+		busy := ui.button(c, title, glyph = GLYPH_SCAN, busy = true, id = id)
 		busy.box.paint.radii = c.theme.metrics.control_height / 2
 		return busy.box
 	case .Found:
-		pill := ui.pill(c, id, title, GLYPH_TEXT)
+		pill := ui.pill(c, title, GLYPH_TEXT, id = id)
 		ui.tooltip(c, pill, "The words in this image")
 		if pill.clicked do ui.overlay_open(c, ui.id_root(DETAIL_TEXT))
 		text_popover(app, c, image, pill.box.id)
 		return pill.box
 	case .None, .Again:
 	}
-	pill := ui.pill(c, id, title, GLYPH_SCAN)
+	pill := ui.pill(c, title, GLYPH_SCAN, id = id)
 	tip := "Read the words in this image, so search finds them"
 	if outcome, tried := model.captions_outcome(&app.model, image.key); tried do tip = model.caption_outcome_words(outcome)
 	ui.tooltip(c, pill, tip)

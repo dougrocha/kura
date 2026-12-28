@@ -78,21 +78,22 @@ devices_pane :: proc(app: ^App, c: ^ui.Context, frame: View_In) {
 		remove_question(app, c)
 		return
 	}
-	ui.column(c, ui.id(c, "devices"), {width = ui.fill(), gap = 20})
-	ready, running := app.model.library.connection.(model.Ready)
-	if !running {
-		if model.library_error(&app.model) != "" do devices_absent(c, "Sync Isn't Available", "Kura's server isn't running.")
-		else do devices_starting(c)
-		return
-	}
-	switch sync in ready.sync {
-	case model.Sync_Control:
-		this_device(app, c)
-		other_devices(app, c)
-		tailscale_group(app, c)
-		remove_question(app, c)
-	case model.Sync_Off:
-		devices_absent(c, "Sync Is Off", sync.why)
+	if ui.column(c, {width = ui.fill(), gap = 20}, id = "devices") {
+		ready, running := app.model.library.connection.(model.Ready)
+		if !running {
+			if model.library_error(&app.model) != "" do devices_absent(c, "Sync Isn't Available", "Kura's server isn't running.")
+			else do devices_starting(c)
+			return
+		}
+		switch sync in ready.sync {
+		case model.Sync_Control:
+			this_device(app, c)
+			other_devices(app, c)
+			tailscale_group(app, c)
+			remove_question(app, c)
+		case model.Sync_Off:
+			devices_absent(c, "Sync Is Off", sync.why)
+		}
 	}
 }
 
@@ -112,27 +113,30 @@ device_line_style :: proc() -> ui.Stack_Style {
 }
 
 device_line_words :: proc(c: ^ui.Context, title, detail: string) {
-	ui.column(c, 0, {width = ui.fill(), gap = 2})
-	ui.label(c, title, .Body, .Text, {wrap = .Word}, ui.fill()).role = .None
-	if detail != "" do ui.label(c, detail, .Caption, .Muted, {wrap = .Word}, ui.fill()).role = .None
+	if ui.column(c, {width = ui.fill(), gap = 2}) {
+		ui.label(c, title, .Body, .Text, {wrap = .Word}, ui.fill()).role = .None
+		if detail != "" do ui.label(c, detail, .Caption, .Muted, {wrap = .Word}, ui.fill()).role = .None
+	}
 }
 
 @(private = "file")
 device_icon_dotted :: proc(c: ^ui.Context, glyph: string, tone: model.Device_Tone, behind: draw.Color) {
-	ui.row(c, 0, {width = ui.dip(DEVICE_ICON_SIDE), justify = .Center})
-	ui.within(c, ui.icon(c, glyph, 20))
-	side := f32(DOT_SIDE + 2 * DOT_RING)
-	dot := ui.box(c, 0, {.Floating})
-	dot.width, dot.height = ui.dip(side), ui.dip(side)
-	dot.place = {
-		at    = {1, 1},
-		pivot = {0.5, 0.5},
-	}
-	dot.paint = {
-		fill         = DOT_COLORS[tone],
-		stroke       = ui.color_over(ui.color_over(c.theme.colors.popup, settings_group_fill(c)), behind),
-		stroke_width = DOT_RING,
-		radii        = side / 2,
+	if ui.row(c, {width = ui.dip(DEVICE_ICON_SIDE), justify = .Center}) {
+		if ui.within(c, ui.icon(c, glyph, 20)) {
+			side := f32(DOT_SIDE + 2 * DOT_RING)
+			dot := ui.box(c, 0, {.Floating})
+			dot.width, dot.height = ui.dip(side), ui.dip(side)
+			dot.place = {
+				at    = {1, 1},
+				pivot = {0.5, 0.5},
+			}
+			dot.paint = {
+				fill         = DOT_COLORS[tone],
+				stroke       = ui.color_over(ui.color_over(c.theme.colors.popup, settings_group_fill(c)), behind),
+				stroke_width = DOT_RING,
+				radii        = side / 2,
+			}
+		}
 	}
 }
 
@@ -153,53 +157,63 @@ device_clock_offset :: proc(app: ^App) -> i64 {
 
 @(private = "file")
 devices_absent :: proc(c: ^ui.Context, title, detail: string) {
-	body := ui.column(c, ui.id(c, "absent"), {width = ui.fill(), align = .Center, gap = 6, pad = {24, 96, 24, 24}})
-	ui.box_describe(body, .Group, title, detail)
-	ui.icon(c, GLYPH_DEVICES, 36, .Muted)
-	ui.spacer(c, ui.dip(4))
-	ui.label(c, title, .Title, .Strong, {align = .Center, wrap = .Word}, ui.fill()).role = .None
-	ui.label(c, detail, .Body, .Muted, {align = .Center, wrap = .Word}, ui.fill()).role = .None
+	if ui.column(c, {width = ui.fill(), align = .Center, gap = 6, pad = {24, 96, 24, 24}}, id = "absent") {
+		body := ui.parent_box(c)
+		ui.box_describe(body, .Group, title, detail)
+		ui.icon(c, GLYPH_DEVICES, 36, .Muted)
+		ui.spacer(c, ui.dip(4))
+		ui.label(c, title, .Title, .Strong, {align = .Center, wrap = .Word}, ui.fill()).role = .None
+		ui.label(c, detail, .Body, .Muted, {align = .Center, wrap = .Word}, ui.fill()).role = .None
+	}
 }
 
 @(private = "file")
 devices_starting :: proc(c: ^ui.Context) {
-	body := ui.column(c, ui.id(c, "starting"), {width = ui.fill(), align = .Center, gap = 10, pad = {24, 96, 24, 24}})
-	ui.box_describe(body, .Group, "Starting…")
-	ui.spinner(c, 20)
-	ui.label(c, "Starting…", .Body, .Muted).role = .None
+	if ui.column(c, {width = ui.fill(), align = .Center, gap = 10, pad = {24, 96, 24, 24}}, id = "starting") {
+		body := ui.parent_box(c)
+		ui.box_describe(body, .Group, "Starting…")
+		ui.spinner(c, 20)
+		ui.label(c, "Starting…", .Body, .Muted).role = .None
+	}
 }
 
 @(private = "file")
 this_device :: proc(app: ^App, c: ^ui.Context) {
 	m := &app.model
-	line := settings_box(c, ui.id(c, "this"), device_line_style())
-	this, known := m.devices.this.?
-	address := model.devices_tailnet(m).name
-	name, detail := known ? this.name : "This PC", known ? address : "Checking…"
-	line.flags += {.Block}
-	ui.box_describe(line, .Group, name, detail)
-	device_line_words(c, name, detail)
-	if address != "" do copy_on_hover(app, c, line.id, address)
-	if known do ui.label(c, "This PC", tone = .Muted).role = .None
+	if settings_box(c, ui.id(c, "this"), device_line_style()) {
+		line := ui.parent_box(c)
+		this, known := m.devices.this.?
+		address := model.devices_tailnet(m).name
+		name, detail := known ? this.name : "This PC", known ? address : "Checking…"
+		line.flags += {.Block}
+		ui.box_describe(line, .Group, name, detail)
+		device_line_words(c, name, detail)
+		if address != "" do copy_on_hover(app, c, line.id, address)
+		if known do ui.label(c, "This PC", tone = .Muted).role = .None
+	}
 }
 
 @(private = "file")
 other_devices :: proc(app: ^App, c: ^ui.Context) {
 	m := &app.model
-	ui.column(c, ui.id(c, "other devices"), {width = ui.fill(), gap = DEVICE_GAP})
-	if len(m.devices.rows) == 0 {
-		line := settings_box(c, ui.id(c, "none"), device_line_style())
-		title := m.devices.listed ? "No devices yet" : "Checking…"
-		ui.box_describe(line, .Group, title)
-		ui.label(c, title, tone = .Muted, width = ui.fill()).role = .None
-		if m.devices.listed && ui.button(c, ui.id(c, "pair"), "Pair").clicked do model.command(m, .Pair_Device, app.now)
+	if ui.column(c, {width = ui.fill(), gap = DEVICE_GAP}, id = "other devices") {
+		if len(m.devices.rows) == 0 {
+			if settings_box(c, ui.id(c, "none"), device_line_style()) {
+				line := ui.parent_box(c)
+				title := m.devices.listed ? "No devices yet" : "Checking…"
+				ui.box_describe(line, .Group, title)
+				ui.label(c, title, tone = .Muted, width = ui.fill()).role = .None
+				if m.devices.listed && ui.button(c, "Pair").clicked do model.command(m, .Pair_Device, app.now)
+			}
+		}
+		for row in m.devices.rows do device_line(app, c, row)
+		device_menu(app, c)
+		if m.devices.problem == .None do return
+		problem := model.SYNC_PROBLEMS[m.devices.problem]
+		if settings_box(c, ui.id(c, "problem"), {width = ui.fill()}) {
+			settings_problem(c, problem.title, problem.detail)
+		}
 	}
-	for row in m.devices.rows do device_line(app, c, row)
-	device_menu(app, c)
-	if m.devices.problem == .None do return
-	problem := model.SYNC_PROBLEMS[m.devices.problem]
-	settings_box(c, ui.id(c, "problem"), {width = ui.fill()})
-	settings_problem(c, problem.title, problem.detail)
 }
 
 @(private = "file")
@@ -209,38 +223,40 @@ device_line :: proc(app: ^App, c: ^ui.Context, row: model.Device_Row) {
 	title, detail := model.device_title(m, row), device_status(app, state)
 	style := device_line_style()
 	style.flags = {.Clickable, .Focusable, .Context_Menu}
-	line := settings_box(c, device_row_id(row.fingerprint), style)
-	s := ui.signal(c, line)
-	lit := ui.color_mix(ui.color_alpha(c.theme.colors.hover, s.hot_t), c.theme.colors.down, s.down_t)
-	line.ring = .Outside
-	line.paint.fill = ui.color_over(ui.color_over(c.theme.colors.popup, line.paint.fill), lit)
-	ui.box_describe(line, .List_Row, title, detail)
-	device_icon_dotted(c, DEVICE_GLYPHS[model.device_icon(m, row)], model.device_state_tone(state), lit)
-	device_line_words(c, title, detail)
-	if model.device_is_being_removed(m, row.fingerprint) do ui.spinner(c)
-	ui.icon(c, ui.ICON_CHEVRON_RIGHT, 10, .Muted)
-	if s.clicked do device_page_open(app, c, row.fingerprint)
-	if at, asked := s.context_at.?; asked {
-		device_ask(&app.device_sheets, row.fingerprint)
-		ui.menu_open(c, DEVICE_MENU, ui.anchor_point(at))
+	if settings_box(c, device_row_id(row.fingerprint), style) {
+		line := ui.parent_box(c)
+		s := ui.signal(c, line)
+		lit := ui.color_mix(ui.color_alpha(c.theme.colors.hover, s.hot_t), c.theme.colors.down, s.down_t)
+		line.ring = .Outside
+		line.paint.fill = ui.color_over(ui.color_over(c.theme.colors.popup, line.paint.fill), lit)
+		ui.box_describe(line, .List_Row, title, detail)
+		device_icon_dotted(c, DEVICE_GLYPHS[model.device_icon(m, row)], model.device_state_tone(state), lit)
+		device_line_words(c, title, detail)
+		if model.device_is_being_removed(m, row.fingerprint) do ui.spinner(c)
+		ui.icon(c, ui.ICON_CHEVRON_RIGHT, 10, .Muted)
+		if s.clicked do device_page_open(app, c, row.fingerprint)
+		if at, asked := s.context_at.?; asked {
+			device_ask(&app.device_sheets, row.fingerprint)
+			ui.menu_open(c, DEVICE_MENU, ui.anchor_point(at))
+		}
 	}
 }
 
 @(private = "file")
 device_menu :: proc(app: ^App, c: ^ui.Context) {
 	m := &app.model
-	if !ui.menu_begin(c, DEVICE_MENU, "Device") do return
-	defer ui.menu_end(c)
-	row, found := model.device_row(m, app.device_sheets.asked)
-	if !found {
-		ui.overlay_close(c, DEVICE_MENU)
-		return
+	if ui.menu(c, DEVICE_MENU, "Device") {
+		row, found := model.device_row(m, app.device_sheets.asked)
+		if !found {
+			ui.overlay_close(c, DEVICE_MENU)
+			return
+		}
+		if model.device_state_can_try_again(model.device_state(row^)) {
+			if ui.menu_item(c, "Try Again", {glyph = ui.ICON_REFRESH, disabled = m.devices.syncing}) do device_try_again(app)
+			ui.menu_separator(c)
+		}
+		if ui.menu_item(c, REMOVE_TITLE, {glyph = ui.ICON_DELETE, destructive = true}) do ui.overlay_open(c, REMOVE)
 	}
-	if model.device_state_can_try_again(model.device_state(row^)) {
-		if ui.menu_item(c, "Try Again", {glyph = ui.ICON_REFRESH, disabled = m.devices.syncing}) do device_try_again(app)
-		ui.menu_separator(c)
-	}
-	if ui.menu_item(c, REMOVE_TITLE, {glyph = ui.ICON_DELETE, destructive = true}) do ui.overlay_open(c, REMOVE)
 }
 
 device_try_again :: proc(app: ^App) {
@@ -287,7 +303,7 @@ copy_on_hover :: proc(app: ^App, c: ^ui.Context, line: ui.Id, name: string) {
 	id := ui.id(c, "copy address")
 	copied := copy_shown(app, c, id)
 	shown := copied || ui.mouse_over(c, line) || c.focus == id && c.focus_ring
-	button := ui.icon_button(c, id, copied ? ui.ICON_CHECK : ui.ICON_COPY, "Copy Address", dim = true, glyph_size = 12)
+	button := ui.icon_button(c, copied ? ui.ICON_CHECK : ui.ICON_COPY, "Copy Address", dim = true, glyph_size = 12, id = id)
 	button.box.opacity = ui.anim(c, id, shown ? 1 : 0)
 	if button.clicked do copy_text(app, c, id, name)
 }

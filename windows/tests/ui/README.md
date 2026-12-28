@@ -8,7 +8,7 @@ odin run build.odin -file -- verify -- --only smoke
 
 Leave out `--only` to run every script. Output lands in `build/verify/<script>`. As many run at once as three quarters of the cores, the free memory and the free GPU memory allow; `--jobs COUNT` sets it. A script that misses only the frame time limit runs again alone, up to three times, because other work on the machine can only add to a frame's time. The first script that misses it every time ends the reruns.
 
-The steps are `HARNESS_COMMANDS` in `src/app/harness_commands.odin` and the shared ones in veil's `src/uitest/script.odin`. A wrong step or argument fails with the forms it takes. What those don't say:
+The steps are `HARNESS_COMMANDS` in `src/app/harness_commands.odin` and the shared ones in `src/uitest/script.odin`. A wrong step or argument fails with the forms it takes. What those don't say:
 
 - File paths start at the script's folder.
 - `http` changes the library from outside the app. `images COUNT` waits for images that arrive by sync.

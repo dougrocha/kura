@@ -10,7 +10,7 @@ import "../model"
 import "../net"
 import "../server"
 import "../shell"
-import "veil:uitest"
+import "../uitest"
 
 HARNESS_COMMANDS := [?]uitest.Command_Spec {
 	{"command", "command NAME", 1, 1},
