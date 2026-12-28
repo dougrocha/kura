@@ -31,6 +31,7 @@ drag role:scrollbar nth:2 by 0 30
 wait
 key Escape
 wait
+expect role:text_field name:"Text" count:0
 
 size 760 480
 command open_settings
@@ -45,7 +46,7 @@ size 760 340
 wait
 click role:combo name:Icon
 wait
-drag role:scrollbar nth:4 by 0 200
+drag role:scrollbar nth:3 by 0 200
 wait
 expect role:menu name:Icon
 click role:menu_item name:iPad
