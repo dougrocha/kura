@@ -55,7 +55,7 @@ run_drop_window :: proc(folder: string, parent: u32) -> int {
 }
 
 @(private = "file")
-receiver_query :: proc "system" (this: ^win.IUnknown, iid: win.REFIID, out: ^rawptr) -> win.HRESULT {
+receiver_query :: proc "com" (this: ^win.IUnknown, iid: win.REFIID, out: ^rawptr) -> win.HRESULT {
 	if iid^ == sys.ole_IID_IDropTarget || iid^ == win.IUnknown_UUID^ {
 		out^ = this
 		return sys.ole_S_OK
@@ -65,7 +65,7 @@ receiver_query :: proc "system" (this: ^win.IUnknown, iid: win.REFIID, out: ^raw
 }
 
 @(private = "file")
-receiver_count :: proc "system" (_: ^win.IUnknown) -> win.ULONG {
+receiver_count :: proc "com" (_: ^win.IUnknown) -> win.ULONG {
 	return 1
 }
 

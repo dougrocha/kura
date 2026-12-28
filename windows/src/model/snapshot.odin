@@ -300,6 +300,7 @@ read_quoted :: proc(value: string, allocator: mem.Allocator) -> (text: string, o
 	if end >= len(value) do return
 	rest := strings.trim_space(value[end + 1:])
 	if rest != "" && rest[0] != '#' do return
-	plain, _ := strconv.unquote_string(value[:end + 1], context.temp_allocator) or_return
+	plain, _, err := strconv.unquote_string(value[:end + 1], context.temp_allocator)
+	if err != nil do return
 	return strings.clone(plain, allocator), true
 }

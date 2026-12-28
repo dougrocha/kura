@@ -724,18 +724,18 @@ data_object_vtbl := sys.ole_IDataObject_Vtbl {
 }
 
 @(private = "file")
-data_object_query_interface :: proc "system" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
+data_object_query_interface :: proc "com" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
 	return answer_interface(this, riid, out, sys.ole_IID_IDataObject)
 }
 
 @(private = "file")
-data_object_add_ref :: proc "system" (this: ^win.IUnknown) -> win.ULONG {
+data_object_add_ref :: proc "com" (this: ^win.IUnknown) -> win.ULONG {
 	object := cast(^Data_Object)this
 	return win.ULONG(intrinsics.atomic_add(&object.refs, 1) + 1)
 }
 
 @(private = "file")
-data_object_release_ref :: proc "system" (this: ^win.IUnknown) -> win.ULONG {
+data_object_release_ref :: proc "com" (this: ^win.IUnknown) -> win.ULONG {
 	object := cast(^Data_Object)this
 	left := intrinsics.atomic_sub(&object.refs, 1) - 1
 	if left == 0 {
@@ -890,17 +890,17 @@ drop_source_vtbl := sys.ole_IDropSource_Vtbl {
 }
 
 @(private = "file")
-drop_source_query_interface :: proc "system" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
+drop_source_query_interface :: proc "com" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
 	return answer_interface(this, riid, out, sys.ole_IID_IDropSource)
 }
 
 @(private = "file")
-drop_source_add_ref :: proc "system" (this: ^win.IUnknown) -> win.ULONG {
+drop_source_add_ref :: proc "com" (this: ^win.IUnknown) -> win.ULONG {
 	return win.ULONG(intrinsics.atomic_add(&(cast(^Drop_Source)this).refs, 1) + 1)
 }
 
 @(private = "file")
-drop_source_release :: proc "system" (this: ^win.IUnknown) -> win.ULONG {
+drop_source_release :: proc "com" (this: ^win.IUnknown) -> win.ULONG {
 	return win.ULONG(max(intrinsics.atomic_sub(&(cast(^Drop_Source)this).refs, 1) - 1, 0))
 }
 
@@ -943,17 +943,17 @@ drop_target_vtbl := sys.ole_IDropTarget_Vtbl {
 }
 
 @(private = "file")
-drop_target_query_interface :: proc "system" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
+drop_target_query_interface :: proc "com" (this: ^win.IUnknown, riid: win.REFIID, out: ^rawptr) -> win.HRESULT {
 	return answer_interface(this, riid, out, sys.ole_IID_IDropTarget)
 }
 
 @(private = "file")
-drop_target_add_ref :: proc "system" (this: ^win.IUnknown) -> win.ULONG {
+drop_target_add_ref :: proc "com" (this: ^win.IUnknown) -> win.ULONG {
 	return win.ULONG(intrinsics.atomic_add(&(cast(^Drop_Target)this).refs, 1) + 1)
 }
 
 @(private = "file")
-drop_target_release :: proc "system" (this: ^win.IUnknown) -> win.ULONG {
+drop_target_release :: proc "com" (this: ^win.IUnknown) -> win.ULONG {
 	return win.ULONG(max(intrinsics.atomic_sub(&(cast(^Drop_Target)this).refs, 1) - 1, 0))
 }
 
