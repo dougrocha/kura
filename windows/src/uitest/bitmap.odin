@@ -44,7 +44,7 @@ encode_png :: proc(b: Bitmap, allocator := context.allocator) -> (data: []u8, ok
 		c.int(b.height),
 		4,
 		raw_data(b.pixels),
-		c.int(b.width * 4),
+		c.ptrdiff_t(b.width * 4),
 	)
 	if wrote == 0 {
 		delete(sink.bytes)
