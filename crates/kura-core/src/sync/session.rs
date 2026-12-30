@@ -419,7 +419,7 @@ impl Library {
     ) -> Result<(Vec<(ImageHash, String)>, VersionVector)> {
         let mut loaded = load(tx).await?;
         for origin in loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)? {
-            tx.queue_values_after(origin, snapshot.vector.head(origin)).await?;
+            tx.queue_values_after(origin, snapshot.vector.head(origin), &BTreeSet::new()).await?;
         }
         for stamp in snapshot.docs.iter().flat_map(|(_, doc)| doc.stamps()) {
             loaded.clock.observe(&stamp);
@@ -541,13 +541,15 @@ impl Library {
         let mut tx = self.store().begin_write().await?;
         let mut loaded = load(&mut tx).await?;
         let before = loaded.log.vector().head(origin);
-        loaded.log.cut_fork(origin, their_run.ops()).map_err(|e| {
+        let dropped = loaded.log.cut_fork(origin, their_run.ops()).map_err(|e| {
             Error::Sync(format!("the peer sent a broken history of device {origin}, so nothing was changed: {e}"))
         })?;
         let after = loaded.log.vector().head(origin);
         let cut = before != after;
         if cut {
-            tx.queue_values_after(origin, after).await?;
+            // Re-sent edits can be older than the edit before them, so the head alone misses some.
+            let dropped = dropped.iter().map(|op| op.stamp).collect();
+            tx.queue_values_after(origin, after, &dropped).await?;
         }
         loaded.rebirth_if_me(origin);
         loaded.save(&mut tx).await?;
@@ -596,32 +598,25 @@ impl Library {
             edits.extend(doc.reassert(&image, &stamps, &held, me));
         }
         let sent = edits.len();
-        let mut dropped = self.record_oldest_first(&mut tx, edits).await?;
+        edits.sort_by_key(|(_, stamp)| *stamp);
+        let mut dropped = Vec::new();
+        for (edit, stamp) in edits {
+            dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
+        }
         // Peers refuse a snapshot whose docs hold a stamp of ours newer than our last edit.
+        // The same value at the same stamp changes nothing else.
         let head = tx.head_of(me).await?.map(|head| head.stamp);
         let docs = tx.all_docs().await?;
         let mine = docs.iter().flat_map(|(image, doc)| doc.stamps().map(move |stamp| (stamp, image, doc)));
         let newest = mine.filter(|(stamp, ..)| stamp.replica() == me).max_by_key(|(stamp, ..)| *stamp);
-        if let Some((stamp, image, doc)) = newest.filter(|(stamp, ..)| Some(*stamp) > head) {
-            let again = doc.reassert(image, &BTreeSet::from([stamp]), &super::ImageDoc::default(), me);
-            dropped.extend(self.record_oldest_first(&mut tx, again).await?);
+        if let Some((stamp, image, doc)) = newest.filter(|(stamp, ..)| Some(*stamp) > head)
+            && let Some(edit) = doc.edit_at(image, stamp)
+        {
+            dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
         }
         tx.commit().await?;
         self.tidy(dropped, Vec::new()).await;
         Ok(sent)
-    }
-
-    async fn record_oldest_first(
-        &self,
-        tx: &mut Tx,
-        mut edits: Vec<(Edit, Stamp)>,
-    ) -> Result<Vec<(ImageHash, String)>> {
-        edits.sort_by_key(|(_, stamp)| *stamp);
-        let mut dropped = Vec::new();
-        for (edit, stamp) in edits {
-            dropped.extend(record::record_local_at(tx, self.layout(), edit, stamp).await?.dropped);
-        }
-        Ok(dropped)
     }
 
     async fn fetch_files(

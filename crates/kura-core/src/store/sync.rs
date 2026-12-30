@@ -442,9 +442,15 @@ impl Tx {
         Ok(())
     }
 
-    pub(crate) async fn queue_values_after(&mut self, origin: ReplicaId, head: Option<Head>) -> Result<()> {
+    pub(crate) async fn queue_values_after(
+        &mut self,
+        origin: ReplicaId,
+        head: Option<Head>,
+        dropped: &BTreeSet<Stamp>,
+    ) -> Result<()> {
+        let lost = |stamp: &Stamp| head.is_none_or(|head| *stamp > head.stamp) || dropped.contains(stamp);
         for (image, doc) in self.all_docs().await? {
-            for stamp in doc.stamps().filter(|s| s.replica() == origin && head.is_none_or(|h| *s > h.stamp)) {
+            for stamp in doc.stamps().filter(|stamp| stamp.replica() == origin && lost(stamp)) {
                 let (image, stamp) = (image.as_str(), stamp.to_string());
                 sqlx::query!("INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)", image, stamp)
                     .execute(&mut *self.tx)

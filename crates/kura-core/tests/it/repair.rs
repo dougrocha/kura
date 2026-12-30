@@ -6,7 +6,7 @@ use std::{
 use crate::common::copy_dir;
 use kura_core::{
     Hello, ImageFilter, ImageHash, ImageName, Library, LibraryPaths, Limits, Peer, PullReply, ReplicaId, Result,
-    SnapshotCursor, Source, Tag, VersionVector,
+    SnapshotCursor, Source, Tag, Timestamp, VersionVector,
 };
 
 fn png(seed: u8) -> Vec<u8> {
@@ -118,37 +118,67 @@ async fn a_repair_takes_the_peers_history_and_keeps_the_forks_edits() {
     assert!(again.repaired.is_empty() && again.reasserted == 0, "{again:?}");
 }
 
-struct SnapshotFirst<'a>(&'a Library);
+async fn open_with_clock(root: &Path, now: fn() -> Timestamp) -> Library {
+    let limits = Limits { now, replica: Some(ReplicaId::from_bytes([1; 32])), ..crate::common::quick() };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
 
-impl Peer for SnapshotFirst<'_> {
-    async fn hello(&self) -> Result<Hello> {
-        self.0.hello().await
-    }
-    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
-        if have.iter().next().is_some() {
-            return self.0.pull(have, limit, cursor).await;
-        }
-        let start = "0".repeat(64).parse().unwrap();
-        let after = cursor.and_then(|cursor| cursor.after.clone()).or(Some(start));
-        self.0.sync_pull_paged(have, Some(limit), Some(&SnapshotCursor { after })).await
-    }
-    async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
-        self.0.file(hash).await
+fn a_minute_fast() -> Timestamp {
+    static AT: std::sync::OnceLock<Timestamp> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| Timestamp::from_second(Timestamp::now().as_second() + 60).unwrap())
+}
+
+#[tokio::test]
+async fn a_repair_after_newer_edits_leaves_new_devices_able_to_sync_and_an_unseen_delete_in_force() {
+    let f = forked(true, true).await;
+    let c_root = f._tmp.path().join("c");
+    f.c.close().await;
+    let c = open_with_clock(&c_root, a_minute_fast).await;
+    let dog = add(&c, 2, "dog").await;
+    let offline =
+        open_with_clock(&f._tmp.path().join("offline"), || Timestamp::from_second(1_700_000_000).unwrap()).await;
+    offline.pull_from(&c).await.unwrap();
+    offline.delete(dog.hash()).await.unwrap();
+
+    c.repair_from(&f.b).await.unwrap();
+    let new = open(&f._tmp.path().join("new")).await;
+    assert!(new.pull_from(&c).await.unwrap().snapshot);
+    assert_eq!(view(&new).await, view(&c).await);
+
+    offline.repair_from(&c).await.unwrap();
+    c.pull_from(&offline).await.unwrap();
+    for lib in [&c, &offline] {
+        let rows = view(lib).await;
+        assert!(rows.iter().all(|row| row.0 != dog.hash().to_string()), "the delete still wins: {rows:?}");
     }
 }
 
 #[tokio::test]
-async fn a_new_device_takes_a_snapshot_from_one_that_repaired_after_newer_edits_of_its_own() {
+async fn a_second_repair_sends_on_what_the_first_one_re_sent() {
     let f = forked(false, true).await;
-    let dog = add(&f.c, 2, "dog").await;
-    let _ = f.c.tag(dog.hash(), &[tag("newest")]).await.unwrap();
-    f.c.repair_from(&f.b).await.unwrap();
+    let (d_root, backup) = (f._tmp.path().join("d"), f._tmp.path().join("d-backup"));
+    let d = open_with_clock(&d_root, a_minute_fast).await;
+    let dog = add(&d, 2, "dog").await;
+    d.close().await;
+    copy_dir(&d_root, &backup);
 
-    let new = open(&f._tmp.path().join("new")).await;
-    assert!(new.pull_from(&SnapshotFirst(&f.c)).await.unwrap().snapshot);
-    assert_eq!(view(&new).await, view(&f.c).await);
-    f.b.pull_from(&f.c).await.unwrap();
-    assert_eq!(view(&f.b).await, view(&f.c).await);
+    let d = open_with_clock(&d_root, a_minute_fast).await;
+    d.pull_from(&open(&f.x_root).await).await.unwrap();
+    assert_eq!(d.repair_from(&f.b).await.unwrap().reasserted, 2);
+    let e = open(&f._tmp.path().join("e")).await;
+    e.pull_from(&d).await.unwrap();
+    d.close().await;
+
+    std::fs::remove_dir_all(&d_root).unwrap();
+    copy_dir(&backup, &d_root);
+    let d = open_with_clock(&d_root, a_minute_fast).await;
+    let _ = d.tag(dog.hash(), &[tag("other")]).await.unwrap();
+    d.pull_from(&f.b).await.unwrap();
+    assert_eq!(e.repair_from(&d).await.unwrap().repaired.len(), 1);
+
+    d.pull_from(&e).await.unwrap();
+    assert_eq!(view(&d).await, view(&e).await);
+    assert!(view(&d).await.iter().any(|row| row.1 == "forky" && row.2 == ["fork", "real"]));
 }
 
 #[tokio::test]
