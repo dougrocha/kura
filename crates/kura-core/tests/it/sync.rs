@@ -146,6 +146,76 @@ async fn a_delete_reaches_every_copy_and_stays() {
     assert_eq!(names(&view(&arsene).await), ["cat-again"]);
 }
 
+async fn open_at(root: &Path, now: fn() -> kura_core::Timestamp) -> Library {
+    let limits = kura_core::Limits { now, ..crate::common::quick() };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
+
+fn early() -> kura_core::Timestamp {
+    kura_core::Timestamp::from_second(1_700_000_000).unwrap()
+}
+
+fn late() -> kura_core::Timestamp {
+    kura_core::Timestamp::from_second(1_700_000_100).unwrap()
+}
+
+#[tokio::test]
+async fn an_edit_newer_than_a_delete_brings_the_image_back_everywhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_at(&tmp.path().join("mac"), early).await;
+    let arsene = open_at(&tmp.path().join("arsene"), late).await;
+    let phone = open(&tmp.path().join("phone")).await;
+    let mut images = Vec::new();
+    for (seed, title) in [(1, "renamed"), (2, "tagged"), (3, "untagged"), (4, "captioned"), (5, "scanned"), (6, "left")]
+    {
+        images.push(add(&mac, seed, title, &["funny"]).await);
+    }
+    arsene.pull_from(&mac).await.unwrap();
+    phone.pull_from(&mac).await.unwrap();
+    for image in &images {
+        mac.delete(image.hash()).await.unwrap();
+    }
+    phone.pull_from(&mac).await.unwrap();
+    assert!(view(&phone).await.is_empty(), "nobody has edited them yet");
+
+    let _ = arsene.rename(images[0].hash(), name("new-name")).await.unwrap();
+    let _ = arsene.tag(images[1].hash(), &[tag("cats")]).await.unwrap();
+    let _ = arsene.untag(images[2].hash(), &tag("funny")).await.unwrap();
+    let typed = CaptionEdit::Manual(CaptionText::normalize("typed"));
+    let _ = arsene.set_caption(images[3].hash(), typed).await.unwrap();
+    let scanned =
+        CaptionEdit::Ocr { outcome: CaptionText::normalize("read"), engine: Engine::parse("vision:1").unwrap() };
+    let _ = arsene.set_caption(images[4].hash(), scanned).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    phone.pull_from(&mac).await.unwrap();
+
+    let rows = view(&arsene).await;
+    assert_eq!(names(&rows), ["captioned", "new-name", "tagged", "untagged"]);
+    for lib in [&mac, &phone] {
+        assert_eq!(view(lib).await, rows);
+        assert_every_row_has_its_file(lib).await;
+    }
+
+    arsene.delete(images[1].hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    assert_eq!(names(&view(&mac).await), ["captioned", "new-name", "untagged"], "a later delete still deletes");
+}
+
+#[tokio::test]
+async fn a_delete_newer_than_an_edit_still_deletes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_at(&tmp.path().join("mac"), early).await;
+    let arsene = open_at(&tmp.path().join("arsene"), late).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    arsene.pull_from(&mac).await.unwrap();
+
+    arsene.delete(cat.hash()).await.unwrap();
+    let _ = mac.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    assert!(view(&mac).await.is_empty());
+    assert!(view(&arsene).await.is_empty());
+}
+
 #[tokio::test]
 async fn a_device_behind_the_trimmed_log_gets_a_snapshot() {
     let tmp = tempfile::tempdir().unwrap();

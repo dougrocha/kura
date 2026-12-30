@@ -122,7 +122,7 @@ pub(crate) struct View<'a> {
 
 impl ImageDoc {
     pub(crate) fn view(&self) -> Option<View<'_>> {
-        if !self.present.as_ref().is_some_and(|p| *p.value()) {
+        if !self.is_kept() {
             return None;
         }
         Some(View {
@@ -132,6 +132,18 @@ impl ImageDoc {
             ocr: self.caption(CaptionSource::Ocr),
             manual: self.caption(CaptionSource::Manual),
         })
+    }
+
+    fn is_kept(&self) -> bool {
+        self.present.as_ref().is_some_and(|p| *p.value() || self.last_user_edit().is_some_and(|edit| edit > p.stamp()))
+    }
+
+    // Leaves out `ocr`: devices write it by themselves, so a scan would bring back a deleted image.
+    fn last_user_edit(&self) -> Option<Stamp> {
+        let name = self.name.iter().map(Lww::stamp);
+        let tags = self.tags.entries().map(|(_, entry)| entry.stamp());
+        let manual = self.manual.iter().map(Lww::stamp);
+        name.chain(tags).chain(manual).max()
     }
 
     pub(crate) fn reassert(
