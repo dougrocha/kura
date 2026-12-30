@@ -396,13 +396,13 @@ impl Tx {
     pub(crate) async fn waiting_for_files(&mut self) -> Result<Vec<(ImageHash, ImageDoc)>> {
         let rows = sqlx::query!(
             r#"SELECT image_hash AS "hash!", doc AS "doc!" FROM sync_docs
-               WHERE json_extract(doc, '$.present.value') = 1
-                 AND image_hash NOT IN (SELECT hash FROM images)"#
+               WHERE image_hash NOT IN (SELECT hash FROM images)"#
         )
         .fetch_all(&mut *self.tx)
         .await
         .internal("finding missing files")?;
-        rows.into_iter().map(|r| doc_row(r.hash, &r.doc)).collect()
+        let docs = rows.into_iter().map(|r| doc_row(r.hash, &r.doc));
+        docs.filter(|row| row.as_ref().map_or(true, |(_, doc)| doc.view().is_some())).collect()
     }
 
     pub(crate) async fn caption_rows(

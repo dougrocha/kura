@@ -412,10 +412,16 @@ def prove_sync(ev):
     ev.check(until(lambda: a.images().get("alpha") == ["bird", "cat"], 20), "an edit on b reaches a by itself", a.images())
     ev.check(stop(b.server()["pid"]), "b's server is stopped")
     ev.cli(a, "rename", "beta", "delta"), ev.cli(b, "tag", "beta", "moon")
+    ev.cli(a, "remove", "alpha"), ev.cli(b, "tag", "alpha", "sun")
     b.serve()
     ev.check(b.control("GET", "/sync/devices")["paired"] != [], "b still knows a after a restart")
     ev.cli(b, "sync", "pull", a.server()["sync"])
     ev.check(b.images().get("delta") == ["dog", "moon"], "edits made on both sides while apart are both kept", b.images())
+    ev.cli(a, "sync", "pull", b.server()["sync"])
+    kept = lambda: [i.images().get("alpha") for i in (a, b)] == [["bird", "cat", "sun"]] * 2
+    ev.check(until(kept, 20), "a picture edited after the other side deleted it comes back", (a.images(), b.images()))
+    files = [sorted(p.name for p in (i.library / "pictures").glob("*.png")) for i in (a, b)]
+    ev.check(files[0] == files[1] and len(files[0]) == 2, "with its file on both", files)
     spec_reminder(ev)
 
 

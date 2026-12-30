@@ -122,7 +122,7 @@ pub(crate) struct View<'a> {
 
 impl ImageDoc {
     pub(crate) fn view(&self) -> Option<View<'_>> {
-        if !self.present.as_ref().is_some_and(|p| *p.value()) {
+        if !self.is_kept() {
             return None;
         }
         Some(View {
@@ -132,6 +132,31 @@ impl ImageDoc {
             ocr: self.caption(CaptionSource::Ocr),
             manual: self.caption(CaptionSource::Manual),
         })
+    }
+
+    fn is_kept(&self) -> bool {
+        self.present.as_ref().is_some_and(|p| *p.value() || self.last_user_edit().is_some_and(|edit| edit > p.stamp()))
+    }
+
+    // Leaves out `ocr`: devices write it by themselves, so a scan would bring back a deleted image.
+    fn last_user_edit(&self) -> Option<Stamp> {
+        let name = self.name.iter().map(Lww::stamp);
+        let tags = self.tags.entries().map(|(_, entry)| entry.stamp());
+        let manual = self.manual.iter().map(Lww::stamp);
+        name.chain(tags).chain(manual).max()
+    }
+
+    fn winning_edit(&self, image: &ImageHash) -> Option<Edit> {
+        let last = self.last_user_edit()?;
+        let image = image.clone();
+        if let Some(name) = self.name.as_ref().filter(|name| name.stamp() == last) {
+            return Some(Edit::Rename { image, name: name.value().clone() });
+        }
+        if let Some((tag, entry)) = self.tags.entries().find(|(_, entry)| entry.stamp() == last) {
+            return Some(Edit::Tag { image, tag: tag.clone(), present: *entry.value() });
+        }
+        let value = self.manual.as_ref()?.value().clone();
+        Some(Edit::Caption { image, source: CaptionSource::Manual, value })
     }
 
     pub(crate) fn reassert(
@@ -185,6 +210,17 @@ impl ImageDoc {
                 let edit = Edit::Caption { image: image.clone(), source, value: value.value().clone() };
                 edits.push((edit, just_after(value.stamp())));
             }
+        }
+        let mut sent = self.clone();
+        for (edit, stamp) in &edits {
+            sent.merge_from(&edit.delta(*stamp));
+        }
+        match (self.is_kept(), sent.is_kept(), &sent.present, sent.last_user_edit()) {
+            (true, false, Some(delete), _) => {
+                edits.extend(self.winning_edit(image).map(|edit| (edit, just_after(delete.stamp()))));
+            }
+            (false, true, _, Some(last)) => edits.push((Edit::Delete { image: image.clone() }, just_after(last))),
+            _ => {}
         }
         edits
     }
@@ -337,6 +373,40 @@ mod tests {
         assert!(doc.view().is_none(), "an add older than the delete stays deleted");
         doc.merge_from(&add("cat", 300, MAC));
         assert!(doc.view().is_some());
+    }
+
+    #[test]
+    fn a_repair_never_changes_whether_a_delete_or_an_edit_won_nor_undoes_a_rename_it_has_not_seen() {
+        let fork = ReplicaId::from_bytes([3; 32]);
+        let tag = Edit::Tag { image: hash(), tag: Tag::parse("cats").unwrap(), present: true };
+        let caption = CaptionValue { text: "typed".into(), engine: None };
+        let caption = Edit::Caption { image: hash(), source: CaptionSource::Manual, value: Some(caption) };
+        let delete = Edit::Delete { image: hash() };
+        let unseen = Edit::Rename { image: hash(), name: ImageName::parse("offline").unwrap() };
+        let unseen = unseen.delta(Stamp::new(150, 0, ARSENE));
+        let (early, late) = (Stamp::new(200, 0, MAC), Stamp::new(200, 1, MAC));
+        for (lost, won) in [(&delete, &tag), (&delete, &caption), (&tag, &delete), (&caption, &delete)] {
+            let shared = add("cat", 100, MAC);
+            let mut mine = shared.clone();
+            mine.merge_from(&lost.delta(early));
+            mine.merge_from(&won.delta(late));
+            let before = mine.view().is_some();
+            for (forked, held) in [(early, won.delta(late)), (late, lost.delta(early))] {
+                let mut peer = shared.clone();
+                peer.merge_from(&held);
+                peer.merge_from(&unseen);
+                let mut healed = mine.clone();
+                for (edit, stamp) in mine.reassert(&hash(), &[forked].into(), &held, fork) {
+                    healed.merge_from(&edit.delta(stamp));
+                    peer.merge_from(&edit.delta(stamp));
+                }
+                healed.merge_from(&unseen);
+                for doc in [healed, peer] {
+                    assert_eq!(doc.view().is_some(), before, "{won:?} won, {forked:?} was cut");
+                    assert_eq!(doc.name.unwrap().value().as_str(), "offline", "{won:?} won, {forked:?} was cut");
+                }
+            }
+        }
     }
 
     #[test]
