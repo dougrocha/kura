@@ -33,10 +33,9 @@ preview cache is always safe to delete.
   (`mise install`)
 
 Copying an image puts it on the clipboard as a file, so it pastes into chat
-apps as an attachment (GIFs stay animated). On macOS it's also copied as a
-picture, for apps like Notes and Preview; this uses the built-in `osascript`.
-On Windows it's also copied as a picture. On Linux it needs Wayland and
-`wl-copy`, and opening an image uses `xdg-open`.
+apps as an attachment (GIFs stay animated). On macOS and Windows it's also
+copied as a picture, for apps like Notes and Preview. On Linux it needs Wayland
+and `wl-copy`, and opening an image uses `xdg-open`.
 Image previews need a terminal that can draw images, such as kitty, Ghostty,
 WezTerm, or one with sixel support.
 

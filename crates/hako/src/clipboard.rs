@@ -228,89 +228,69 @@ mod wayland {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::{
-        io::{Read, Write},
-        path::Path,
-        process::{Command, Stdio},
+    use std::path::Path;
+
+    use objc2::{
+        rc::{Retained, autoreleasepool},
+        runtime::ProtocolObject,
     };
+    use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
     use super::{Clipboard, ClipboardError};
     use crate::mime_type::MimeType;
 
-    // An image goes on as its data and as a file URL: apps that paste pictures take the data;
-    // Messages, Slack and Discord attach the file, which keeps GIFs animated.
-    const WRITE: &str = r#"use framework "AppKit"
-on run argv
-    set ca to current application
-    set theItem to ca's NSPasteboardItem's new()
-    if item 2 of argv is "text" then
-        theItem's setString:(item 3 of argv) forType:"public.utf8-plain-text"
-    else
-        set {thePath, theType} to items 3 thru 4 of argv
-        set theData to ca's NSData's dataWithContentsOfFile:thePath
-        if theData is missing value then error "can't read " & thePath
-        theItem's setData:theData forType:theType
-        theItem's setString:((ca's NSURL's fileURLWithPath:thePath)'s absoluteString()) forType:"public.file-url"
-    end if
-    if item 1 of argv is "" then
-        set board to ca's NSPasteboard's generalPasteboard()
-    else
-        set board to ca's NSPasteboard's pasteboardWithName:(item 1 of argv)
-    end if
-    board's clearContents()
-    if not (board's writeObjects:{theItem}) then error "the pasteboard refused the item"
-end run"#;
-
     pub(super) struct MacClipboard {
-        pasteboard: String,
+        pasteboard: Retained<NSPasteboard>,
     }
 
     impl MacClipboard {
         pub(super) fn general() -> Self {
-            Self { pasteboard: String::new() }
+            Self { pasteboard: NSPasteboard::generalPasteboard() }
         }
 
-        #[cfg(test)]
-        fn named(name: &str) -> Self {
-            Self { pasteboard: name.to_owned() }
+        fn replace_with(&self, item: Retained<NSPasteboardItem>) -> Result<(), ClipboardError> {
+            self.pasteboard.clearContents();
+            let items = NSArray::from_retained_slice(&[ProtocolObject::<dyn NSPasteboardWriting>::from_retained(item)]);
+            accepted(self.pasteboard.writeObjects(&items))
         }
+    }
 
-        fn run(&self, args: &[&str]) -> Result<(), ClipboardError> {
-            let mut child = Command::new("osascript")
-                .arg("-")
-                .arg(&self.pasteboard)
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()?;
-            child.stdin.take().expect("stdin is piped").write_all(WRITE.as_bytes())?;
-            let output = child.wait_with_output()?;
-            if output.status.success() {
-                Ok(())
-            } else {
-                Err(ClipboardError::Command(String::from_utf8_lossy(&output.stderr).trim().to_owned()))
-            }
-        }
+    fn accepted(ok: bool) -> Result<(), ClipboardError> {
+        if ok { Ok(()) } else { Err(ClipboardError::Refused) }
     }
 
     impl Clipboard for MacClipboard {
         fn write(&self, text: &str) -> Result<(), ClipboardError> {
-            self.run(&["text", text])
+            autoreleasepool(|_| {
+                let item = NSPasteboardItem::new();
+                accepted(
+                    item.setString_forType(&NSString::from_str(text), &NSString::from_str("public.utf8-plain-text")),
+                )?;
+                self.replace_with(item)
+            })
         }
 
+        // An image goes on as its data and as a file URL: apps that paste pictures take the data;
+        // Messages, Slack and Discord attach the file, which keeps GIFs animated.
         fn write_image(&self, path: &Path) -> Result<(), ClipboardError> {
             let path = path.canonicalize()?;
-            let mut head = [0; 12];
-            let read = std::fs::File::open(&path)?.read(&mut head)?;
-            let type_id = match MimeType::from_bytes(&head[..read])? {
+            let bytes = std::fs::read(&path)?;
+            let type_id = match MimeType::from_bytes(&bytes)? {
                 MimeType::Png => "public.png",
                 MimeType::Jpeg => "public.jpeg",
                 MimeType::Gif => "com.compuserve.gif",
                 MimeType::WebP => "org.webmproject.webp",
             };
             let path = path.to_str().ok_or(ClipboardError::NonUtf8Path)?;
-            self.run(&["image", path, type_id])
+            autoreleasepool(|_| {
+                let url = NSURL::fileURLWithPath(&NSString::from_str(path)).absoluteString();
+                let url = url.ok_or(ClipboardError::Refused)?;
+                let item = NSPasteboardItem::new();
+                accepted(item.setData_forType(&NSData::with_bytes(&bytes), &NSString::from_str(type_id)))?;
+                accepted(item.setString_forType(&url, &NSString::from_str("public.file-url")))?;
+                self.replace_with(item)
+            })
         }
     }
 
@@ -318,64 +298,79 @@ end run"#;
     mod tests {
         use super::*;
 
-        fn read_back(name: &str) -> String {
-            let script = r#"use framework "AppKit"
-on run {theName}
-    set board to current application's NSPasteboard's pasteboardWithName:theName
-    set theTypes to (board's types()) as list
-    set theURL to board's stringForType:"public.file-url"
-    set theText to board's stringForType:"public.utf8-plain-text"
-    set theData to board's dataForType:"com.compuserve.gif"
-    set theLength to 0
-    if theData is not missing value then set theLength to theData's |length|()
-    board's releaseGlobally()
-    set AppleScript's text item delimiters to ","
-    return (theTypes as text) & linefeed & (theURL as text) & linefeed & (theText as text) & linefeed & theLength
-end run"#;
-            let output = Command::new("osascript").arg("-e").arg(script).arg(name).output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            String::from_utf8(output.stdout).unwrap()
+        const TWO_FRAME_GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00!\xf9\x04\x01\x0a\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00!\xf9\x04\x01\x0a\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02L\x01\x00;";
+
+        struct PrivateClipboard(MacClipboard);
+
+        impl PrivateClipboard {
+            fn new() -> Self {
+                Self(MacClipboard { pasteboard: NSPasteboard::pasteboardWithUniqueName() })
+            }
+
+            fn text(&self, type_id: &str) -> Option<String> {
+                self.0.pasteboard.stringForType(&NSString::from_str(type_id)).map(|text| text.to_string())
+            }
+
+            fn data(&self, type_id: &str) -> Option<Vec<u8>> {
+                self.0.pasteboard.dataForType(&NSString::from_str(type_id)).map(|data| data.to_vec())
+            }
+
+            fn items(&self) -> usize {
+                self.0.pasteboard.pasteboardItems().map_or(0, |items| items.count())
+            }
         }
 
-        fn unique(label: &str) -> String {
-            format!("hako-test-{label}-{}", std::process::id())
+        impl Drop for PrivateClipboard {
+            fn drop(&mut self) {
+                self.0.pasteboard.clearContents();
+            }
         }
 
-        #[test]
-        fn writes_image_data_and_file_url() {
-            let dir = std::env::temp_dir().join(unique("dir"));
-            std::fs::create_dir_all(&dir).unwrap();
-            let gif = dir.join("cat jam.gif");
-            let bytes: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
-            std::fs::write(&gif, bytes).unwrap();
-
-            let name = unique("image");
-            MacClipboard::named(&name).write_image(&gif).unwrap();
-            let back = read_back(&name);
-            std::fs::remove_dir_all(&dir).unwrap();
-
-            let mut lines = back.lines();
-            let types = lines.next().unwrap();
-            assert!(types.contains("com.compuserve.gif"), "{types}");
-            assert!(types.contains("public.file-url"), "{types}");
-            assert!(lines.next().unwrap().ends_with("/cat%20jam.gif"));
-            assert_eq!(lines.nth(1), Some(bytes.len().to_string().as_str()), "the whole file is on the pasteboard");
+        fn temp_file(name: &str, bytes: &[u8]) -> tempfile::TempDir {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+            dir
         }
 
         #[test]
-        fn writes_text() {
-            let name = unique("text");
-            MacClipboard::named(&name).write("hello, kura").unwrap();
-            assert_eq!(read_back(&name).lines().nth(2), Some("hello, kura"));
+        fn an_animated_gif_is_copied_whole_as_a_picture_and_as_its_file() {
+            let dir = temp_file("cat jam é.gif", TWO_FRAME_GIF);
+            let clipboard = PrivateClipboard::new();
+            clipboard.0.write_image(&dir.path().join("cat jam é.gif")).unwrap();
+
+            assert_eq!(clipboard.items(), 1, "one item, so an app pastes it once");
+            assert_eq!(clipboard.data("com.compuserve.gif").as_deref(), Some(TWO_FRAME_GIF));
+            let url = clipboard.text("public.file-url").unwrap();
+            let file = NSURL::URLWithString(&NSString::from_str(&url)).unwrap().path().unwrap().to_string();
+            assert_eq!(std::fs::read(file).unwrap(), TWO_FRAME_GIF);
         }
 
         #[test]
-        fn rejects_files_that_are_not_images() {
-            let file = std::env::temp_dir().join(unique("notes")).with_extension("txt");
-            std::fs::write(&file, "not an image").unwrap();
-            let result = MacClipboard::named(&unique("bad")).write_image(&file);
-            std::fs::remove_file(&file).unwrap();
-            assert!(matches!(result, Err(ClipboardError::MimeType(_))));
+        fn each_image_type_is_named_for_the_apps_that_paste_it() {
+            for (bytes, type_id) in [
+                (&b"\x89PNG\r\n\x1a\n\0\0\0\0"[..], "public.png"),
+                (b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01", "public.jpeg"),
+                (b"RIFF\0\0\0\0WEBP", "org.webmproject.webp"),
+            ] {
+                let dir = temp_file("meme", bytes);
+                let clipboard = PrivateClipboard::new();
+                clipboard.0.write_image(&dir.path().join("meme")).unwrap();
+                assert_eq!(clipboard.data(type_id).as_deref(), Some(bytes), "{type_id}");
+            }
+        }
+
+        #[test]
+        fn a_copy_replaces_the_last_one_and_a_failed_copy_keeps_it() {
+            let dir = temp_file("cat.gif", TWO_FRAME_GIF);
+            std::fs::write(dir.path().join("notes.txt"), "not an image").unwrap();
+            let clipboard = PrivateClipboard::new();
+            clipboard.0.write_image(&dir.path().join("cat.gif")).unwrap();
+            clipboard.0.write("hello, kura").unwrap();
+            assert_eq!(clipboard.data("com.compuserve.gif"), None);
+
+            let refused = clipboard.0.write_image(&dir.path().join("notes.txt"));
+            assert!(matches!(refused, Err(ClipboardError::MimeType(_))));
+            assert_eq!(clipboard.text("public.utf8-plain-text").as_deref(), Some("hello, kura"));
         }
     }
 }
@@ -388,6 +383,8 @@ pub enum ClipboardError {
     UnsupportedPlatform,
     #[error("the clipboard command failed: {0}")]
     Command(String),
+    #[error("the clipboard refused the copy")]
+    Refused,
     #[error("the file's path isn't valid UTF-8")]
     NonUtf8Path,
     #[error(transparent)]
