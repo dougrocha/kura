@@ -118,6 +118,39 @@ async fn a_repair_takes_the_peers_history_and_keeps_the_forks_edits() {
     assert!(again.repaired.is_empty() && again.reasserted == 0, "{again:?}");
 }
 
+struct SnapshotFirst<'a>(&'a Library);
+
+impl Peer for SnapshotFirst<'_> {
+    async fn hello(&self) -> Result<Hello> {
+        self.0.hello().await
+    }
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
+        if have.iter().next().is_some() {
+            return self.0.pull(have, limit, cursor).await;
+        }
+        let start = "0".repeat(64).parse().unwrap();
+        let after = cursor.and_then(|cursor| cursor.after.clone()).or(Some(start));
+        self.0.sync_pull_paged(have, Some(limit), Some(&SnapshotCursor { after })).await
+    }
+    async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
+        self.0.file(hash).await
+    }
+}
+
+#[tokio::test]
+async fn a_new_device_takes_a_snapshot_from_one_that_repaired_after_newer_edits_of_its_own() {
+    let f = forked(false, true).await;
+    let dog = add(&f.c, 2, "dog").await;
+    let _ = f.c.tag(dog.hash(), &[tag("newest")]).await.unwrap();
+    f.c.repair_from(&f.b).await.unwrap();
+
+    let new = open(&f._tmp.path().join("new")).await;
+    assert!(new.pull_from(&SnapshotFirst(&f.c)).await.unwrap().snapshot);
+    assert_eq!(view(&new).await, view(&f.c).await);
+    f.b.pull_from(&f.c).await.unwrap();
+    assert_eq!(view(&f.b).await, view(&f.c).await);
+}
+
 #[tokio::test]
 async fn a_forks_edit_that_a_later_edit_replaced_is_not_sent_again() {
     let f = forked(false, true).await;

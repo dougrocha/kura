@@ -588,19 +588,40 @@ impl Library {
         }
         let loaded = load(&mut tx).await?;
         let held = readable_held_writes(&loaded, &queued);
-        let mut sent = 0;
-        let mut dropped = Vec::new();
+        let me = loaded.replica.me;
+        let mut edits = Vec::new();
         for (image, stamps) in queued {
             let Some(doc) = tx.doc(&image).await? else { continue };
             let held = held.get(&image).cloned().unwrap_or_default();
-            for (edit, stamp) in doc.reassert(&image, &stamps, &held, loaded.replica.me) {
-                dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
-                sent += 1;
-            }
+            edits.extend(doc.reassert(&image, &stamps, &held, me));
+        }
+        let sent = edits.len();
+        let mut dropped = self.record_oldest_first(&mut tx, edits).await?;
+        // Peers refuse a snapshot whose docs hold a stamp of ours newer than our last edit.
+        let head = tx.head_of(me).await?.map(|head| head.stamp);
+        let docs = tx.all_docs().await?;
+        let mine = docs.iter().flat_map(|(image, doc)| doc.stamps().map(move |stamp| (stamp, image, doc)));
+        let newest = mine.filter(|(stamp, ..)| stamp.replica() == me).max_by_key(|(stamp, ..)| *stamp);
+        if let Some((stamp, image, doc)) = newest.filter(|(stamp, ..)| Some(*stamp) > head) {
+            let again = doc.reassert(image, &BTreeSet::from([stamp]), &super::ImageDoc::default(), me);
+            dropped.extend(self.record_oldest_first(&mut tx, again).await?);
         }
         tx.commit().await?;
         self.tidy(dropped, Vec::new()).await;
         Ok(sent)
+    }
+
+    async fn record_oldest_first(
+        &self,
+        tx: &mut Tx,
+        mut edits: Vec<(Edit, Stamp)>,
+    ) -> Result<Vec<(ImageHash, String)>> {
+        edits.sort_by_key(|(_, stamp)| *stamp);
+        let mut dropped = Vec::new();
+        for (edit, stamp) in edits {
+            dropped.extend(record::record_local_at(tx, self.layout(), edit, stamp).await?.dropped);
+        }
+        Ok(dropped)
     }
 
     async fn fetch_files(
