@@ -146,31 +146,17 @@ impl ImageDoc {
         name.chain(tags).chain(manual).max()
     }
 
-    pub(crate) fn edit_at(&self, image: &ImageHash, stamp: Stamp) -> Option<Edit> {
+    fn winning_edit(&self, image: &ImageHash) -> Option<Edit> {
+        let last = self.last_user_edit()?;
         let image = image.clone();
-        if let Some(name) = self.name.as_ref().filter(|name| name.stamp() == stamp) {
+        if let Some(name) = self.name.as_ref().filter(|name| name.stamp() == last) {
             return Some(Edit::Rename { image, name: name.value().clone() });
         }
-        if let Some((tag, entry)) = self.tags.entries().find(|(_, entry)| entry.stamp() == stamp) {
+        if let Some((tag, entry)) = self.tags.entries().find(|(_, entry)| entry.stamp() == last) {
             return Some(Edit::Tag { image, tag: tag.clone(), present: *entry.value() });
         }
-        for (source, field) in [(CaptionSource::Ocr, &self.ocr), (CaptionSource::Manual, &self.manual)] {
-            if let Some(caption) = field.as_ref().filter(|caption| caption.stamp() == stamp) {
-                return Some(Edit::Caption { image, source, value: caption.value().clone() });
-            }
-        }
-        let present = self.present.as_ref().filter(|present| present.stamp() == stamp)?;
-        if !present.value() {
-            return Some(Edit::Delete { image });
-        }
-        let (fixed, name) = (self.fixed.as_ref()?, self.name.as_ref()?);
-        Some(Edit::Add {
-            image,
-            name: name.value().clone(),
-            extension: fixed.extension.clone(),
-            created_at: fixed.created_at,
-            tags: Vec::new(),
-        })
+        let value = self.manual.as_ref()?.value().clone();
+        Some(Edit::Caption { image, source: CaptionSource::Manual, value })
     }
 
     pub(crate) fn reassert(
@@ -231,8 +217,7 @@ impl ImageDoc {
         }
         match (self.is_kept(), sent.is_kept(), &sent.present, sent.last_user_edit()) {
             (true, false, Some(delete), _) => {
-                let winner = self.last_user_edit().and_then(|last| self.edit_at(image, last));
-                edits.extend(winner.map(|edit| (edit, just_after(delete.stamp()))));
+                edits.extend(self.winning_edit(image).map(|edit| (edit, just_after(delete.stamp()))));
             }
             (false, true, _, Some(last)) => edits.push((Edit::Delete { image: image.clone() }, just_after(last))),
             _ => {}

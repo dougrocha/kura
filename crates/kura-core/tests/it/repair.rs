@@ -154,7 +154,7 @@ async fn a_repair_after_newer_edits_leaves_new_devices_able_to_sync_and_an_unsee
 }
 
 #[tokio::test]
-async fn a_second_repair_sends_on_what_the_first_one_re_sent() {
+async fn edits_a_repair_re_sent_survive_the_repaired_device_being_restored() {
     let f = forked(false, true).await;
     let (d_root, backup) = (f._tmp.path().join("d"), f._tmp.path().join("d-backup"));
     let d = open_with_clock(&d_root, a_minute_fast).await;
@@ -174,8 +174,7 @@ async fn a_second_repair_sends_on_what_the_first_one_re_sent() {
     let d = open_with_clock(&d_root, a_minute_fast).await;
     let _ = d.tag(dog.hash(), &[tag("other")]).await.unwrap();
     d.pull_from(&f.b).await.unwrap();
-    assert_eq!(e.repair_from(&d).await.unwrap().repaired.len(), 1);
-
+    e.pull_from(&d).await.unwrap();
     d.pull_from(&e).await.unwrap();
     assert_eq!(view(&d).await, view(&e).await);
     assert!(view(&d).await.iter().any(|row| row.1 == "forky" && row.2 == ["fork", "real"]));
