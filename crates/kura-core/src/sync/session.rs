@@ -45,12 +45,15 @@ impl TheirRun {
 }
 
 fn id_above(floor: ReplicaId) -> ReplicaId {
-    let sharing = |shared: usize| {
-        let mut bytes = *ReplicaId::random().as_bytes();
-        bytes[..shared].copy_from_slice(&floor.as_bytes()[..shared]);
-        ReplicaId::from_bytes(bytes)
+    let random = ReplicaId::random();
+    let floor = floor.as_bytes();
+    let Some(raised) = floor.iter().position(|byte| *byte < u8::MAX).filter(|_| random.as_bytes() <= floor) else {
+        return random;
     };
-    (0..16).map(sharing).find(|id| *id > floor).unwrap_or_else(ReplicaId::random)
+    let mut bytes = *random.as_bytes();
+    bytes[..raised].copy_from_slice(&floor[..raised]);
+    bytes[raised] = floor[raised] + 1;
+    ReplicaId::from_bytes(bytes)
 }
 
 fn vector_lacking(theirs: &VersionVector, origin: ReplicaId, base: Option<Head>) -> VersionVector {
@@ -428,11 +431,16 @@ impl Library {
         let replaced = loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)?;
         // The peer is ahead on these devices, so its docs hold all we took from them. A value they
         // lack comes from a history the peer never saw, cut off when that device was restored.
-        if !replaced.is_empty() {
+        if !replaced.is_empty() || !tx.queued_reassert().await?.is_empty() {
             let theirs: BTreeMap<_, _> = snapshot.docs.iter().map(|(image, doc)| (image, doc)).collect();
             let nothing = super::ImageDoc::default();
             for (image, doc) in tx.all_docs().await? {
-                let missing = doc.stamps_missing_from(theirs.get(&image).copied().unwrap_or(&nothing));
+                let theirs = theirs.get(&image).copied().unwrap_or(&nothing);
+                if doc.added_before(theirs) {
+                    // No edit has this stamp. It only has `reassert` look at the image.
+                    tx.queue_reassert(&image, Stamp::new(0, 0, ReplicaId::from_bytes([0; 32]))).await?;
+                }
+                let missing = doc.stamps_missing_from(theirs);
                 for stamp in missing.into_iter().filter(|stamp| replaced.contains(&stamp.replica())) {
                     tx.queue_reassert(&image, stamp).await?;
                 }
@@ -602,12 +610,9 @@ impl Library {
         }
         let mut tx = self.store().begin_write().await?;
         let queued = tx.take_reassert().await?;
-        if queued.is_empty() {
-            return Ok(0);
-        }
+        let Some(fork) = queued.values().flatten().map(Stamp::replica).max() else { return Ok(0) };
         let mut loaded = load(&mut tx).await?;
         let held = readable_held_writes(&loaded, &queued);
-        let Some(fork) = queued.values().flatten().map(Stamp::replica).max() else { return Ok(0) };
         let mut docs = Vec::new();
         for (image, stamps) in queued {
             let Some(doc) = tx.doc(&image).await? else { continue };
@@ -747,6 +752,16 @@ mod tests {
     async fn open(root: &Path, pull_page: usize) -> Library {
         let limits = Limits { flush_pictures: false, pull_page, ..Limits::default() };
         Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+    }
+
+    #[test]
+    fn a_new_id_always_sorts_after_the_one_it_replaces() {
+        for full in 0..32 {
+            let mut floor = [0xfe; 32];
+            floor[..full].fill(0xff);
+            let floor = scuttle_sync::ReplicaId::from_bytes(floor);
+            assert!(super::id_above(floor) > floor, "{full}");
+        }
     }
 
     #[tokio::test]

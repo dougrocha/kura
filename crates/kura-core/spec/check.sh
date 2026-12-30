@@ -26,19 +26,19 @@ holds() {
 
 breaks() {
     run "$1" "$2"
-    if grep -qE "Invariant [A-Za-z]+ is violated" "$work/$1-$2.log"; then
-        echo "spec: $1 $2 breaks $(grep -oE 'Invariant [A-Za-z]+ is violated' "$work/$1-$2.log" | head -1 | cut -d' ' -f2), as expected"
+    if grep -q "Invariant $3 is violated" "$work/$1-$2.log"; then
+        echo "spec: $1 $2 breaks $3, as expected"
     else
-        echo "spec: FAIL: $1 old rule \"$2\" should break an invariant; the model no longer finds its bug"
+        echo "spec: FAIL: $1 old rule \"$2\" should break $3; the model no longer finds its bug"
         tail -5 "$work/$1-$2.log"
         failed=1
     fi
 }
 
 holds CopySync value
-breaks CopySync stamp
-breaks CopySync valueOrBase
-breaks CopySync bump
+breaks CopySync stamp Agree
+breaks CopySync valueOrBase Agree
+breaks CopySync bump OfflineEditWins
 holds HiddenSplit missing
-breaks HiddenSplit newer
+breaks HiddenSplit newer Agree
 exit $failed

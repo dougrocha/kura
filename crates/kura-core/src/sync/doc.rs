@@ -177,26 +177,20 @@ impl ImageDoc {
         // re-sent edit keeps the original's time and counter and wins over it by `me` alone.
         let in_place_of = |stamp: Stamp| Stamp::new(stamp.wall_ms(), stamp.counter(), me);
         let mut edits = Vec::new();
-        let mut named = false;
+        let add = self.fixed.as_ref().zip(self.name.as_ref()).map(|(fixed, name)| Edit::Add {
+            image: image.clone(),
+            name: name.value().clone(),
+            extension: fixed.extension.clone(),
+            created_at: fixed.created_at,
+            tags: Vec::new(),
+        });
         if let Some(present) = self.present.as_ref().filter(|p| only_the_fork_wrote(stamps, p, held.present.as_ref())) {
-            match (*present.value(), &self.fixed, &self.name) {
-                (true, Some(fixed), Some(name)) => {
-                    let add = Edit::Add {
-                        image: image.clone(),
-                        name: name.value().clone(),
-                        extension: fixed.extension.clone(),
-                        created_at: fixed.created_at,
-                        tags: Vec::new(),
-                    };
-                    edits.push((add, in_place_of(present.stamp().max(name.stamp()))));
-                    named = true;
-                }
-                (false, ..) => edits.push((Edit::Delete { image: image.clone() }, in_place_of(present.stamp()))),
-                _ => {}
-            }
+            let edit = if *present.value() { add.clone() } else { Some(Edit::Delete { image: image.clone() }) };
+            edits.extend(edit.map(|edit| (edit, in_place_of(present.stamp()))));
         }
-        if let Some(name) = self.name.as_ref().filter(|n| !named && only_the_fork_wrote(stamps, n, held.name.as_ref()))
-        {
+        let added_at = edits.iter().find(|(edit, _)| matches!(edit, Edit::Add { .. })).map(|(_, stamp)| *stamp);
+        let name = self.name.as_ref().filter(|n| only_the_fork_wrote(stamps, n, held.name.as_ref()));
+        if let Some(name) = name.filter(|n| added_at != Some(in_place_of(n.stamp()))) {
             let rename = Edit::Rename { image: image.clone(), name: name.value().clone() };
             edits.push((rename, in_place_of(name.stamp())));
         }
@@ -212,6 +206,11 @@ impl ImageDoc {
                 let edit = Edit::Caption { image: image.clone(), source, value: value.value().clone() };
                 edits.push((edit, in_place_of(value.stamp())));
             }
+        }
+        // Peers can't show an image without its date and file type, which only an add carries. This
+        // one is older than any edit, so it changes nothing else.
+        if added_at.is_none() && self.is_kept() && held.fixed != self.fixed {
+            edits.extend(add.map(|add| (add, Stamp::new(0, 0, me))));
         }
         let mut sent = self.clone();
         for (edit, stamp) in &edits {
@@ -244,6 +243,10 @@ impl ImageDoc {
         let ocr = self.ocr.iter().map(Lww::stamp);
         let manual = self.manual.iter().map(Lww::stamp);
         present.chain(name).chain(tags).chain(ocr).chain(manual)
+    }
+
+    pub(crate) fn added_before(&self, other: &Self) -> bool {
+        self.fixed.as_ref().is_some_and(|ours| other.fixed.as_ref().is_none_or(|theirs| ours < theirs))
     }
 
     pub(crate) fn stamps_missing_from(&self, other: &Self) -> Vec<Stamp> {
@@ -441,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn a_re_sent_value_keeps_the_originals_time_and_is_never_below_the_name_it_carries() {
+    fn re_sent_values_keep_the_originals_time_and_leave_a_rename_from_another_device_alone() {
         const ME: ReplicaId = ReplicaId::from_bytes([3; 32]);
         let mut doc = add("cat", 100, MAC);
         doc.merge_from(
@@ -457,9 +460,21 @@ mod tests {
         let stamps: Vec<_> = edits.iter().map(|(_, stamp)| *stamp).collect();
         assert!(stamps.iter().all(|s| s.replica() == ME));
         assert!(matches!(edits[0].0, Edit::Add { .. }));
-        assert_eq!(stamps[0], Stamp::new(120, 4, ME), "the add carries the later name's time");
-        assert_eq!(stamps[1], Stamp::new(100, 0, ME), "the tag the add made");
-        assert_eq!(stamps[2], Stamp::new(130, 0, ME));
+        assert_eq!(stamps[0], Stamp::new(100, 0, ME));
+        assert!(stamps.contains(&Stamp::new(120, 4, ME)), "the rename goes out by itself: {stamps:?}");
+        assert!(stamps.contains(&Stamp::new(130, 0, ME)));
+
+        let rename = |name: &str, by| {
+            Edit::Rename { image: hash(), name: ImageName::parse(name).unwrap() }.delta(Stamp::new(120, 0, by))
+        };
+        let mut doc = add("cat", 100, ReplicaId::from_bytes([0; 32]));
+        doc.merge_from(&rename("lost", ReplicaId::from_bytes([1; 32])));
+        let queued = [Stamp::new(100, 0, ReplicaId::from_bytes([0; 32]))].into();
+        for (edit, stamp) in doc.reassert(&hash(), &queued, &ImageDoc::default(), ME) {
+            doc.merge_from(&edit.delta(stamp));
+        }
+        doc.merge_from(&rename("won", ReplicaId::from_bytes([2; 32])));
+        assert_eq!(doc.name.unwrap().value().as_str(), "won");
     }
 
     #[test]
@@ -468,14 +483,19 @@ mod tests {
         let rename_at_the_forks_stamp = |name: &str| {
             Edit::Rename { image: hash(), name: ImageName::parse(name).unwrap() }.delta(Stamp::new(120, 0, MAC))
         };
+        let held = |name: &str| {
+            let mut held = add("cat", 100, MAC);
+            held.merge_from(&rename_at_the_forks_stamp(name));
+            held
+        };
         let mut doc = add("cat", 100, MAC);
         doc.merge_from(&rename_at_the_forks_stamp("from-the-fork"));
         let queued = [Stamp::new(120, 0, MAC)].into();
 
-        let same = doc.reassert(&hash(), &queued, &rename_at_the_forks_stamp("from-the-fork"), ME);
+        let same = doc.reassert(&hash(), &queued, &held("from-the-fork"), ME);
         assert!(same.is_empty(), "the held edit already wrote it: {same:?}");
 
-        let other = doc.reassert(&hash(), &queued, &rename_at_the_forks_stamp("from-the-peer"), ME);
+        let other = doc.reassert(&hash(), &queued, &held("from-the-peer"), ME);
         let name = ImageName::parse("from-the-fork").unwrap();
         assert_eq!(other, [(Edit::Rename { image: hash(), name }, Stamp::new(120, 0, ME))]);
     }
