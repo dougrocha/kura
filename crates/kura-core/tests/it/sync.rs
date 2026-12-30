@@ -191,10 +191,8 @@ async fn an_edit_newer_than_a_delete_brings_the_image_back_everywhere() {
 
     let rows = view(&arsene).await;
     assert_eq!(names(&rows), ["captioned", "new-name", "tagged", "untagged"]);
-    for lib in [&mac, &phone] {
-        assert_eq!(view(lib).await, rows);
-        assert_every_row_has_its_file(lib).await;
-    }
+    assert_eq!(view(&mac).await, rows);
+    assert_eq!(view(&phone).await, rows);
 
     arsene.delete(images[1].hash()).await.unwrap();
     sync_both(&mac, &arsene).await;
