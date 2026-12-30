@@ -425,8 +425,18 @@ impl Library {
         report: &mut PullReport,
     ) -> Result<(Vec<(ImageHash, String)>, VersionVector)> {
         let mut loaded = load(tx).await?;
-        for origin in loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)? {
-            tx.queue_values_after(origin, snapshot.vector.head(origin)).await?;
+        let replaced = loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)?;
+        // The peer is ahead on these devices, so its docs hold all we took from them. A value they
+        // lack comes from a history the peer never saw, cut off when that device was restored.
+        if !replaced.is_empty() {
+            let theirs: BTreeMap<_, _> = snapshot.docs.iter().map(|(image, doc)| (image, doc)).collect();
+            let nothing = super::ImageDoc::default();
+            for (image, doc) in tx.all_docs().await? {
+                let missing = doc.stamps_missing_from(theirs.get(&image).copied().unwrap_or(&nothing));
+                for stamp in missing.into_iter().filter(|stamp| replaced.contains(&stamp.replica())) {
+                    tx.queue_reassert(&image, stamp).await?;
+                }
+            }
         }
         for stamp in snapshot.docs.iter().flat_map(|(_, doc)| doc.stamps()) {
             loaded.clock.observe(&stamp);

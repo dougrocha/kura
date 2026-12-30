@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Model-checks CopySync.tla with TLC: the current rule must hold, and each old rule must still break.
+# Model-checks the sync models with TLC: the current rules must hold, and each old rule must still break.
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -9,27 +9,36 @@ trap 'rm -rf "$work"' EXIT
 failed=0
 
 run() {
-    mise exec -- java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -metadir "$work/$1" \
-        -config "CopySync-$1.cfg" CopySync.tla >"$work/$1.log" 2>&1
+    mise exec -- java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -metadir "$work/$1-$2" \
+        -config "$1-$2.cfg" "$1.tla" >"$work/$1-$2.log" 2>&1
 }
 
-run value
-if grep -q "Model checking completed. No error has been found." "$work/value.log"; then
-    echo "spec: value holds ($(grep -oE "[0-9]+ distinct states found" "$work/value.log" | tail -1))"
-else
-    echo "spec: FAIL: rule \"value\" should satisfy every invariant"
-    grep -E "^Error:|is violated|rror" "$work/value.log" | head -5
-    failed=1
-fi
-
-for rule in stamp valueOrBase bump; do
-    run "$rule"
-    if grep -qE "Invariant [A-Za-z]+ is violated" "$work/$rule.log"; then
-        echo "spec: $rule breaks $(grep -oE 'Invariant [A-Za-z]+ is violated' "$work/$rule.log" | head -1 | cut -d' ' -f2), as expected"
+holds() {
+    run "$1" "$2"
+    if grep -q "Model checking completed. No error has been found." "$work/$1-$2.log"; then
+        echo "spec: $1 $2 holds ($(grep -oE "[0-9]+ distinct states found" "$work/$1-$2.log" | tail -1))"
     else
-        echo "spec: FAIL: old rule \"$rule\" should break an invariant; the model no longer finds its bug"
-        tail -5 "$work/$rule.log"
+        echo "spec: FAIL: $1 rule \"$2\" should satisfy every invariant"
+        grep -E "^Error:|is violated|rror" "$work/$1-$2.log" | head -5
         failed=1
     fi
-done
+}
+
+breaks() {
+    run "$1" "$2"
+    if grep -qE "Invariant [A-Za-z]+ is violated" "$work/$1-$2.log"; then
+        echo "spec: $1 $2 breaks $(grep -oE 'Invariant [A-Za-z]+ is violated' "$work/$1-$2.log" | head -1 | cut -d' ' -f2), as expected"
+    else
+        echo "spec: FAIL: $1 old rule \"$2\" should break an invariant; the model no longer finds its bug"
+        tail -5 "$work/$1-$2.log"
+        failed=1
+    fi
+}
+
+holds CopySync value
+breaks CopySync stamp
+breaks CopySync valueOrBase
+breaks CopySync bump
+holds HiddenSplit missing
+breaks HiddenSplit newer
 exit $failed

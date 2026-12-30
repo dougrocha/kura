@@ -351,3 +351,40 @@ async fn a_repair_never_undoes_a_delete_made_offline_after_the_edits_it_re_sends
         assert!(rows.iter().all(|row| row.0 != f.cat.hash().to_string()), "{repairer:02x} {own_edit}: {rows:?}");
     }
 }
+
+#[tokio::test]
+async fn a_snapshot_that_hides_a_restored_devices_split_history_loses_no_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, backup) = (tmp.path().join("x"), tmp.path().join("x-backup"));
+    let x = open_trimming(&live).await;
+    let cat = add(&x, 1, "cat").await;
+    x.close().await;
+    copy_dir(&live, &backup);
+    let x = open_trimming(&live).await;
+    let _ = x.tag(cat.hash(), &[tag("before")]).await.unwrap();
+    add(&x, 2, "dog").await;
+    let phone = open(&tmp.path().join("phone")).await;
+    phone.pull_from(&x).await.unwrap();
+    x.close().await;
+
+    std::fs::remove_dir_all(&live).unwrap();
+    copy_dir(&backup, &live);
+    let x = open_trimming(&live).await;
+    for later in ["one", "two", "three"] {
+        let _ = x.tag(cat.hash(), &[tag(later)]).await.unwrap();
+    }
+    let mac = open(&tmp.path().join("mac")).await;
+    mac.pull_from(&x).await.unwrap();
+    x.pull_from(&mac).await.unwrap();
+
+    let report = phone.pull_from(&x).await.unwrap();
+    assert!(report.snapshot);
+    x.pull_from(&phone).await.unwrap();
+    mac.pull_from(&x).await.unwrap();
+    let rows = view(&phone).await;
+    assert_eq!(rows, view(&x).await);
+    assert_eq!(rows, view(&mac).await);
+    assert_eq!(rows.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(), ["dog", "cat"]);
+    assert_eq!(rows[1].2, ["before", "one", "three", "two"]);
+    assert_eq!(phone.pull_from(&x).await.unwrap().reasserted, 0);
+}

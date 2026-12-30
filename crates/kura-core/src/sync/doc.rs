@@ -246,6 +246,20 @@ impl ImageDoc {
         present.chain(name).chain(tags).chain(ocr).chain(manual)
     }
 
+    pub(crate) fn stamps_missing_from(&self, other: &Self) -> Vec<Stamp> {
+        fn newer<T: Ord + Clone>(mine: Option<&Lww<T>>, theirs: Option<&Lww<T>>) -> Option<Stamp> {
+            let mine = mine?;
+            theirs.is_none_or(|theirs| theirs.clone().merge_from(mine)).then(|| mine.stamp())
+        }
+        let their_tag = |tag: &Tag| other.tags.entries().find(|(t, _)| *t == tag).map(|(_, entry)| entry);
+        let present = newer(self.present.as_ref(), other.present.as_ref());
+        let name = newer(self.name.as_ref(), other.name.as_ref());
+        let tags = self.tags.entries().filter_map(|(tag, entry)| newer(Some(entry), their_tag(tag)));
+        let ocr = newer(self.ocr.as_ref(), other.ocr.as_ref());
+        let manual = newer(self.manual.as_ref(), other.manual.as_ref());
+        present.into_iter().chain(name).chain(tags).chain(ocr).chain(manual).collect()
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         let caption = |source, field: &Option<Lww<Option<CaptionValue>>>| {
             field.as_ref().and_then(|c| c.value().as_ref()).is_none_or(|v| v.is_valid(source))
