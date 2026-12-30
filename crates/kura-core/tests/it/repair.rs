@@ -323,3 +323,31 @@ async fn a_re_sent_value_loses_to_an_edit_made_after_it_on_a_device_that_has_not
         );
     }
 }
+
+async fn open_as(root: &Path, id: u8, now: fn() -> Timestamp) -> Library {
+    let limits = Limits { now, replica: Some(ReplicaId::from_bytes([id; 32])), ..crate::common::quick() };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_repair_never_undoes_a_delete_made_offline_after_the_edits_it_re_sends() {
+    for (repairer, own_edit) in [(0x00, false), (0xff, false), (0x00, true), (0xff, true)] {
+        let f = forked(false, true).await;
+        let c = open_as(&f._tmp.path().join("repairer"), repairer, Timestamp::now).await;
+        c.pull_from(&open(&f.x_root).await).await.unwrap();
+        let slow = || Timestamp::from_second(1_700_000_000).unwrap();
+        let offline = open_as(&f._tmp.path().join("offline"), 0x80, slow).await;
+        offline.pull_from(&c).await.unwrap();
+        offline.delete(f.cat.hash()).await.unwrap();
+        if own_edit {
+            add(&c, 2, "dog").await;
+        }
+
+        c.repair_from(&f.b).await.unwrap();
+        offline.repair_from(&c).await.unwrap();
+        c.pull_from(&offline).await.unwrap();
+        let rows = view(&c).await;
+        assert_eq!(rows, view(&offline).await);
+        assert!(rows.iter().all(|row| row.0 != f.cat.hash().to_string()), "{repairer:02x} {own_edit}: {rows:?}");
+    }
+}

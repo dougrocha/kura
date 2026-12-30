@@ -44,6 +44,15 @@ impl TheirRun {
     }
 }
 
+fn id_above(floor: ReplicaId) -> ReplicaId {
+    let sharing = |shared: usize| {
+        let mut bytes = *ReplicaId::random().as_bytes();
+        bytes[..shared].copy_from_slice(&floor.as_bytes()[..shared]);
+        ReplicaId::from_bytes(bytes)
+    };
+    (0..16).map(sharing).find(|id| *id > floor).unwrap_or_else(ReplicaId::random)
+}
+
 fn vector_lacking(theirs: &VersionVector, origin: ReplicaId, base: Option<Head>) -> VersionVector {
     let mut have: BTreeMap<ReplicaId, Head> = theirs.iter().collect();
     match base {
@@ -115,12 +124,10 @@ async fn gather_snapshot(peer: &impl Peer, have: &VersionVector, page: usize, fi
 }
 
 impl Loaded {
-    fn rebirth_if_me(&mut self, origin: ReplicaId) {
-        if origin == self.replica.me {
-            let new = ReplicaId::random();
-            self.log.rebirth(new);
-            self.clock.rename(new);
-        }
+    fn rebirth_above(&mut self, origin: ReplicaId) {
+        let new = id_above(origin);
+        self.log.rebirth(new);
+        self.clock.rename(new);
     }
 
     async fn save(self, tx: &mut Tx) -> Result<ReplicaRow> {
@@ -549,7 +556,9 @@ impl Library {
         if cut {
             tx.queue_values_after(origin, after).await?;
         }
-        loaded.rebirth_if_me(origin);
+        if origin == loaded.replica.me {
+            loaded.rebirth_above(origin);
+        }
         loaded.save(&mut tx).await?;
         tx.commit().await?;
         Ok(cut)
@@ -588,6 +597,7 @@ impl Library {
         }
         let mut loaded = load(&mut tx).await?;
         let held = readable_held_writes(&loaded, &queued);
+        let Some(fork) = queued.values().flatten().map(Stamp::replica).max() else { return Ok(0) };
         let mut docs = Vec::new();
         for (image, stamps) in queued {
             let Some(doc) = tx.doc(&image).await? else { continue };
@@ -605,8 +615,9 @@ impl Library {
         let head = loaded.log.vector().head(me).map(|head| head.stamp);
         // A log must run oldest to newest: peers refuse snapshots of one that doesn't, and a
         // later repair would miss edits in it. So edits older than our last one need a new log.
-        if edits.first().is_some_and(|(_, oldest)| Some(*oldest) <= head) {
-            loaded.rebirth_if_me(me);
+        // They only win over the originals if our ID sorts after the fork's.
+        if edits.first().is_some_and(|(_, oldest)| Some(*oldest) <= head || me < fork) {
+            loaded.rebirth_above(fork);
             edits = edits_as(loaded.save(&mut tx).await?.me);
         }
         let sent = edits.len();
