@@ -266,6 +266,33 @@ async fn a_restore_caught_by_a_peer_keeps_the_new_edits() {
 }
 
 #[tokio::test]
+async fn a_new_device_can_sync_with_one_that_was_just_restored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, backup) = (tmp.path().join("arsene"), tmp.path().join("backup"));
+    let mac = open(&tmp.path().join("mac")).await;
+    let arsene = open_trimming(&live).await;
+    let cat = add(&arsene, 1, "cat", &[]).await;
+    copy_dir(&live, &backup);
+    add(&arsene, 2, "dog", &[]).await;
+    mac.pull_from(&arsene).await.unwrap();
+    arsene.close().await;
+
+    std::fs::remove_dir_all(&live).unwrap();
+    copy_dir(&backup, &live);
+    let arsene = open_trimming(&live).await;
+    let _ = arsene.tag(cat.hash(), &[tag("restored")]).await.unwrap();
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    assert_eq!(arsene.pull_from(&mac).await.unwrap().reasserted, 2);
+    sync_both(&mac, &arsene).await;
+    arsene.pull_from(&mac).await.unwrap();
+
+    let phone = open(&tmp.path().join("phone")).await;
+    assert!(phone.pull_from(&arsene).await.unwrap().snapshot);
+    assert_eq!(view(&phone).await, view(&mac).await);
+    assert_eq!(names(&view(&phone).await), ["dog", "kitty"]);
+}
+
+#[tokio::test]
 async fn a_restore_is_caught_on_open_by_the_mark() {
     let tmp = tempfile::tempdir().unwrap();
     let marks = tmp.path().join("marks");

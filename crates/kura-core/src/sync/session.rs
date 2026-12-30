@@ -586,17 +586,33 @@ impl Library {
         if queued.is_empty() {
             return Ok(0);
         }
-        let loaded = load(&mut tx).await?;
+        let mut loaded = load(&mut tx).await?;
         let held = readable_held_writes(&loaded, &queued);
-        let mut sent = 0;
-        let mut dropped = Vec::new();
+        let mut docs = Vec::new();
         for (image, stamps) in queued {
             let Some(doc) = tx.doc(&image).await? else { continue };
             let held = held.get(&image).cloned().unwrap_or_default();
-            for (edit, stamp) in doc.reassert(&image, &stamps, &held, loaded.replica.me) {
-                dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
-                sent += 1;
-            }
+            docs.push((image, stamps, held, doc));
+        }
+        let edits_as = |me| {
+            let edits = docs.iter().flat_map(|(image, stamps, held, doc)| doc.reassert(image, stamps, held, me));
+            let mut edits: Vec<_> = edits.collect();
+            edits.sort_by_key(|(_, stamp)| *stamp);
+            edits
+        };
+        let me = loaded.replica.me;
+        let mut edits = edits_as(me);
+        let head = loaded.log.vector().head(me).map(|head| head.stamp);
+        // A log must run oldest to newest: peers refuse snapshots of one that doesn't, and a
+        // later repair would miss edits in it. So edits older than our last one need a new log.
+        if edits.first().is_some_and(|(_, oldest)| Some(*oldest) <= head) {
+            loaded.rebirth_if_me(me);
+            edits = edits_as(loaded.save(&mut tx).await?.me);
+        }
+        let sent = edits.len();
+        let mut dropped = Vec::new();
+        for (edit, stamp) in edits {
+            dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
         }
         tx.commit().await?;
         self.tidy(dropped, Vec::new()).await;
