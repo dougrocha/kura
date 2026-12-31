@@ -323,3 +323,144 @@ async fn a_re_sent_value_loses_to_an_edit_made_after_it_on_a_device_that_has_not
         );
     }
 }
+
+async fn open_as(root: &Path, id: u8, now: fn() -> Timestamp) -> Library {
+    let limits = Limits { now, replica: Some(ReplicaId::from_bytes([id; 32])), ..crate::common::quick() };
+    Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_repair_never_undoes_a_delete_made_offline_after_the_edits_it_re_sends() {
+    for (repairer, own_edit) in [(0x00, false), (0xff, false), (0x00, true), (0xff, true)] {
+        let f = forked(false, true).await;
+        let c = open_as(&f._tmp.path().join("repairer"), repairer, Timestamp::now).await;
+        c.pull_from(&open(&f.x_root).await).await.unwrap();
+        let slow = || Timestamp::from_second(1_700_000_000).unwrap();
+        let offline = open_as(&f._tmp.path().join("offline"), 0x80, slow).await;
+        offline.pull_from(&c).await.unwrap();
+        offline.delete(f.cat.hash()).await.unwrap();
+        if own_edit {
+            add(&c, 2, "dog").await;
+        }
+
+        c.repair_from(&f.b).await.unwrap();
+        offline.repair_from(&c).await.unwrap();
+        c.pull_from(&offline).await.unwrap();
+        let rows = view(&c).await;
+        assert_eq!(rows, view(&offline).await);
+        assert!(rows.iter().all(|row| row.0 != f.cat.hash().to_string()), "{repairer:02x} {own_edit}: {rows:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_that_hides_a_restored_devices_split_history_loses_no_edit() {
+    for how in ["pull", "repair", "interrupted repair"] {
+        hidden_split(how).await;
+    }
+}
+
+struct DropsSnapshots<'a>(&'a Library);
+
+impl Peer for DropsSnapshots<'_> {
+    async fn hello(&self) -> Result<Hello> {
+        self.0.hello().await
+    }
+    async fn pull(&self, have: &VersionVector, limit: usize, cursor: Option<&SnapshotCursor>) -> Result<PullReply> {
+        match self.0.pull(have, limit, cursor).await? {
+            PullReply::Snapshot(_) if cursor.is_some() => Err(kura_core::Error::Sync("the connection dropped".into())),
+            reply => Ok(reply),
+        }
+    }
+    async fn file(&self, hash: &ImageHash) -> Result<Option<Source>> {
+        self.0.file(hash).await
+    }
+}
+
+async fn hidden_split(how: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, backup) = (tmp.path().join("x"), tmp.path().join("x-backup"));
+    let early = || Timestamp::from_second(1_700_000_000).unwrap();
+    let limits = Limits { keep_ops: 0, now: early, ..crate::common::quick() };
+    let x = Library::open_with(LibraryPaths::under(&live), limits).await.unwrap();
+    let cat = add(&x, 1, "cat").await;
+    x.close().await;
+    copy_dir(&live, &backup);
+    let x = Library::open_with(LibraryPaths::under(&live), limits).await.unwrap();
+    let _ = x.tag(cat.hash(), &[tag("before")]).await.unwrap();
+    add(&x, 2, "dog").await;
+    let bird = add(&x, 3, "bird").await;
+    let phone = open(&tmp.path().join("phone")).await;
+    phone.pull_from(&x).await.unwrap();
+    x.close().await;
+
+    std::fs::remove_dir_all(&live).unwrap();
+    copy_dir(&backup, &live);
+    let x = open_trimming(&live).await;
+    for later in ["one", "two", "three"] {
+        let _ = x.tag(cat.hash(), &[tag(later)]).await.unwrap();
+    }
+    let added_again = add(&x, 3, "bird").await;
+    assert!(added_again.created_at() > bird.created_at());
+    let mac = open(&tmp.path().join("mac")).await;
+    mac.pull_from(&x).await.unwrap();
+    x.pull_from(&mac).await.unwrap();
+
+    if how == "interrupted repair" {
+        phone.repair_from(&DropsSnapshots(&x)).await.unwrap_err();
+    }
+    let report = if how == "repair" { phone.repair_from(&x).await } else { phone.pull_from(&x).await }.unwrap();
+    assert!(report.snapshot);
+    x.pull_from(&phone).await.unwrap();
+    mac.pull_from(&x).await.unwrap();
+    let rows = view(&phone).await;
+    assert_eq!(rows, view(&x).await);
+    assert_eq!(rows, view(&mac).await);
+    let mut names: Vec<_> = rows.iter().map(|row| row.1.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["bird", "cat", "dog"]);
+    for lib in [&phone, &x, &mac] {
+        let images = lib.list(&ImageFilter::all()).await.unwrap();
+        let found = images.iter().find(|image| image.hash() == bird.hash()).unwrap();
+        assert_eq!(found.created_at(), bird.created_at(), "every device keeps the first date, {how}");
+    }
+    assert_eq!(rows.iter().find(|row| row.1 == "cat").unwrap().2, ["before", "one", "three", "two"]);
+    assert_eq!(phone.pull_from(&x).await.unwrap().reasserted, 0);
+}
+
+#[tokio::test]
+async fn an_image_kept_by_a_later_edit_reaches_a_restored_device_that_lost_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, backup) = (tmp.path().join("x"), tmp.path().join("x-backup"));
+    let x = open_trimming(&live).await;
+    let cat = add(&x, 1, "cat").await;
+    x.close().await;
+    copy_dir(&live, &backup);
+    let x = open_trimming(&live).await;
+    let owl = add(&x, 4, "owl").await;
+    let friend = open_with_clock(&tmp.path().join("friend"), a_minute_fast).await;
+    friend.pull_from(&x).await.unwrap();
+    x.delete(owl.hash()).await.unwrap();
+    let _ = friend.rename(owl.hash(), name("kept")).await.unwrap();
+    x.pull_from(&friend).await.unwrap();
+    let phone = open(&tmp.path().join("phone")).await;
+    phone.pull_from(&friend).await.unwrap();
+    phone.pull_from(&x).await.unwrap();
+    assert_eq!(view(&phone).await.len(), 2);
+    x.close().await;
+
+    std::fs::remove_dir_all(&live).unwrap();
+    copy_dir(&backup, &live);
+    let x = open_trimming(&live).await;
+    for later in ["one", "two", "three", "four"] {
+        let _ = x.tag(cat.hash(), &[tag(later)]).await.unwrap();
+    }
+    let mac = open(&tmp.path().join("mac")).await;
+    mac.pull_from(&x).await.unwrap();
+    x.pull_from(&mac).await.unwrap();
+
+    phone.pull_from(&x).await.unwrap();
+    x.pull_from(&phone).await.unwrap();
+    assert_eq!(view(&x).await, view(&phone).await);
+    assert!(view(&x).await.iter().any(|row| row.1 == "kept"));
+    assert!(x.file(owl.hash()).await.unwrap().is_some());
+}

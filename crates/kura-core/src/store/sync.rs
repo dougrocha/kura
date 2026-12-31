@@ -445,13 +445,18 @@ impl Tx {
     pub(crate) async fn queue_values_after(&mut self, origin: ReplicaId, head: Option<Head>) -> Result<()> {
         for (image, doc) in self.all_docs().await? {
             for stamp in doc.stamps().filter(|s| s.replica() == origin && head.is_none_or(|h| *s > h.stamp)) {
-                let (image, stamp) = (image.as_str(), stamp.to_string());
-                sqlx::query!("INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)", image, stamp)
-                    .execute(&mut *self.tx)
-                    .await
-                    .internal("queueing an edit to re-send")?;
+                self.queue_reassert(&image, stamp).await?;
             }
         }
+        Ok(())
+    }
+
+    pub(crate) async fn queue_reassert(&mut self, image: &ImageHash, stamp: Stamp) -> Result<()> {
+        let (image, stamp) = (image.as_str(), stamp.to_string());
+        sqlx::query!("INSERT OR IGNORE INTO sync_reassert (image_hash, stamp) VALUES (?, ?)", image, stamp)
+            .execute(&mut *self.tx)
+            .await
+            .internal("queueing an edit to re-send")?;
         Ok(())
     }
 

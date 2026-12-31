@@ -44,6 +44,18 @@ impl TheirRun {
     }
 }
 
+fn id_above(floor: ReplicaId) -> ReplicaId {
+    let random = ReplicaId::random();
+    let floor = floor.as_bytes();
+    let Some(raised) = floor.iter().position(|byte| *byte < u8::MAX).filter(|_| random.as_bytes() <= floor) else {
+        return random;
+    };
+    let mut bytes = *random.as_bytes();
+    bytes[..raised].copy_from_slice(&floor[..raised]);
+    bytes[raised] = floor[raised] + 1;
+    ReplicaId::from_bytes(bytes)
+}
+
 fn vector_lacking(theirs: &VersionVector, origin: ReplicaId, base: Option<Head>) -> VersionVector {
     let mut have: BTreeMap<ReplicaId, Head> = theirs.iter().collect();
     match base {
@@ -115,12 +127,10 @@ async fn gather_snapshot(peer: &impl Peer, have: &VersionVector, page: usize, fi
 }
 
 impl Loaded {
-    fn rebirth_if_me(&mut self, origin: ReplicaId) {
-        if origin == self.replica.me {
-            let new = ReplicaId::random();
-            self.log.rebirth(new);
-            self.clock.rename(new);
-        }
+    fn rebirth_above(&mut self, origin: ReplicaId) {
+        let new = id_above(origin);
+        self.log.rebirth(new);
+        self.clock.rename(new);
     }
 
     async fn save(self, tx: &mut Tx) -> Result<ReplicaRow> {
@@ -418,8 +428,23 @@ impl Library {
         report: &mut PullReport,
     ) -> Result<(Vec<(ImageHash, String)>, VersionVector)> {
         let mut loaded = load(tx).await?;
-        for origin in loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)? {
-            tx.queue_values_after(origin, snapshot.vector.head(origin)).await?;
+        let replaced = loaded.log.adopt_snapshot(&snapshot.vector).map_err(sync_error)?;
+        // The peer is ahead on these devices, so its docs hold all we took from them. A value they
+        // lack comes from a history the peer never saw, cut off when that device was restored.
+        if !replaced.is_empty() || !tx.queued_reassert().await?.is_empty() {
+            let theirs: BTreeMap<_, _> = snapshot.docs.iter().map(|(image, doc)| (image, doc)).collect();
+            let nothing = super::ImageDoc::default();
+            for (image, doc) in tx.all_docs().await? {
+                let theirs = theirs.get(&image).copied().unwrap_or(&nothing);
+                if doc.added_before(theirs) {
+                    // No edit has this stamp. It only has `reassert` look at the image.
+                    tx.queue_reassert(&image, Stamp::new(0, 0, ReplicaId::from_bytes([0; 32]))).await?;
+                }
+                let missing = doc.stamps_missing_from(theirs);
+                for stamp in missing.into_iter().filter(|stamp| replaced.contains(&stamp.replica())) {
+                    tx.queue_reassert(&image, stamp).await?;
+                }
+            }
         }
         for stamp in snapshot.docs.iter().flat_map(|(_, doc)| doc.stamps()) {
             loaded.clock.observe(&stamp);
@@ -549,7 +574,9 @@ impl Library {
         if cut {
             tx.queue_values_after(origin, after).await?;
         }
-        loaded.rebirth_if_me(origin);
+        if origin == loaded.replica.me {
+            loaded.rebirth_above(origin);
+        }
         loaded.save(&mut tx).await?;
         tx.commit().await?;
         Ok(cut)
@@ -583,9 +610,7 @@ impl Library {
         }
         let mut tx = self.store().begin_write().await?;
         let queued = tx.take_reassert().await?;
-        if queued.is_empty() {
-            return Ok(0);
-        }
+        let Some(fork) = queued.values().flatten().map(Stamp::replica).max() else { return Ok(0) };
         let mut loaded = load(&mut tx).await?;
         let held = readable_held_writes(&loaded, &queued);
         let mut docs = Vec::new();
@@ -605,8 +630,9 @@ impl Library {
         let head = loaded.log.vector().head(me).map(|head| head.stamp);
         // A log must run oldest to newest: peers refuse snapshots of one that doesn't, and a
         // later repair would miss edits in it. So edits older than our last one need a new log.
-        if edits.first().is_some_and(|(_, oldest)| Some(*oldest) <= head) {
-            loaded.rebirth_if_me(me);
+        // They only win over the originals if our ID sorts after the fork's.
+        if edits.first().is_some_and(|(_, oldest)| Some(*oldest) <= head || me < fork) {
+            loaded.rebirth_above(fork);
             edits = edits_as(loaded.save(&mut tx).await?.me);
         }
         let sent = edits.len();
@@ -726,6 +752,16 @@ mod tests {
     async fn open(root: &Path, pull_page: usize) -> Library {
         let limits = Limits { flush_pictures: false, pull_page, ..Limits::default() };
         Library::open_with(LibraryPaths::under(root), limits).await.unwrap()
+    }
+
+    #[test]
+    fn a_new_id_always_sorts_after_the_one_it_replaces() {
+        for full in 0..32 {
+            let mut floor = [0xfe; 32];
+            floor[..full].fill(0xff);
+            let floor = scuttle_sync::ReplicaId::from_bytes(floor);
+            assert!(super::id_above(floor) > floor, "{full}");
+        }
     }
 
     #[tokio::test]

@@ -4,24 +4,24 @@
    A third library holding everything either wrote is the action
    HeldElsewhere, not a library of its own.
    Pull is crates/kura-core/src/sync/session.rs: pull_from, cut_forks, cut_fork
-   (cut the fork, queue the cut values, take a new ID via rebirth_if_me) and
+   (cut the fork, queue the cut values, take a new ID via rebirth_above) and
    Library::reassert (re-send the queued values). Which values reassert skips
    is ImageDoc::reassert in crates/kura-core/src/sync/doc.rs, given the writes
    readable_held_writes (session.rs) finds in the log. Run with `just spec`. *)
 EXTENDS Naturals, FiniteSets
 
-\* "value" is the rule in the code. "stamp" (before af065b6) and "valueOrBase"
-\* (af065b6) are the old rules, kept so the check proves the model still finds
-\* the bug they had.
+\* "value" is the rule in the code. "stamp" (before af065b6), "valueOrBase"
+\* (af065b6) and "bump" (re-sent values stamped one counter up) are the old rules,
+\* kept so the check proves the model still finds the bug they had.
 CONSTANTS Rule
 
 Libs == {"A", "B"}
 Imgs == {1, 2, 3}
 None == [val |-> 0, st |-> <<0, 0, 0>>]
 
-VARIABLES id, nextId, log, doc, last, edited, trimmed, fresh, held, made, now
+VARIABLES id, nextId, log, doc, last, edited, trimmed, fresh, held, made, now, offline
 
-vars == <<id, nextId, log, doc, last, edited, trimmed, fresh, held, made, now>>
+vars == <<id, nextId, log, doc, last, edited, trimmed, fresh, held, made, now, offline>>
 
 \* Stamps are <<wall, counter, id>>; values break ties, as Lww does.
 Less(a, b) == \/ a[1] < b[1]
@@ -34,6 +34,7 @@ MergeDocs(d, e) == [i \in Imgs |-> Win(d[i], e[i])]
 Before == [o |-> 1, s |-> 1, st |-> <<0, 0, 1>>, img |-> 1, val |-> 1, known |-> TRUE]
 Copied == [i \in Imgs |-> IF i = 1 THEN [val |-> 1, st |-> <<0, 0, 1>>] ELSE None]
 Empty == [i \in Imgs |-> None]
+NoOffline == [img |-> 0, saw |-> 0, st |-> <<0, 0, 0>>]
 
 Init ==
     /\ id = [l \in Libs |-> 1]
@@ -47,6 +48,7 @@ Init ==
     /\ held = [l \in Libs |-> FALSE]
     /\ made = {}
     /\ now = 0
+    /\ offline = NoOffline
 
 Seqs(L, o) == {op.s : op \in {x \in L : x.o = o}}
 MaxSeq(L, o) == IF Seqs(L, o) = {} THEN 0 ELSE CHOOSE n \in Seqs(L, o) : \A m \in Seqs(L, o) : m <= n
@@ -68,21 +70,21 @@ Edit(l, i) ==
     /\ edited' = [edited EXCEPT ![l] = TRUE]
     /\ fresh' = Stale(l)
     /\ held' = [held EXCEPT ![l] = FALSE]
-    /\ UNCHANGED <<id, nextId, trimmed, now>>
+    /\ UNCHANGED <<id, nextId, trimmed, now, offline>>
 
-ClockMoves == now = 0 /\ now' = 1 /\ UNCHANGED <<id, nextId, log, doc, last, edited, trimmed, fresh, held, made>>
+ClockMoves == now = 0 /\ now' = 1 /\ UNCHANGED <<id, nextId, log, doc, last, edited, trimmed, fresh, held, made, offline>>
 
 \* pull_from's log.trim_through with keep_ops = 0, once a peer holds everything.
 HeldElsewhere(l) ==
     /\ ~held[l]
     /\ held' = [held EXCEPT ![l] = TRUE]
-    /\ UNCHANGED <<id, nextId, log, doc, last, edited, trimmed, fresh, made, now>>
+    /\ UNCHANGED <<id, nextId, log, doc, last, edited, trimmed, fresh, made, now, offline>>
 
 Trim(l) ==
     /\ ~trimmed[l] /\ held[l]
     /\ log' = [log EXCEPT ![l] = {[op EXCEPT !.known = FALSE] : op \in @}]
     /\ trimmed' = [trimmed EXCEPT ![l] = TRUE]
-    /\ UNCHANGED <<id, nextId, doc, last, edited, fresh, held, made, now>>
+    /\ UNCHANGED <<id, nextId, doc, last, edited, fresh, held, made, now, offline>>
 
 Same(x, y) == x.st = y.st /\ x.img = y.img /\ x.val = y.val
 Differs(L, M, o) == \E x \in L, y \in M : x.o = o /\ y.o = o /\ x.s = y.s /\ ~Same(x, y)
@@ -94,7 +96,7 @@ FirstDiff(L, M, o) == CHOOSE n \in Seqs(L, o) :
 Skipped(L, d, i, st) ==
     CASE Rule = "stamp" -> \E op \in L : op.st = st
       [] Rule = "valueOrBase" -> \E op \in L : op.st = st /\ (~op.known \/ (op.img = i /\ op.val = d[i].val))
-      [] Rule = "value" -> \E op \in L : op.st = st /\ op.known /\ op.img = i /\ op.val = d[i].val
+      [] Rule \in {"value", "bump"} -> \E op \in L : op.st = st /\ op.known /\ op.img = i /\ op.val = d[i].val
 
 Pull(l, p) ==
     /\ l # p
@@ -116,10 +118,11 @@ Pull(l, p) ==
            d1 == IF snapshot THEN MergeDocs(doc[l], doc[p]) ELSE [i \in Imgs |-> Win(doc[l][i], best(i))]
            resend == {i \in queued : doc[l][i].st = d1[i].st /\ ~Skipped(kept, d1, i, d1[i].st)}
            base == MaxSeq(kept, me)
+           again(i) == <<d1[i].st[1], d1[i].st[2] + (IF Rule = "bump" THEN 1 ELSE 0), me>>
            order == CHOOSE f \in [resend -> 1..3] : \A a, b \in resend : a < b => f[a] < f[b]
-           new == {[o |-> me, s |-> base + order[i], st |-> <<d1[i].st[1], d1[i].st[2] + 1, me>>,
+           new == {[o |-> me, s |-> base + order[i], st |-> again(i),
                     img |-> i, val |-> d1[i].val, known |-> TRUE] : i \in resend}
-           d2 == [i \in Imgs |-> IF i \in resend THEN [val |-> d1[i].val, st |-> <<d1[i].st[1], d1[i].st[2] + 1, me>>] ELSE d1[i]]
+           d2 == [i \in Imgs |-> IF i \in resend THEN [val |-> d1[i].val, st |-> again(i)] ELSE d1[i]]
            changed == kept \cup new # log[l] \/ d2 # doc[l]
        IN /\ log' = [log EXCEPT ![l] = kept \cup new]
           /\ doc' = [doc EXCEPT ![l] = d2]
@@ -130,7 +133,13 @@ Pull(l, p) ==
                 IF q = <<l, p>> THEN TRUE
                 ELSE IF changed /\ q[2] = l /\ q[1] # l THEN FALSE ELSE fresh[q]]
           /\ held' = IF changed THEN [held EXCEPT ![l] = FALSE] ELSE held
-    /\ UNCHANGED <<edited, trimmed, made, now>>
+    /\ UNCHANGED <<edited, trimmed, made, now, offline>>
+
+\* A device with the lowest ID and a slow clock sees a value, goes offline and edits it.
+EditOffline(l, i) ==
+    /\ offline = NoOffline /\ i # 1 /\ doc[l][i].val # 0
+    /\ offline' = [img |-> i, saw |-> doc[l][i].val, st |-> <<doc[l][i].st[1], doc[l][i].st[2] + 1, 0>>]
+    /\ UNCHANGED <<id, nextId, log, doc, last, edited, trimmed, fresh, held, made, now>>
 
 Settled == \A l \in Libs : edited[l]
 
@@ -139,6 +148,7 @@ Next == \/ \E l \in Libs, i \in Imgs : Edit(l, i)
         \/ \E l \in Libs : HeldElsewhere(l)
         \/ \E l \in Libs : Trim(l)
         \/ \E l, p \in Libs : Pull(l, p)
+        \/ \E l \in Libs, i \in Imgs : EditOffline(l, i)
 
 Spec == Init /\ [][Next]_vars
 
@@ -146,6 +156,9 @@ Agree == fresh[<<"A", "B">>] /\ fresh[<<"B", "A">>] => doc["A"] = doc["B"]
 
 NoEditVanishes == fresh[<<"A", "B">>] /\ fresh[<<"B", "A">>] =>
     \A e \in made, l \in {"A", "B"} : ~Beats([val |-> e.val, st |-> e.st], doc[l][e.img])
+
+OfflineEditWins == offline # NoOffline =>
+    \A l \in Libs : doc[l][offline.img].val = offline.saw => Less(doc[l][offline.img].st, offline.st)
 
 Bounded == nextId <= 4
 =============================================================================
