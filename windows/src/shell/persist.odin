@@ -120,6 +120,7 @@ persist_status :: proc(p: ^Persist, slot: int) -> (writes: int, error: u32) {
 
 persist_read :: proc(p: ^Persist, slot: int, allocator := context.allocator) -> (data: []u8, found: Persist_Found) {
 	path := p.slots[slot].path
+	if path == "" do return nil, .Missing
 	for attempt in 1 ..= PERSIST_READ_ATTEMPTS {
 		err: os.Error
 		data, err = os.read_entire_file(path, allocator)
