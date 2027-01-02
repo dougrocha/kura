@@ -374,6 +374,25 @@ async fn a_snapshot_from_an_old_device_keeps_a_concurrent_edit_the_delete_never_
     assert_eq!(names(&view(&phone).await), ["kitty"]);
 }
 
+#[tokio::test]
+async fn an_old_rewrite_keeps_a_long_rename_history_in_trash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_trimming(&tmp.path().join("mac")).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    for n in 0..40 {
+        let _ = mac.rename(cat.hash(), name(&format!("name-{n:02}"))).await.unwrap();
+    }
+    mac.delete(cat.hash()).await.unwrap();
+    assert_eq!(mac.trash().await.unwrap().len(), 1);
+    let peer = open(&tmp.path().join("peer")).await;
+    trim_until_snapshot(&mac, &peer).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    assert!(phone.pull_from(&OldRewrite { inner: &mac }).await.unwrap().snapshot);
+    assert!(phone.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert_eq!(phone.trash().await.unwrap().len(), 1);
+}
+
 struct MergedOldRewrite {
     docs: Vec<Value>,
     inner: Library,

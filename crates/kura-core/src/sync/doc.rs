@@ -88,15 +88,11 @@ impl Merge for Fixed {
 
 /// Tombstone tags that carry version sets through devices that drop unknown doc fields.
 const COMPAT_PREFIX: &str = "zz-kura-sync-";
-const COMPAT_CHUNK: usize = 24;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct CompatState {
-    versions: Vec<String>,
-    removed: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    purged: Option<String>,
-}
+const COMPAT_CHUNK: usize = 20;
+const COMPAT_FORMAT: u8 = 1;
+const COMPAT_GEN: usize = 8;
+const COMPAT_INDEX: usize = 4;
+const COMPAT_SUM: usize = 8;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ImageDoc {
@@ -202,8 +198,61 @@ impl Merge for ImageDoc {
     }
 }
 
+/// A carrier is only a tag that matches the exact lowercase format.
+/// Uppercase `ZZ-KURA-SYNC-` and other prefix lookalikes are ordinary tags.
 pub(crate) fn is_compat_tag(tag: &Tag) -> bool {
-    tag.as_str().starts_with(COMPAT_PREFIX)
+    parse_carrier(tag.as_str()).is_some()
+}
+
+#[derive(Clone)]
+struct CarrierChunk {
+    generation: String,
+    index: u16,
+    count: u16,
+    checksum: String,
+    chunk: String,
+}
+
+fn parse_carrier(tag: &str) -> Option<CarrierChunk> {
+    let rest = tag.strip_prefix(COMPAT_PREFIX)?;
+    let mut parts = rest.splitn(5, '-');
+    let generation = parts.next()?;
+    let index = parts.next()?;
+    let count = parts.next()?;
+    let checksum = parts.next()?;
+    let chunk = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if !fixed_hex(generation, COMPAT_GEN) || !fixed_hex(index, COMPAT_INDEX) || !fixed_hex(count, COMPAT_INDEX) {
+        return None;
+    }
+    if !fixed_hex(checksum, COMPAT_SUM) {
+        return None;
+    }
+    if chunk.is_empty() || chunk.len() > COMPAT_CHUNK || chunk.len() % 2 != 0 || !lower_hex(chunk) {
+        return None;
+    }
+    let index = u16::from_str_radix(index, 16).ok()?;
+    let count = u16::from_str_radix(count, 16).ok()?;
+    if count == 0 || index >= count {
+        return None;
+    }
+    Some(CarrierChunk {
+        generation: generation.to_owned(),
+        index,
+        count,
+        checksum: checksum.to_owned(),
+        chunk: chunk.to_owned(),
+    })
+}
+
+fn fixed_hex(text: &str, len: usize) -> bool {
+    text.len() == len && lower_hex(text)
+}
+
+fn lower_hex(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn digest8(bytes: &[u8]) -> String {
@@ -211,26 +260,97 @@ fn digest8(bytes: &[u8]) -> String {
     crate::hex::encode(Sha256::digest(bytes))[..8].to_owned()
 }
 
-fn decode_generation(chunks: &[(u8, u8, String, String)]) -> Option<CompatState> {
-    let count = chunks.first()?.1;
-    let checksum = chunks.first()?.2.clone();
+fn stamp_bytes(stamp: Stamp) -> [u8; 44] {
+    let mut out = [0; 44];
+    out[..8].copy_from_slice(&stamp.wall_ms().to_be_bytes());
+    out[8..12].copy_from_slice(&stamp.counter().to_be_bytes());
+    out[12..].copy_from_slice(stamp.replica().as_bytes());
+    out
+}
+
+fn read_stamp(bytes: &[u8]) -> Option<Stamp> {
+    let wall = u64::from_be_bytes(bytes.get(..8)?.try_into().ok()?);
+    let counter = u32::from_be_bytes(bytes.get(8..12)?.try_into().ok()?);
+    let replica = ReplicaId::from_bytes(bytes.get(12..44)?.try_into().ok()?);
+    Some(Stamp::new(wall, counter, replica))
+}
+
+fn encode_compat(versions: &BTreeSet<Stamp>, removed: &BTreeSet<Stamp>, purged: Option<Stamp>) -> Option<Vec<u8>> {
+    let mut out = vec![COMPAT_FORMAT];
+    write_stamps(&mut out, versions)?;
+    write_stamps(&mut out, removed)?;
+    match purged {
+        Some(stamp) => {
+            out.push(1);
+            out.extend(stamp_bytes(stamp));
+        }
+        None => out.push(0),
+    }
+    Some(out)
+}
+
+fn write_stamps(out: &mut Vec<u8>, stamps: &BTreeSet<Stamp>) -> Option<()> {
+    let len = u32::try_from(stamps.len()).ok()?;
+    out.extend(len.to_be_bytes());
+    for stamp in stamps {
+        out.extend(stamp_bytes(*stamp));
+    }
+    Some(())
+}
+
+fn decode_compat(bytes: &[u8]) -> Option<(BTreeSet<Stamp>, BTreeSet<Stamp>, Option<Stamp>)> {
+    let mut rest = bytes;
+    if rest.first().copied()? != COMPAT_FORMAT {
+        return None;
+    }
+    rest = rest.get(1..)?;
+    let versions = read_stamps(&mut rest)?;
+    let removed = read_stamps(&mut rest)?;
+    let flag = *rest.first()?;
+    rest = rest.get(1..)?;
+    let purged = match flag {
+        0 => None,
+        1 => {
+            let stamp = read_stamp(rest)?;
+            rest = rest.get(44..)?;
+            Some(stamp)
+        }
+        _ => return None,
+    };
+    rest.is_empty().then_some((versions, removed, purged))
+}
+
+fn read_stamps(rest: &mut &[u8]) -> Option<BTreeSet<Stamp>> {
+    let len = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+    *rest = rest.get(4..)?;
+    let mut stamps = BTreeSet::new();
+    for _ in 0..len {
+        stamps.insert(read_stamp(rest)?);
+        *rest = rest.get(44..)?;
+    }
+    Some(stamps)
+}
+
+fn decode_generation(chunks: &[CarrierChunk]) -> Option<(BTreeSet<Stamp>, BTreeSet<Stamp>, Option<Stamp>)> {
+    let count = chunks.first()?.count;
+    let checksum = chunks.first()?.checksum.clone();
     if count == 0 || chunks.len() != usize::from(count) {
         return None;
     }
-    if chunks.iter().any(|(_, held, sum, _)| *held != count || *sum != checksum) {
+    if chunks.iter().any(|chunk| chunk.count != count || chunk.checksum != checksum) {
         return None;
     }
     let mut ordered = chunks.to_vec();
-    ordered.sort_by_key(|(index, _, _, _)| *index);
-    if ordered.iter().enumerate().any(|(index, (held, _, _, _))| usize::from(*held) != index) {
+    ordered.sort_by_key(|chunk| chunk.index);
+    if ordered.iter().enumerate().any(|(index, chunk)| usize::from(chunk.index) != index) {
         return None;
     }
-    let hex: String = ordered.into_iter().map(|(_, _, _, chunk)| chunk).collect();
+    let hex: String = ordered.into_iter().map(|chunk| chunk.chunk).collect();
     if digest8(hex.as_bytes()) != checksum {
         return None;
     }
     let bytes = crate::hex::decode(&hex).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    decode_compat(&bytes)
 }
 
 fn union_set(into: &mut BTreeSet<Stamp>, other: &BTreeSet<Stamp>) -> bool {
@@ -318,9 +438,12 @@ impl ImageDoc {
             return;
         }
         self.absorb_field_versions();
-        // Carrier tags that cannot be read must not fall back to the timestamp rule:
-        // that rule hides a concurrent edit whose stamp sorts below the delete.
+        // Unreadable carriers must not use the timestamp rule, and must not bring a
+        // delete back into the library. A deleted image stays in trash so it can be restored.
         if self.compat_broken {
+            if !self.present.as_ref().is_some_and(|present| *present.value()) {
+                self.removed.extend(self.versions.iter().copied());
+            }
             return;
         }
         if !self.legacy_kept() {
@@ -415,20 +538,17 @@ impl ImageDoc {
             return;
         }
         let Some(stamp) = self.compat_stamp() else { return };
-        let state = CompatState {
-            versions: self.versions.iter().map(ToString::to_string).collect(),
-            removed: self.removed.iter().map(ToString::to_string).collect(),
-            purged: self.purged.as_ref().filter(|p| *p.value()).map(|p| p.stamp().to_string()),
-        };
-        let Ok(bytes) = serde_json::to_vec(&state) else { return };
+        let purged = self.purged.as_ref().filter(|p| *p.value()).map(Lww::stamp);
+        let Some(bytes) = encode_compat(&self.versions, &self.removed, purged) else { return };
         let hex = crate::hex::encode(&bytes);
         let generation = digest8(&bytes);
         let checksum = digest8(hex.as_bytes());
         let chunks: Vec<&[u8]> = hex.as_bytes().chunks(COMPAT_CHUNK).collect();
-        let count = chunks.len();
+        let Ok(count) = u16::try_from(chunks.len()) else { return };
         for (index, chunk) in chunks.into_iter().enumerate() {
+            let Ok(index) = u16::try_from(index) else { return };
             let chunk = std::str::from_utf8(chunk).unwrap_or_default();
-            let tag = Tag::from_row(format!("{COMPAT_PREFIX}{generation}-{index:02x}-{count:02x}-{checksum}-{chunk}"));
+            let tag = Tag::from_row(format!("{COMPAT_PREFIX}{generation}-{index:04x}-{count:04x}-{checksum}-{chunk}"));
             self.tags.write(tag, false, stamp);
         }
     }
@@ -438,36 +558,18 @@ impl ImageDoc {
         if !carriers {
             return;
         }
-        let mut groups: BTreeMap<String, Vec<(u8, u8, String, String)>> = BTreeMap::new();
-        for (tag, _) in self.tags.entries().filter(|(tag, _)| is_compat_tag(tag)) {
-            let Some(rest) = tag.as_str().strip_prefix(COMPAT_PREFIX) else { continue };
-            let mut parts = rest.splitn(5, '-');
-            let (Some(generation), Some(index), Some(count), Some(checksum), Some(chunk)) =
-                (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            let (Ok(index), Ok(count)) = (u8::from_str_radix(index, 16), u8::from_str_radix(count, 16)) else {
-                continue;
-            };
-            groups.entry(generation.to_owned()).or_default().push((
-                index,
-                count,
-                checksum.to_owned(),
-                chunk.to_owned(),
-            ));
+        let mut groups: BTreeMap<String, Vec<CarrierChunk>> = BTreeMap::new();
+        for (tag, _) in self.tags.entries() {
+            let Some(chunk) = parse_carrier(tag.as_str()) else { continue };
+            groups.entry(chunk.generation.clone()).or_default().push(chunk);
         }
         let mut merged = false;
         for chunks in groups.into_values() {
-            let Some(state) = decode_generation(&chunks) else { continue };
+            let Some((versions, removed, purged)) = decode_generation(&chunks) else { continue };
             merged = true;
-            for stamp in state.versions.iter().filter_map(|stamp| stamp.parse().ok()) {
-                self.versions.insert(stamp);
-            }
-            for stamp in state.removed.iter().filter_map(|stamp| stamp.parse().ok()) {
-                self.removed.insert(stamp);
-            }
-            if let Some(stamp) = state.purged.and_then(|stamp| stamp.parse().ok()) {
+            self.versions.extend(versions);
+            self.removed.extend(removed);
+            if let Some(stamp) = purged {
                 self.purged.merge_from(&Some(Lww::new(true, stamp)));
             }
         }
@@ -1086,10 +1188,76 @@ mod tests {
         }
         let mut rewritten: ImageDoc = serde_json::from_value(wire).unwrap();
         rewritten.normalize();
-        assert!(
-            rewritten.view().is_some(),
-            "a carrier that cannot be read must keep the image, not apply the timestamp rule"
+        assert!(rewritten.view().is_none(), "an unreadable delete must not come back into the library");
+        assert!(rewritten.is_trashed(), "an unreadable delete stays in trash so it can be restored");
+    }
+
+    #[test]
+    fn a_malformed_prefix_tag_is_not_treated_as_a_carrier() {
+        let mut doc = add("cat", 100, MAC);
+        doc.apply_edit(
+            &Edit::Add {
+                image: hash(),
+                name: ImageName::parse("cat").unwrap(),
+                extension: SafeExtension::parse("png").unwrap(),
+                created_at: Timestamp::from_second(100).unwrap(),
+                tags: vec![Tag::parse("funny").unwrap()],
+            },
+            Stamp::new(100, 0, MAC),
         );
+        doc.merge_from(&Edit::Delete { image: hash(), observed: Vec::new() }.delta(Stamp::new(200, 0, MAC)));
+        doc.apply_edit(&Edit::Delete { image: hash(), observed: Vec::new() }, Stamp::new(200, 0, MAC));
+        doc.tags.write(Tag::from_row("zz-kura-sync-hello".into()), true, Stamp::new(250, 0, ARSENE));
+        doc.versions.clear();
+        doc.removed.clear();
+        doc.normalize();
+        assert!(doc.view().is_some(), "a later user tag still keeps a legacy delete");
+        assert!(!is_compat_tag(&Tag::from_row("zz-kura-sync-hello".into())));
+        assert!(!is_compat_tag(&Tag::from_row("ZZ-KURA-SYNC-hello".into())));
+        assert!(!is_compat_tag(&Tag::from_row("zz-kura-sync-000-7b227622".into())));
+    }
+
+    #[test]
+    fn a_payload_past_255_chunks_still_round_trips_after_an_old_rewrite() {
+        let mut doc = add("cat", 100, MAC);
+        doc.apply_edit(
+            &Edit::Add {
+                image: hash(),
+                name: ImageName::parse("cat").unwrap(),
+                extension: SafeExtension::parse("png").unwrap(),
+                created_at: Timestamp::from_second(100).unwrap(),
+                tags: vec![Tag::parse("funny").unwrap()],
+            },
+            Stamp::new(100, 0, MAC),
+        );
+        for n in 0..40 {
+            let name = ImageName::parse(&format!("name-{n:02}")).unwrap();
+            let stamp = Stamp::new(110 + n, 0, MAC);
+            doc.merge_from(&Edit::Rename { image: hash(), name: name.clone() }.delta(stamp));
+            doc.apply_edit(&Edit::Rename { image: hash(), name }, stamp);
+        }
+        let seen = doc.observed_versions();
+        doc.merge_from(&Edit::Delete { image: hash(), observed: seen.clone() }.delta(Stamp::new(200, 0, MAC)));
+        doc.apply_edit(&Edit::Delete { image: hash(), observed: seen }, Stamp::new(200, 0, MAC));
+        assert!(doc.is_trashed());
+
+        let wire = serde_json::to_value(&doc).unwrap();
+        let carriers = wire
+            .pointer("/tags")
+            .and_then(|tags| tags.as_object())
+            .map(|tags| tags.keys().filter(|key| key.starts_with(COMPAT_PREFIX)).count())
+            .unwrap_or(0);
+        assert!(carriers > 255, "the payload needs more than 255 chunks, got {carriers}");
+        for key in wire.pointer("/tags").and_then(|tags| tags.as_object()).unwrap().keys() {
+            assert!(key.len() <= 64, "{key}");
+        }
+
+        let mut rewritten = wire;
+        strip_new_fields(&mut rewritten);
+        let mut rewritten: ImageDoc = serde_json::from_value(rewritten).unwrap();
+        rewritten.normalize();
+        assert!(rewritten.view().is_none());
+        assert!(rewritten.is_trashed());
     }
 
     #[test]
