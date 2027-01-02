@@ -11,6 +11,9 @@ pub enum Error {
     #[error("an image named '{0}' already exists")]
     NameTaken(ImageName),
 
+    #[error("more than one trashed image is named '{0}'")]
+    AmbiguousTrash(ImageName),
+
     #[error(transparent)]
     Invalid(#[from] InvalidInput),
 
@@ -88,7 +91,7 @@ impl Error {
     pub fn kind(&self) -> ErrorKind {
         match self {
             Self::NotFound(_) => ErrorKind::NotFound,
-            Self::NameTaken(_) | Self::Refused { .. } => ErrorKind::Conflict,
+            Self::NameTaken(_) | Self::AmbiguousTrash(_) | Self::Refused { .. } => ErrorKind::Conflict,
             Self::Invalid(_) | Self::ReadSource { .. } => ErrorKind::Invalid,
             Self::UnsupportedMedia => ErrorKind::Unsupported,
             Self::TooLarge { .. } => ErrorKind::TooLarge,
@@ -124,6 +127,7 @@ impl Error {
         match self {
             Self::NotFound(_) => "not_found",
             Self::NameTaken(_) => "name_taken",
+            Self::AmbiguousTrash(_) => "ambiguous_trash",
             Self::Invalid(_) => "invalid_input",
             Self::UnsupportedMedia => "unsupported_media",
             Self::TooLarge { .. } => "too_large",

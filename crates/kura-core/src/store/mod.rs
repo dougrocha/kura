@@ -308,6 +308,24 @@ impl Store {
         Ok(rows.into_iter().map(|r| (ImageHash::from_row(r.hash), r.extension)).collect())
     }
 
+    /// Files that a live row or a still-restorable trash entry still needs.
+    pub(crate) async fn held_files(&self) -> Result<Vec<(ImageHash, String)>> {
+        let mut rows = self.stored_files().await?;
+        let held: std::collections::HashSet<ImageHash> = rows.iter().map(|(hash, _)| hash.clone()).collect();
+        let mut tx = self.begin_read().await?;
+        for (hash, doc) in tx.all_docs().await? {
+            if held.contains(&hash) {
+                continue;
+            }
+            if doc.holds_file()
+                && let Some(fixed) = &doc.fixed
+            {
+                rows.push((hash, fixed.extension.as_str().to_owned()));
+            }
+        }
+        Ok(rows)
+    }
+
     pub(crate) async fn trimmable_changes(&self, keep: i64) -> Result<u64> {
         let n = sqlx::query_scalar!(
             r#"SELECT COUNT(*) AS "n!: i64" FROM changes WHERE seq <= (SELECT MAX(seq) FROM changes) - ?"#,
@@ -426,7 +444,10 @@ impl Tx {
         .fetch_one(&mut *self.tx)
         .await
         .internal("checking image")?;
-        Ok(referenced)
+        if referenced {
+            return Ok(true);
+        }
+        Ok(self.doc(hash).await?.is_some_and(|doc| doc.holds_file()))
     }
 
     pub(crate) async fn put_caption(

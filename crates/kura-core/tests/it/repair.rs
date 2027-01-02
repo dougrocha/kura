@@ -330,7 +330,7 @@ async fn open_as(root: &Path, id: u8, now: fn() -> Timestamp) -> Library {
 }
 
 #[tokio::test]
-async fn a_repair_never_undoes_a_delete_made_offline_after_the_edits_it_re_sends() {
+async fn a_repair_keeps_unseen_history_after_an_offline_delete_of_the_fork() {
     for (repairer, own_edit) in [(0x00, false), (0xff, false), (0x00, true), (0xff, true)] {
         let f = forked(false, true).await;
         let c = open_as(&f._tmp.path().join("repairer"), repairer, Timestamp::now).await;
@@ -348,7 +348,11 @@ async fn a_repair_never_undoes_a_delete_made_offline_after_the_edits_it_re_sends
         c.pull_from(&offline).await.unwrap();
         let rows = view(&c).await;
         assert_eq!(rows, view(&offline).await);
-        assert!(rows.iter().all(|row| row.0 != f.cat.hash().to_string()), "{repairer:02x} {own_edit}: {rows:?}");
+        // Offline deleted the fork it had seen. Repair then reveals `kitty`/`real` from
+        // the history that fork replaced, which that delete never observed.
+        let cat = rows.iter().find(|row| row.0 == f.cat.hash().to_string());
+        assert_eq!(cat.map(|row| row.1.as_str()), Some("forky"), "{repairer:02x} {own_edit}: {rows:?}");
+        assert_eq!(cat.map(|row| row.2.as_slice()), Some(["fork".to_owned(), "real".to_owned()].as_slice()));
     }
 }
 

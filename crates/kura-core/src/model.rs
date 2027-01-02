@@ -171,6 +171,9 @@ impl Tag {
         if s.contains(',') {
             return Err(InvalidInput::new("tag", "can't contain commas"));
         }
+        if s.to_ascii_lowercase().starts_with("zz-kura-sync-") {
+            return Err(InvalidInput::new("tag", "can't start with zz-kura-sync-"));
+        }
         Ok(Self(s))
     }
 
@@ -309,7 +312,27 @@ macro_rules! serde_as_text {
 
 serde_as_text!(ImageHash);
 serde_as_text!(ImageName);
-serde_as_text!(Tag);
+
+impl serde::Serialize for Tag {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Tag {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        // Carrier tags travel inside docs. User input still goes through parse(), which rejects the prefix.
+        if s.to_ascii_lowercase().starts_with("zz-kura-sync-") {
+            let cleaned = clean_text(&s, "tag", TAG_MAX_CHARS).map_err(serde::de::Error::custom)?;
+            if cleaned.contains(',') {
+                return Err(serde::de::Error::custom("invalid tag: can't contain commas"));
+            }
+            return Ok(Self(cleaned));
+        }
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Image {
@@ -431,5 +454,12 @@ mod tests {
         assert!(matches!("Grumpy Cat".parse::<ImageRef>(), Ok(ImageRef::Name(_))));
         assert!(ImageName::parse(&hash).is_err());
         assert!("".parse::<ImageRef>().is_err());
+    }
+
+    #[test]
+    fn a_user_tag_cannot_use_the_sync_carrier_prefix() {
+        assert!(Tag::parse("zz-kura-sync-deadbeef").is_err());
+        assert!(Tag::parse("ZZ-KURA-SYNC-deadbeef").is_err());
+        assert!(Tag::parse("funny").is_ok());
     }
 }

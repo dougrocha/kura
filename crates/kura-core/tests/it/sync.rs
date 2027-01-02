@@ -2,8 +2,10 @@ use std::path::Path;
 
 use crate::common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
-    CaptionEdit, CaptionText, Engine, ImageFilter, ImageName, Library, LibraryPaths, NewName, PullReport, Source, Tag,
+    CaptionEdit, CaptionText, Engine, Hello, ImageFilter, ImageName, Library, LibraryPaths, NewName, Peer, PullReply,
+    PullReport, SnapshotCursor, Source, Tag, VersionVector,
 };
+use serde_json::Value;
 
 fn png(seed: u8) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
@@ -86,11 +88,12 @@ async fn the_backup_before_the_first_sync_keeps_the_pictures_it_removes() {
     let mac = open(&tmp.path().join("mac")).await;
     let arsene = open(&tmp.path().join("arsene")).await;
     let dog = add(&arsene, 2, "dog", &[]).await;
-    let on_mac = add(&mac, 2, "dog", &[]).await;
-    mac.delete(on_mac.hash()).await.unwrap();
+    mac.pull_from(&arsene).await.unwrap();
+    mac.delete(dog.hash()).await.unwrap();
 
     arsene.pull_from(&mac).await.unwrap();
-    assert!(!arsene.path_of(&dog).exists(), "the sync removed the picture");
+    assert!(arsene.path_of(&dog).exists(), "trash keeps the picture until it is purged");
+    assert!(arsene.list(&ImageFilter::all()).await.unwrap().is_empty());
 
     let kept = tmp.path().join("arsene/data/kura.db.before-first-sync.pictures");
     let file_name = arsene.path_of(&dog).file_name().unwrap().to_owned();
@@ -135,7 +138,7 @@ async fn a_delete_reaches_every_copy_and_stays() {
     arsene.delete(cat.hash()).await.unwrap();
     sync_both(&mac, &arsene).await;
     assert!(view(&mac).await.is_empty());
-    assert!(!file.exists(), "the file goes with the row");
+    assert!(file.exists(), "the file stays with the trashed image");
 
     let phone = open(&tmp.path().join("phone")).await;
     phone.pull_from(&mac).await.unwrap();
@@ -207,11 +210,341 @@ async fn a_delete_newer_than_an_edit_still_deletes() {
     let cat = add(&mac, 1, "cat", &[]).await;
     arsene.pull_from(&mac).await.unwrap();
 
-    arsene.delete(cat.hash()).await.unwrap();
     let _ = mac.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    arsene.pull_from(&mac).await.unwrap();
+    arsene.delete(cat.hash()).await.unwrap();
     sync_both(&mac, &arsene).await;
     assert!(view(&mac).await.is_empty());
     assert!(view(&arsene).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_concurrent_edit_survives_a_delete_from_a_device_that_did_not_see_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_at(&tmp.path().join("mac"), late).await;
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &["funny"]).await;
+    sync_both(&mac, &arsene).await;
+
+    let _ = arsene.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    mac.delete(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+
+    let rows = view(&mac).await;
+    assert_eq!(rows, view(&arsene).await);
+    assert_eq!(names(&rows), ["kitty"]);
+    assert_eq!(rows[0].2, ["cats", "funny"]);
+    assert!(mac.path_of(&mac.image(cat.hash()).await.unwrap()).exists());
+}
+
+#[tokio::test]
+async fn a_trashed_image_can_be_restored_with_its_name_and_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let cat = add(&lib, 1, "cat", &["funny"]).await;
+    let file = lib.path_of(&cat);
+    lib.delete(cat.hash()).await.unwrap();
+    assert!(lib.list(&ImageFilter::all()).await.unwrap().is_empty());
+    let trash = lib.trash().await.unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].name().as_str(), "cat");
+    assert_eq!(trash[0].tags(), &[tag("funny")]);
+    assert!(file.exists());
+
+    let restored = lib.restore(cat.hash()).await.unwrap();
+    assert_eq!(restored.name().as_str(), "cat");
+    assert_eq!(restored.tags(), &[tag("funny")]);
+    assert!(lib.trash().await.unwrap().is_empty());
+    assert_eq!(names(&view(&lib).await), ["cat"]);
+    assert!(file.exists());
+
+    lib.delete(cat.hash()).await.unwrap();
+    let restored = lib.restore(name("cat")).await.unwrap();
+    assert_eq!(restored.hash(), cat.hash());
+}
+
+#[tokio::test]
+async fn restore_by_name_refuses_two_trashed_images_with_that_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let first = add(&lib, 1, "cat", &[]).await;
+    lib.delete(first.hash()).await.unwrap();
+    let second = add(&lib, 2, "cat", &[]).await;
+    lib.delete(second.hash()).await.unwrap();
+    assert_eq!(lib.trash().await.unwrap().len(), 2);
+    let err = lib.restore(name("cat")).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::AmbiguousTrash(_)), "{err:?}");
+    let restored = lib.restore(first.hash()).await.unwrap();
+    assert_eq!(restored.hash(), first.hash());
+}
+
+#[tokio::test]
+async fn file_cleanup_keeps_files_that_trash_or_a_surviving_version_still_needs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_at(&tmp.path().join("mac"), late).await;
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    let dog = add(&mac, 2, "dog", &[]).await;
+    sync_both(&mac, &arsene).await;
+    let cat_file = mac.path_of(&cat);
+    let dog_file = mac.path_of(&dog);
+
+    mac.delete(cat.hash()).await.unwrap();
+    let _ = arsene.rename(dog.hash(), name("puppy")).await.unwrap();
+    mac.delete(dog.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+
+    assert!(cat_file.exists(), "trashed image file stays");
+    assert!(dog_file.exists(), "surviving concurrent edit keeps the file");
+    assert!(mac.check().await.unwrap().orphan_files.is_empty());
+    mac.sweep().await.unwrap();
+    assert!(cat_file.exists());
+    assert!(dog_file.exists());
+    assert_eq!(names(&view(&mac).await), ["puppy"]);
+
+    mac.purge(cat.hash()).await.unwrap();
+    assert!(!cat_file.exists(), "purge releases the file");
+    assert!(mac.trash().await.unwrap().is_empty());
+}
+
+struct OldRewrite<'a> {
+    inner: &'a Library,
+}
+
+impl Peer for OldRewrite<'_> {
+    async fn hello(&self) -> kura_core::Result<Hello> {
+        self.inner.hello().await
+    }
+
+    async fn pull(
+        &self,
+        have: &VersionVector,
+        limit: usize,
+        cursor: Option<&SnapshotCursor>,
+    ) -> kura_core::Result<PullReply> {
+        let mut value = serde_json::to_value(self.inner.pull(have, limit, cursor).await?).unwrap();
+        strip_new_doc_fields(&mut value);
+        Ok(serde_json::from_value(value).unwrap())
+    }
+
+    async fn file(&self, hash: &kura_core::ImageHash) -> kura_core::Result<Option<Source>> {
+        self.inner.file(hash).await
+    }
+}
+
+fn strip_new_doc_fields(reply: &mut Value) {
+    let Some(docs) = reply.pointer_mut("/snapshot/docs").and_then(Value::as_array_mut) else { return };
+    for doc in docs {
+        if let Some(fields) = doc.get_mut(1).and_then(Value::as_object_mut) {
+            fields.remove("versions");
+            fields.remove("removed");
+            fields.remove("purged");
+        }
+    }
+}
+
+async fn trim_until_snapshot(lib: &Library, peer: &Library) {
+    for _ in 0..3 {
+        lib.pull_from(peer).await.unwrap();
+        peer.pull_from(lib).await.unwrap();
+    }
+    assert_eq!(lib.sync_status().await.unwrap().ops_held, 0);
+}
+
+#[tokio::test]
+async fn a_snapshot_from_an_old_device_keeps_a_concurrent_edit_the_delete_never_saw() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = {
+        let limits = kura_core::Limits { keep_ops: 0, now: late, ..crate::common::quick() };
+        Library::open_with(LibraryPaths::under(tmp.path().join("mac")), limits).await.unwrap()
+    };
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &["funny"]).await;
+    sync_both(&mac, &arsene).await;
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    mac.delete(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    assert_eq!(names(&view(&mac).await), ["kitty"]);
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    let report = phone.pull_from(&OldRewrite { inner: &mac }).await.unwrap();
+    assert!(report.snapshot);
+    assert_eq!(names(&view(&phone).await), ["kitty"]);
+}
+
+#[tokio::test]
+async fn two_hundred_renames_still_delete_and_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open(&tmp.path().join("mac")).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    for n in 0..200 {
+        let _ = mac.rename(cat.hash(), name(&format!("name-{n:03}"))).await.unwrap();
+    }
+    mac.delete(cat.hash()).await.unwrap();
+    assert!(mac.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert_eq!(mac.trash().await.unwrap().len(), 1);
+
+    let phone = open(&tmp.path().join("phone")).await;
+    phone.pull_from(&mac).await.unwrap();
+    assert!(phone.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert_eq!(phone.trash().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_old_rewrite_keeps_a_long_rename_history_in_trash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_trimming(&tmp.path().join("mac")).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    for n in 0..40 {
+        let _ = mac.rename(cat.hash(), name(&format!("name-{n:02}"))).await.unwrap();
+    }
+    mac.delete(cat.hash()).await.unwrap();
+    assert_eq!(mac.trash().await.unwrap().len(), 1);
+    let peer = open(&tmp.path().join("peer")).await;
+    trim_until_snapshot(&mac, &peer).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    assert!(phone.pull_from(&OldRewrite { inner: &mac }).await.unwrap().snapshot);
+    assert!(phone.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert_eq!(phone.trash().await.unwrap().len(), 1);
+}
+
+struct MergedOldRewrite {
+    docs: Vec<Value>,
+    inner: Library,
+}
+
+impl Peer for MergedOldRewrite {
+    async fn hello(&self) -> kura_core::Result<Hello> {
+        self.inner.hello().await
+    }
+
+    async fn pull(
+        &self,
+        have: &VersionVector,
+        limit: usize,
+        cursor: Option<&SnapshotCursor>,
+    ) -> kura_core::Result<PullReply> {
+        let mut value = serde_json::to_value(self.inner.pull(have, limit, cursor).await?).unwrap();
+        strip_new_doc_fields(&mut value);
+        if let Some(docs) = value.pointer_mut("/snapshot/docs").and_then(Value::as_array_mut) {
+            for doc in docs {
+                let Some(hash) = doc.get(0).and_then(Value::as_str) else { continue };
+                if let Some(held) = self.docs.iter().find(|held| held.get(0).and_then(Value::as_str) == Some(hash)) {
+                    merge_old_tags(doc, held);
+                }
+            }
+        }
+        Ok(serde_json::from_value(value).unwrap())
+    }
+
+    async fn file(&self, hash: &kura_core::ImageHash) -> kura_core::Result<Option<Source>> {
+        self.inner.file(hash).await
+    }
+}
+
+fn merge_old_tags(doc: &mut Value, earlier: &Value) {
+    let Some(into) = doc.pointer_mut("/1/tags") else { return };
+    let Some(from) = earlier.pointer("/1/tags") else { return };
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (key, value) in from {
+                into.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        (Value::Array(into), Value::Array(from)) => into.extend(from.iter().cloned()),
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn an_old_device_that_merges_two_snapshots_keeps_the_unseen_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = {
+        let limits = kura_core::Limits { keep_ops: 0, now: late, ..crate::common::quick() };
+        Library::open_with(LibraryPaths::under(tmp.path().join("mac")), limits).await.unwrap()
+    };
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &["funny"]).await;
+    sync_both(&mac, &arsene).await;
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    mac.delete(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    assert_eq!(names(&view(&mac).await), ["kitty"]);
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let before = serde_json::to_value(mac.pull(&VersionVector::new(), 100, None).await.unwrap()).unwrap();
+    let earlier_docs = before.pointer("/snapshot/docs").and_then(Value::as_array).cloned().unwrap_or_default();
+
+    // Slow-clock tag after the first snapshot: payload changes, newest stamp does not.
+    let _ = arsene.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    let report = phone.pull_from(&MergedOldRewrite { docs: earlier_docs, inner: mac }).await.unwrap();
+    assert!(report.snapshot);
+    assert_eq!(names(&view(&phone).await), ["kitty"]);
+    assert_eq!(view(&phone).await[0].2, ["cats", "funny"]);
+}
+
+#[tokio::test]
+async fn a_snapshot_from_an_old_device_does_not_put_a_purged_image_back_in_trash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_trimming(&tmp.path().join("mac")).await;
+    let arsene = open(&tmp.path().join("arsene")).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    sync_both(&mac, &arsene).await;
+    mac.delete(cat.hash()).await.unwrap();
+    mac.purge(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    assert!(phone.pull_from(&OldRewrite { inner: &mac }).await.unwrap().snapshot);
+    assert!(phone.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert!(phone.trash().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn trash_leaves_out_a_legacy_delete_whose_file_is_already_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let cat = add(&lib, 1, "cat", &[]).await;
+    lib.delete(cat.hash()).await.unwrap();
+    std::fs::remove_file(lib.path_of(&cat)).unwrap();
+    assert!(lib.trash().await.unwrap().is_empty());
+    let err = lib.restore(cat.hash()).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::NotFound(_)), "{err:?}");
+    assert!(lib.list(&ImageFilter::all()).await.unwrap().is_empty());
+}
+
+thread_local! {
+    static TRASH_NOW: std::cell::Cell<i64> = const { std::cell::Cell::new(1_800_000_000) };
+}
+
+fn trash_clock() -> kura_core::Timestamp {
+    kura_core::Timestamp::from_second(TRASH_NOW.with(std::cell::Cell::get)).unwrap()
+}
+
+#[tokio::test]
+async fn trash_hides_and_sweep_purges_an_image_after_thirty_days() {
+    let tmp = tempfile::tempdir().unwrap();
+    TRASH_NOW.with(|now| now.set(1_800_000_000));
+    let limits = kura_core::Limits { now: trash_clock, ..crate::common::quick() };
+    let lib = Library::open_with(LibraryPaths::under(tmp.path().join("lib")), limits).await.unwrap();
+    let cat = add(&lib, 1, "cat", &[]).await;
+    let file = lib.path_of(&cat);
+    lib.delete(cat.hash()).await.unwrap();
+    assert_eq!(lib.trash().await.unwrap().len(), 1);
+
+    TRASH_NOW.with(|now| now.set(1_800_000_000 + 31 * 24 * 60 * 60));
+    assert!(lib.trash().await.unwrap().is_empty(), "the retention window has passed");
+    lib.sweep().await.unwrap();
+    assert!(!file.exists());
+    assert!(lib.trash().await.unwrap().is_empty());
 }
 
 #[tokio::test]

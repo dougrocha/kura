@@ -41,7 +41,9 @@ fn parse<T: std::str::FromStr<Err = scuttle_sync::ParseError>>(s: &str) -> Resul
 }
 
 fn decode_doc(json: &str) -> Result<ImageDoc> {
-    serde_json::from_str(json).internal("decoding image doc")
+    let mut doc: ImageDoc = serde_json::from_str(json).internal("decoding image doc")?;
+    doc.normalize();
+    Ok(doc)
 }
 
 fn doc_row(hash: String, json: &str) -> Result<(ImageHash, ImageDoc)> {
@@ -310,7 +312,7 @@ impl Tx {
     }
 
     pub(crate) async fn put_doc(&mut self, hash: &ImageHash, doc: &ImageDoc) -> Result<()> {
-        let (hash, doc) = (hash.as_str(), serde_json::to_string(doc).internal("encoding image doc")?);
+        let (hash, doc) = (hash.as_str(), doc.stored_json().internal("encoding image doc")?);
         sqlx::query!(
             "INSERT INTO sync_docs (image_hash, doc) VALUES (?, ?)
              ON CONFLICT(image_hash) DO UPDATE SET doc = excluded.doc",
@@ -402,7 +404,7 @@ impl Tx {
         .await
         .internal("finding missing files")?;
         let docs = rows.into_iter().map(|r| doc_row(r.hash, &r.doc));
-        docs.filter(|row| row.as_ref().map_or(true, |(_, doc)| doc.view().is_some())).collect()
+        docs.filter(|row| row.as_ref().map_or(true, |(_, doc)| doc.holds_file())).collect()
     }
 
     pub(crate) async fn caption_rows(
