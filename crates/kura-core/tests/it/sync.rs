@@ -375,6 +375,24 @@ async fn a_snapshot_from_an_old_device_keeps_a_concurrent_edit_the_delete_never_
 }
 
 #[tokio::test]
+async fn two_hundred_renames_still_delete_and_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open(&tmp.path().join("mac")).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    for n in 0..200 {
+        let _ = mac.rename(cat.hash(), name(&format!("name-{n:03}"))).await.unwrap();
+    }
+    mac.delete(cat.hash()).await.unwrap();
+    assert!(mac.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert_eq!(mac.trash().await.unwrap().len(), 1);
+
+    let phone = open(&tmp.path().join("phone")).await;
+    phone.pull_from(&mac).await.unwrap();
+    assert!(phone.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert_eq!(phone.trash().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn an_old_rewrite_keeps_a_long_rename_history_in_trash() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = open_trimming(&tmp.path().join("mac")).await;

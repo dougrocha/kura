@@ -136,22 +136,35 @@ struct ImageDocWire {
     purged: Option<Lww<bool>>,
 }
 
+impl ImageDoc {
+    /// JSON for the local database. Carriers are only needed on the wire, and
+    /// rewriting them on every local edit made rename history superlinear.
+    pub(crate) fn stored_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&self.wire())
+    }
+
+    fn wire(&self) -> ImageDocWire {
+        ImageDocWire {
+            fixed: self.fixed.clone(),
+            present: self.present.clone(),
+            name: self.name.clone(),
+            tags: self.tags.clone(),
+            ocr: self.ocr.clone(),
+            manual: self.manual.clone(),
+            versions: self.versions.clone(),
+            removed: self.removed.clone(),
+            purged: self.purged.clone(),
+        }
+    }
+}
+
 impl Serialize for ImageDoc {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = self.clone();
-        wire.pack_compat();
-        ImageDocWire {
-            fixed: wire.fixed,
-            present: wire.present,
-            name: wire.name,
-            tags: wire.tags,
-            ocr: wire.ocr,
-            manual: wire.manual,
-            versions: wire.versions,
-            removed: wire.removed,
-            purged: wire.purged,
+        if !wire.pack_compat() {
+            return Err(serde::ser::Error::custom("the version carrier does not fit in its tags"));
         }
-        .serialize(serializer)
+        wire.wire().serialize(serializer)
     }
 }
 
@@ -438,10 +451,12 @@ impl ImageDoc {
             return;
         }
         self.absorb_field_versions();
-        // Unreadable carriers must not use the timestamp rule, and must not bring a
-        // delete back into the library. A deleted image stays in trash so it can be restored.
+        // Unreadable carriers must not use the timestamp rule. A newer edit still
+        // keeps the image, the same cheap check as a live present flag. A slower
+        // concurrent edit cannot be told apart from the delete, so that image stays
+        // in trash and can be restored.
         if self.compat_broken {
-            if !self.present.as_ref().is_some_and(|present| *present.value()) {
+            if !self.legacy_kept() {
                 self.removed.extend(self.versions.iter().copied());
             }
             return;
@@ -532,25 +547,35 @@ impl ImageDoc {
         name.chain(tags).chain(manual).max()
     }
 
-    fn pack_compat(&mut self) {
+    fn pack_compat(&mut self) -> bool {
         self.unpack_compat();
         if self.versions.is_empty() && self.removed.is_empty() && self.purged.is_none() {
-            return;
+            return true;
         }
-        let Some(stamp) = self.compat_stamp() else { return };
+        let Some(stamp) = self.compat_stamp() else { return true };
         let purged = self.purged.as_ref().filter(|p| *p.value()).map(Lww::stamp);
-        let Some(bytes) = encode_compat(&self.versions, &self.removed, purged) else { return };
+        let Some(bytes) = encode_compat(&self.versions, &self.removed, purged) else {
+            crate::warn("could not encode the version carrier");
+            return false;
+        };
         let hex = crate::hex::encode(&bytes);
         let generation = digest8(&bytes);
         let checksum = digest8(hex.as_bytes());
         let chunks: Vec<&[u8]> = hex.as_bytes().chunks(COMPAT_CHUNK).collect();
-        let Ok(count) = u16::try_from(chunks.len()) else { return };
+        let Ok(count) = u16::try_from(chunks.len()) else {
+            crate::warn(format!("version carrier needs {} chunks, more than the tag format can name", chunks.len()));
+            return false;
+        };
         for (index, chunk) in chunks.into_iter().enumerate() {
-            let Ok(index) = u16::try_from(index) else { return };
+            let Ok(index) = u16::try_from(index) else {
+                crate::warn("version carrier chunk index does not fit");
+                return false;
+            };
             let chunk = std::str::from_utf8(chunk).unwrap_or_default();
             let tag = Tag::from_row(format!("{COMPAT_PREFIX}{generation}-{index:04x}-{count:04x}-{checksum}-{chunk}"));
             self.tags.write(tag, false, stamp);
         }
+        true
     }
 
     pub(crate) fn unpack_compat(&mut self) {
@@ -731,6 +756,54 @@ impl ImageDoc {
     }
 }
 
+/// Compact observed lists: one replica id, then wall and counter for each stamp.
+/// A plain array of stamp strings is still accepted.
+mod observed_stamps {
+    use std::collections::BTreeMap;
+
+    use scuttle_sync::{ReplicaId, Stamp};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Group {
+        replica: ReplicaId,
+        stamps: Vec<(u64, u32)>,
+    }
+
+    pub fn serialize<S: Serializer>(stamps: &[Stamp], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut groups: BTreeMap<ReplicaId, Vec<(u64, u32)>> = BTreeMap::new();
+        for stamp in stamps {
+            groups.entry(stamp.replica()).or_default().push((stamp.wall_ms(), stamp.counter()));
+        }
+        let groups: Vec<Group> = groups.into_iter().map(|(replica, stamps)| Group { replica, stamps }).collect();
+        groups.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Stamp>, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match value {
+            serde_json::Value::Array(items) if items.iter().all(serde_json::Value::is_string) => items
+                .into_iter()
+                .map(|item| {
+                    item.as_str()
+                        .ok_or_else(|| serde::de::Error::custom("observed stamp"))?
+                        .parse()
+                        .map_err(serde::de::Error::custom)
+                })
+                .collect(),
+            other => {
+                let groups: Vec<Group> = serde_json::from_value(other).map_err(serde::de::Error::custom)?;
+                Ok(groups
+                    .into_iter()
+                    .flat_map(|group| {
+                        group.stamps.into_iter().map(move |(wall, counter)| Stamp::new(wall, counter, group.replica))
+                    })
+                    .collect())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Edit {
@@ -745,12 +818,14 @@ pub(crate) enum Edit {
         image: ImageHash,
         /// Version stamps the deleting device had seen. Empty on deletes written
         /// before this field existed; those still use the old timestamp rule.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        /// Written as one replica id plus wall and counter, so a long history still
+        /// fits in the 64 KB edit limit.
+        #[serde(default, skip_serializing_if = "Vec::is_empty", with = "observed_stamps")]
         observed: Vec<Stamp>,
     },
     Purge {
         image: ImageHash,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty", with = "observed_stamps")]
         observed: Vec<Stamp>,
     },
     Rename {
@@ -1190,6 +1265,110 @@ mod tests {
         rewritten.normalize();
         assert!(rewritten.view().is_none(), "an unreadable delete must not come back into the library");
         assert!(rewritten.is_trashed(), "an unreadable delete stays in trash so it can be restored");
+    }
+
+    #[test]
+    fn an_unreadable_carrier_still_keeps_an_edit_newer_than_the_delete() {
+        let mut mac = add("cat", 100, MAC);
+        mac.apply_edit(
+            &Edit::Add {
+                image: hash(),
+                name: ImageName::parse("cat").unwrap(),
+                extension: SafeExtension::parse("png").unwrap(),
+                created_at: Timestamp::from_second(100).unwrap(),
+                tags: vec![Tag::parse("funny").unwrap()],
+            },
+            Stamp::new(100, 0, MAC),
+        );
+        let seen = mac.observed_versions();
+        mac.merge_from(&Edit::Delete { image: hash(), observed: seen.clone() }.delta(Stamp::new(200, 0, MAC)));
+        mac.apply_edit(&Edit::Delete { image: hash(), observed: seen }, Stamp::new(200, 0, MAC));
+        mac.merge_from(
+            &Edit::Rename { image: hash(), name: ImageName::parse("kitty").unwrap() }.delta(Stamp::new(250, 0, ARSENE)),
+        );
+        mac.apply_edit(
+            &Edit::Rename { image: hash(), name: ImageName::parse("kitty").unwrap() },
+            Stamp::new(250, 0, ARSENE),
+        );
+
+        let mut wire = serde_json::to_value(&mac).unwrap();
+        strip_new_fields(&mut wire);
+        if let Some(serde_json::Value::Object(map)) = wire.get_mut("tags") {
+            let keys: Vec<_> = map.keys().filter(|key| key.starts_with("zz-kura-sync-")).cloned().collect();
+            for key in keys {
+                let entry = map.remove(&key).unwrap();
+                let mut broken = key;
+                broken.replace_range(broken.len() - 1.., "0");
+                map.insert(broken, entry);
+            }
+        }
+        let mut rewritten: ImageDoc = serde_json::from_value(wire).unwrap();
+        rewritten.normalize();
+        assert_eq!(rewritten.view().unwrap().name.value().as_str(), "kitty");
+    }
+
+    #[test]
+    fn carrier_encoding_round_trips_empty_sets_and_rejects_a_corrupt_chunk() {
+        let empty = encode_compat(&BTreeSet::new(), &BTreeSet::new(), None).unwrap();
+        let (versions, removed, purged) = decode_compat(&empty).unwrap();
+        assert!(versions.is_empty() && removed.is_empty() && purged.is_none());
+
+        let mut doc = add("cat", 100, MAC);
+        let wire = serde_json::to_value(&doc).unwrap();
+        let tags = wire.pointer("/tags").and_then(|tags| tags.as_object()).unwrap();
+        let carrier = tags.keys().find(|key| key.starts_with(COMPAT_PREFIX)).unwrap().clone();
+        let mut broken = wire.clone();
+        let entry = broken.pointer_mut("/tags").unwrap().as_object_mut().unwrap().remove(&carrier).unwrap();
+        let mut name = carrier.clone();
+        let last = if name.ends_with('0') { "1" } else { "0" };
+        name.replace_range(name.len() - 1.., last);
+        broken.pointer_mut("/tags").unwrap().as_object_mut().unwrap().insert(name, entry);
+        let mut rewritten: ImageDoc = serde_json::from_value(broken).unwrap();
+        rewritten.normalize();
+        assert!(rewritten.compat_broken);
+        doc.normalize();
+        assert!(doc.view().is_some());
+    }
+
+    #[test]
+    fn a_carrier_that_needs_too_many_chunks_is_refused() {
+        let mut versions = BTreeSet::new();
+        for n in 0..8_000 {
+            versions.insert(Stamp::new(n, 0, MAC));
+        }
+        let bytes = encode_compat(&versions, &versions, None).unwrap();
+        let chunks = crate::hex::encode(&bytes).len().div_ceil(COMPAT_CHUNK);
+        assert!(chunks > usize::from(u16::MAX), "chunks {chunks}");
+
+        let mut doc = ImageDoc { versions: versions.clone(), removed: versions, ..ImageDoc::default() };
+        doc.present = Some(Lww::new(true, Stamp::new(1, 0, MAC)));
+        assert!(!doc.pack_compat());
+        assert!(serde_json::to_value(&doc).is_err());
+    }
+
+    #[test]
+    fn a_thousand_rename_delete_op_stays_under_the_edit_limit() {
+        let mut doc = add("cat", 100, MAC);
+        doc.apply_edit(
+            &Edit::Add {
+                image: hash(),
+                name: ImageName::parse("cat").unwrap(),
+                extension: SafeExtension::parse("png").unwrap(),
+                created_at: Timestamp::from_second(100).unwrap(),
+                tags: vec![],
+            },
+            Stamp::new(100, 0, MAC),
+        );
+        for n in 0..1_000 {
+            let name = ImageName::parse(&format!("n{n}")).unwrap();
+            let stamp = Stamp::new(200 + n, 0, MAC);
+            doc.apply_edit(&Edit::Rename { image: hash(), name }, stamp);
+        }
+        let observed = doc.observed_versions();
+        assert_eq!(observed.len(), 1_001);
+        let edit = Edit::Delete { image: hash(), observed };
+        let body = serde_json::to_vec(&edit).unwrap();
+        assert!(body.len() < 64 * 1024, "delete op is {} bytes", body.len());
     }
 
     #[test]

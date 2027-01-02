@@ -312,7 +312,7 @@ impl Tx {
     }
 
     pub(crate) async fn put_doc(&mut self, hash: &ImageHash, doc: &ImageDoc) -> Result<()> {
-        let (hash, doc) = (hash.as_str(), serde_json::to_string(doc).internal("encoding image doc")?);
+        let (hash, doc) = (hash.as_str(), doc.stored_json().internal("encoding image doc")?);
         sqlx::query!(
             "INSERT INTO sync_docs (image_hash, doc) VALUES (?, ?)
              ON CONFLICT(image_hash) DO UPDATE SET doc = excluded.doc",
