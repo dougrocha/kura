@@ -419,9 +419,12 @@ impl Library {
         let hash = match &id {
             ImageRef::Hash(hash) => hash.clone(),
             ImageRef::Name(name) => {
-                let found = self.trash().await?.into_iter().find(|image| image.name() == name);
-                let Some(image) = found else { return Err(Error::NotFound(id)) };
-                image.hash().clone()
+                let mut found: Vec<_> = self.trash().await?.into_iter().filter(|image| image.name() == name).collect();
+                match found.len() {
+                    0 => return Err(Error::NotFound(id)),
+                    1 => found.pop().expect("one match").hash().clone(),
+                    _ => return Err(Error::AmbiguousTrash(name.clone())),
+                }
             }
         };
         let mut tx = self.inner.store.begin_write().await?;

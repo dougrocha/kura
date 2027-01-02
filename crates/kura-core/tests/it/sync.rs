@@ -265,6 +265,21 @@ async fn a_trashed_image_can_be_restored_with_its_name_and_tags() {
 }
 
 #[tokio::test]
+async fn restore_by_name_refuses_two_trashed_images_with_that_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let first = add(&lib, 1, "cat", &[]).await;
+    lib.delete(first.hash()).await.unwrap();
+    let second = add(&lib, 2, "cat", &[]).await;
+    lib.delete(second.hash()).await.unwrap();
+    assert_eq!(lib.trash().await.unwrap().len(), 2);
+    let err = lib.restore(name("cat")).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::AmbiguousTrash(_)), "{err:?}");
+    let restored = lib.restore(first.hash()).await.unwrap();
+    assert_eq!(restored.hash(), first.hash());
+}
+
+#[tokio::test]
 async fn file_cleanup_keeps_files_that_trash_or_a_surviving_version_still_needs() {
     let tmp = tempfile::tempdir().unwrap();
     let mac = open_at(&tmp.path().join("mac"), late).await;
@@ -359,6 +374,85 @@ async fn a_snapshot_from_an_old_device_keeps_a_concurrent_edit_the_delete_never_
     assert_eq!(names(&view(&phone).await), ["kitty"]);
 }
 
+struct MergedOldRewrite {
+    docs: Vec<Value>,
+    inner: Library,
+}
+
+impl Peer for MergedOldRewrite {
+    async fn hello(&self) -> kura_core::Result<Hello> {
+        self.inner.hello().await
+    }
+
+    async fn pull(
+        &self,
+        have: &VersionVector,
+        limit: usize,
+        cursor: Option<&SnapshotCursor>,
+    ) -> kura_core::Result<PullReply> {
+        let mut value = serde_json::to_value(self.inner.pull(have, limit, cursor).await?).unwrap();
+        strip_new_doc_fields(&mut value);
+        if let Some(docs) = value.pointer_mut("/snapshot/docs").and_then(Value::as_array_mut) {
+            for doc in docs {
+                let Some(hash) = doc.get(0).and_then(Value::as_str) else { continue };
+                if let Some(held) = self.docs.iter().find(|held| held.get(0).and_then(Value::as_str) == Some(hash)) {
+                    merge_old_tags(doc, held);
+                }
+            }
+        }
+        Ok(serde_json::from_value(value).unwrap())
+    }
+
+    async fn file(&self, hash: &kura_core::ImageHash) -> kura_core::Result<Option<Source>> {
+        self.inner.file(hash).await
+    }
+}
+
+fn merge_old_tags(doc: &mut Value, earlier: &Value) {
+    let Some(into) = doc.pointer_mut("/1/tags") else { return };
+    let Some(from) = earlier.pointer("/1/tags") else { return };
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (key, value) in from {
+                into.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        (Value::Array(into), Value::Array(from)) => into.extend(from.iter().cloned()),
+        _ => {}
+    }
+}
+
+#[tokio::test]
+async fn an_old_device_that_merges_two_snapshots_keeps_the_unseen_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = {
+        let limits = kura_core::Limits { keep_ops: 0, now: late, ..crate::common::quick() };
+        Library::open_with(LibraryPaths::under(tmp.path().join("mac")), limits).await.unwrap()
+    };
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &["funny"]).await;
+    sync_both(&mac, &arsene).await;
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    mac.delete(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    assert_eq!(names(&view(&mac).await), ["kitty"]);
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let before = serde_json::to_value(mac.pull(&VersionVector::new(), 100, None).await.unwrap()).unwrap();
+    let earlier_docs = before.pointer("/snapshot/docs").and_then(Value::as_array).cloned().unwrap_or_default();
+
+    // Slow-clock tag after the first snapshot: payload changes, newest stamp does not.
+    let _ = arsene.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    let report = phone.pull_from(&MergedOldRewrite { docs: earlier_docs, inner: mac }).await.unwrap();
+    assert!(report.snapshot);
+    assert_eq!(names(&view(&phone).await), ["kitty"]);
+    assert_eq!(view(&phone).await[0].2, ["cats", "funny"]);
+}
+
 #[tokio::test]
 async fn a_snapshot_from_an_old_device_does_not_put_a_purged_image_back_in_trash() {
     let tmp = tempfile::tempdir().unwrap();
@@ -390,16 +484,18 @@ async fn trash_leaves_out_a_legacy_delete_whose_file_is_already_gone() {
     assert!(lib.list(&ImageFilter::all()).await.unwrap().is_empty());
 }
 
-static TRASH_NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_800_000_000);
+thread_local! {
+    static TRASH_NOW: std::cell::Cell<i64> = const { std::cell::Cell::new(1_800_000_000) };
+}
 
 fn trash_clock() -> kura_core::Timestamp {
-    kura_core::Timestamp::from_second(TRASH_NOW.load(std::sync::atomic::Ordering::SeqCst)).unwrap()
+    kura_core::Timestamp::from_second(TRASH_NOW.with(std::cell::Cell::get)).unwrap()
 }
 
 #[tokio::test]
 async fn trash_hides_and_sweep_purges_an_image_after_thirty_days() {
     let tmp = tempfile::tempdir().unwrap();
-    TRASH_NOW.store(1_800_000_000, std::sync::atomic::Ordering::SeqCst);
+    TRASH_NOW.with(|now| now.set(1_800_000_000));
     let limits = kura_core::Limits { now: trash_clock, ..crate::common::quick() };
     let lib = Library::open_with(LibraryPaths::under(tmp.path().join("lib")), limits).await.unwrap();
     let cat = add(&lib, 1, "cat", &[]).await;
@@ -407,12 +503,11 @@ async fn trash_hides_and_sweep_purges_an_image_after_thirty_days() {
     lib.delete(cat.hash()).await.unwrap();
     assert_eq!(lib.trash().await.unwrap().len(), 1);
 
-    TRASH_NOW.store(1_800_000_000 + 31 * 24 * 60 * 60, std::sync::atomic::Ordering::SeqCst);
+    TRASH_NOW.with(|now| now.set(1_800_000_000 + 31 * 24 * 60 * 60));
     assert!(lib.trash().await.unwrap().is_empty(), "the retention window has passed");
     lib.sweep().await.unwrap();
     assert!(!file.exists());
     assert!(lib.trash().await.unwrap().is_empty());
-    TRASH_NOW.store(1_800_000_000, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[tokio::test]
