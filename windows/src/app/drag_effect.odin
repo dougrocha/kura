@@ -129,8 +129,8 @@ drag_anchor :: proc(grip: [2]f32, size: [2]int) -> [2]int {
 
 @(private = "file")
 drag_is_held :: proc(app: ^App) -> bool {
-	press := app.hosts[.Main].gui.press
-	return app.drag.from != 0 && press.id == app.drag.from && press.dragging
+	gui := &app.hosts[.Main].gui
+	return app.drag.from != 0 && ui.press_id(gui) == app.drag.from && ui.press_dragging(gui)
 }
 
 drag_forget :: proc(app: ^App) {
