@@ -23,7 +23,7 @@ use crate::{
         files::{Layout, LockGuard},
         upgrade,
     },
-    sync::{CaptionValue, Edit, Marks, SafeExtension, record_local},
+    sync::{CaptionValue, Edit, ImageDoc, Marks, SafeExtension, record_local},
     thumbs::{ThumbSize, Thumbnail, Thumbs},
 };
 
@@ -391,8 +391,68 @@ impl Library {
         let id = id.into();
         let mut tx = self.inner.store.begin_write().await?;
         let image = tx.resolve(&id).await?;
-        self.commit_edits(tx, [Edit::Delete { image: image.hash.clone() }]).await?;
+        self.commit_edits(tx, [Edit::Delete { image: image.hash.clone(), observed: Vec::new() }]).await?;
         Ok(image)
+    }
+
+    /// Images that were deleted and are still inside the trash retention window.
+    pub async fn trash(&self) -> Result<Vec<Image>> {
+        let mut tx = self.inner.store.begin_read().await?;
+        let mut images = Vec::new();
+        for (hash, doc) in tx.all_docs().await? {
+            if let Some(image) = image_from_doc(hash, &doc, true) {
+                images.push(image);
+            }
+        }
+        Ok(images)
+    }
+
+    /// Bring a trashed image back, keeping the name, tags and captions it had.
+    pub async fn restore(&self, id: impl Into<ImageRef>) -> Result<Image> {
+        let id = id.into();
+        let hash = match &id {
+            ImageRef::Hash(hash) => hash.clone(),
+            ImageRef::Name(_) => {
+                return Err(Error::NotFound(id));
+            }
+        };
+        let mut tx = self.inner.store.begin_write().await?;
+        if tx.images(Query::by_hash(&hash)).await?.pop().is_some() {
+            drop(tx);
+            return self.image(&hash).await;
+        }
+        let Some(doc) = tx.doc(&hash).await? else { return Err(Error::NotFound(id)) };
+        let Some(view) = doc.trash_view() else { return Err(Error::NotFound(id)) };
+        let add = Edit::Add {
+            image: hash.clone(),
+            name: view.name.value().clone(),
+            extension: view.fixed.extension.clone(),
+            created_at: view.fixed.created_at,
+            tags: view.tags.clone(),
+        };
+        drop(view);
+        self.commit_edits(tx, [add]).await?;
+        self.image(&hash).await
+    }
+
+    /// Drop one trashed image for good and allow its file to be collected.
+    pub async fn purge(&self, id: impl Into<ImageRef>) -> Result<()> {
+        let id = id.into();
+        let hash = match &id {
+            ImageRef::Hash(hash) => hash.clone(),
+            ImageRef::Name(_) => return Err(Error::NotFound(id)),
+        };
+        let mut tx = self.inner.store.begin_write().await?;
+        let Some(doc) = tx.doc(&hash).await? else { return Err(Error::NotFound(id)) };
+        if !doc.is_trashed() {
+            return Err(Error::NotFound(id));
+        }
+        let extension = doc.fixed.as_ref().map(|fixed| fixed.extension.as_str().to_owned());
+        self.commit_edits(tx, [Edit::Purge { image: hash.clone(), observed: Vec::new() }]).await?;
+        if let Some(extension) = extension {
+            self.collect(&hash, &extension).await;
+        }
+        Ok(())
     }
 
     pub async fn set_caption(&self, id: impl Into<ImageRef>, edit: CaptionEdit) -> Result<Edited> {
@@ -432,6 +492,34 @@ impl Library {
         Ok(())
     }
 
+    async fn purge_expired_trash(&self) -> Result<()> {
+        let now = u64::try_from((self.inner.limits.now)().as_millisecond()).unwrap_or(0);
+        let expired: Vec<(ImageHash, String)> = {
+            let mut tx = self.inner.store.begin_read().await?;
+            let mut expired = Vec::new();
+            for (hash, doc) in tx.all_docs().await? {
+                let Some(stamp) = doc.trash_stamp() else { continue };
+                if now.saturating_sub(stamp.wall_ms()) < health::KEEP_TRASH_MS {
+                    continue;
+                }
+                if let Some(fixed) = &doc.fixed {
+                    expired.push((hash, fixed.extension.as_str().to_owned()));
+                }
+            }
+            expired
+        };
+        for (hash, extension) in expired {
+            let mut tx = self.inner.store.begin_write().await?;
+            let Some(doc) = tx.doc(&hash).await? else { continue };
+            if !doc.is_trashed() {
+                continue;
+            }
+            self.commit_edits(tx, [Edit::Purge { image: hash.clone(), observed: Vec::new() }]).await?;
+            self.collect(&hash, &extension).await;
+        }
+        Ok(())
+    }
+
     pub async fn head(&self) -> Result<ChangeSeq> {
         self.inner.store.head_seq().await
     }
@@ -458,13 +546,13 @@ impl Library {
     }
 
     pub async fn sweep(&self) -> Result<Health> {
+        self.purge_expired_trash().await?;
         let Findings { health, orphans } = self.findings().await?;
 
         if !orphans.is_empty() || health.old_changes > 0 {
             let mut tx = self.inner.store.begin_write().await?;
             for (hash, extension) in &orphans {
-                let image = tx.images(Query::by_hash(hash)).await?;
-                if image.first().is_none_or(|image| image.extension != *extension) {
+                if !tx.is_referenced(hash).await? {
                     self.inner.layout.remove_image_file(hash, extension).await?;
                 }
             }
@@ -482,12 +570,15 @@ impl Library {
 
     async fn findings(&self) -> Result<Findings> {
         let inner = &self.inner;
-        let rows = inner.store.stored_files().await?;
+        let live = inner.store.stored_files().await?;
+        let held = inner.store.held_files().await?;
         let scan = inner.layout.scan().await?;
         let thumbnails = inner.thumbs.files(STALE_STAGING).await?;
         let stale = inner.layout.stale_staging(STALE_STAGING).await?;
         let old_changes = inner.store.trimmable_changes(KEEP_CHANGES).await?;
-        Ok(health::compare(rows, scan, thumbnails, stale, old_changes, |hash, ext| inner.layout.image_path(hash, ext)))
+        Ok(health::compare(live, held, scan, thumbnails, stale, old_changes, |hash, ext| {
+            inner.layout.image_path(hash, ext)
+        }))
     }
 
     pub async fn thumbnail(&self, id: impl Into<ImageRef>, size: ThumbSize) -> Result<Thumbnail> {
@@ -508,17 +599,42 @@ impl Library {
     }
 
     pub(crate) async fn collect(&self, hash: &ImageHash, extension: &str) {
-        let result: Result<()> = async {
+        let result: Result<bool> = async {
             let mut tx = self.inner.store.begin_write().await?;
-            if !tx.is_referenced(hash).await? {
+            let referenced = tx.is_referenced(hash).await?;
+            if !referenced {
                 self.inner.layout.remove_image_file(hash, extension).await?;
             }
-            tx.commit().await
+            tx.commit().await?;
+            Ok(referenced)
         }
         .await;
-        if let Err(e) = result {
-            crate::warn(format!("leaving file for {hash} behind: {e:?}"));
+        match result {
+            Ok(true) => {}
+            Ok(false) => self.inner.thumbs.remove(hash).await,
+            Err(e) => crate::warn(format!("leaving file for {hash} behind: {e:?}")),
         }
-        self.inner.thumbs.remove(hash).await;
     }
+}
+
+fn image_from_doc(hash: ImageHash, doc: &ImageDoc, trash: bool) -> Option<Image> {
+    let view = if trash { doc.trash_view()? } else { doc.view()? };
+    let reading = view
+        .manual
+        .map(|value| crate::caption::Reading::Manual { outcome: crate::caption::Outcome::from_row(value.text.clone()) })
+        .or_else(|| {
+            let value = view.ocr?;
+            Some(crate::caption::Reading::Ocr {
+                engine: crate::caption::Engine::from_row(value.engine.clone()?),
+                outcome: crate::caption::Outcome::from_row(value.text.clone()),
+            })
+        });
+    Some(Image {
+        hash,
+        name: view.name.value().clone(),
+        extension: view.fixed.extension.as_str().to_owned(),
+        created_at: view.fixed.created_at,
+        tags: view.tags,
+        reading,
+    })
 }

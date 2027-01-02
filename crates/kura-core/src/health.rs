@@ -4,6 +4,8 @@ use crate::{model::ImageHash, store::files::PictureScan};
 
 pub(crate) const STALE_STAGING: Duration = Duration::from_secs(60 * 60);
 pub(crate) const KEEP_CHANGES: i64 = 10_000;
+/// How long a deleted image stays restorable before `sweep` purges it.
+pub(crate) const KEEP_TRASH_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -32,7 +34,8 @@ pub(crate) struct Findings {
 }
 
 pub(crate) fn compare(
-    rows: Vec<(ImageHash, String)>,
+    live_rows: Vec<(ImageHash, String)>,
+    held_rows: Vec<(ImageHash, String)>,
     scan: PictureScan,
     thumbnails: Vec<(Option<ImageHash>, PathBuf)>,
     stale_staging: Vec<PathBuf>,
@@ -40,20 +43,20 @@ pub(crate) fn compare(
     path_of: impl Fn(&ImageHash, &str) -> PathBuf,
 ) -> Findings {
     let on_disk: HashSet<&(ImageHash, String)> = scan.stored.iter().collect();
-    let in_db: HashSet<&(ImageHash, String)> = rows.iter().collect();
-    let live: HashSet<&ImageHash> = rows.iter().map(|(hash, _)| hash).collect();
+    let held: HashSet<&(ImageHash, String)> = held_rows.iter().collect();
+    let held_hashes: HashSet<&ImageHash> = held_rows.iter().map(|(hash, _)| hash).collect();
 
     let mut missing_files: Vec<ImageHash> =
-        rows.iter().filter(|row| !on_disk.contains(row)).map(|(hash, _)| hash.clone()).collect();
+        live_rows.iter().filter(|row| !on_disk.contains(row)).map(|(hash, _)| hash.clone()).collect();
     missing_files.sort_by(|a, b| a.as_str().cmp(b.as_str()));
 
     let mut orphans: Vec<(ImageHash, String)> =
-        scan.stored.iter().filter(|file| !in_db.contains(file)).cloned().collect();
+        scan.stored.iter().filter(|file| !held.contains(file)).cloned().collect();
     orphans.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()).then_with(|| a.1.cmp(&b.1)));
 
     let mut orphan_thumbnails: Vec<PathBuf> = thumbnails
         .into_iter()
-        .filter(|(hash, _)| hash.as_ref().is_none_or(|hash| !live.contains(hash)))
+        .filter(|(hash, _)| hash.as_ref().is_none_or(|hash| !held_hashes.contains(hash)))
         .map(|(_, path)| path)
         .collect();
     orphan_thumbnails.sort();

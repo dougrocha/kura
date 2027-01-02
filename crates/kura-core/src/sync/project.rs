@@ -39,7 +39,9 @@ pub(crate) async fn project(tx: &mut Tx, layout: &Layout, hash: &ImageHash, doc:
             tx.delete_image(hash).await?;
             tx.record(ChangeKind::Deleted, hash, Some(name.as_str())).await?;
             out.changed = true;
-            out.dropped.push((hash.clone(), image.extension));
+            if !doc.holds_file() {
+                out.dropped.push((hash.clone(), image.extension));
+            }
             settle_name_clashes(tx, layout, groups, None).await?;
         }
         return Ok(out);

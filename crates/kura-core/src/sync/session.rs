@@ -386,7 +386,8 @@ impl Library {
                     tx.insert_op(&held).await?;
                     match held.body.parse() {
                         Some(edit) => {
-                            let p = record::apply(tx, self.layout(), &edit, held.stamp).await?;
+                            let version = held.body.version().unwrap_or(held.stamp);
+                            let p = record::apply_version(tx, self.layout(), &edit, held.stamp, version).await?;
                             dropped.extend(p.dropped);
                             report.applied += 1;
                         }
@@ -411,7 +412,10 @@ impl Library {
         let wanted = snapshot
             .docs
             .iter()
-            .filter_map(|(hash, doc)| Some((hash.clone(), doc.view()?.fixed.extension.as_str().to_owned())))
+            .filter_map(|(hash, doc)| {
+                let extension = doc.view().or_else(|| doc.trash_view())?.fixed.extension.as_str().to_owned();
+                Some((hash.clone(), extension))
+            })
             .collect();
         let staged = self.fetch_files(peer, wanted).await?;
 
@@ -638,7 +642,9 @@ impl Library {
         let sent = edits.len();
         let mut dropped = Vec::new();
         for (edit, stamp) in edits {
-            dropped.extend(record::record_local_at(&mut tx, self.layout(), edit, stamp).await?.dropped);
+            let version = Stamp::new(stamp.wall_ms(), stamp.counter(), fork);
+            dropped
+                .extend(record::record_local_at_version(&mut tx, self.layout(), edit, stamp, version).await?.dropped);
         }
         tx.commit().await?;
         self.tidy(dropped, Vec::new()).await;
@@ -717,17 +723,20 @@ impl Peer for Library {
     }
 
     async fn file(&self, hash: &ImageHash) -> Result<Option<crate::source::Source>> {
-        match self.image(hash).await {
-            Ok(image) => {
-                let path = self.path_of(&image);
-                if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        let path = match self.image(hash).await {
+            Ok(image) => self.path_of(&image),
+            Err(Error::NotFound(_)) => {
+                let Some(trashed) = self.trash().await?.into_iter().find(|image| image.hash() == hash) else {
                     return Ok(None);
-                }
-                Ok(Some(crate::source::Source::path(path).await?))
+                };
+                self.path_of(&trashed)
             }
-            Err(Error::NotFound(_)) => Ok(None),
-            Err(e) => Err(e),
+            Err(e) => return Err(e),
+        };
+        if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
+            return Ok(None);
         }
+        Ok(Some(crate::source::Source::path(path).await?))
     }
 }
 

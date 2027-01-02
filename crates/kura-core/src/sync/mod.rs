@@ -42,8 +42,22 @@ impl scuttle_sync::Body for RawEdit {
 
 impl RawEdit {
     pub(crate) fn new(edit: &Edit) -> Result<Self> {
-        let json = serde_json::to_string(edit).internal("encoding edit")?;
+        Self::with_version(edit, None)
+    }
+
+    pub(crate) fn with_version(edit: &Edit, version: Option<scuttle_sync::Stamp>) -> Result<Self> {
+        let mut value = serde_json::to_value(edit).internal("encoding edit")?;
+        if let (Some(version), Some(object)) = (version, value.as_object_mut()) {
+            object.insert("version".into(), serde_json::json!(version.to_string()));
+        }
+        let json = serde_json::to_string(&value).internal("encoding edit")?;
         Ok(Self(RawValue::from_string(json).internal("encoding edit")?))
+    }
+
+    pub(crate) fn version(&self) -> Option<scuttle_sync::Stamp> {
+        serde_json::from_str::<serde_json::Value>(self.0.get())
+            .ok()
+            .and_then(|value| value.get("version")?.as_str()?.parse().ok())
     }
 
     pub(crate) fn from_stored(json: String) -> Result<Self> {

@@ -86,11 +86,12 @@ async fn the_backup_before_the_first_sync_keeps_the_pictures_it_removes() {
     let mac = open(&tmp.path().join("mac")).await;
     let arsene = open(&tmp.path().join("arsene")).await;
     let dog = add(&arsene, 2, "dog", &[]).await;
-    let on_mac = add(&mac, 2, "dog", &[]).await;
-    mac.delete(on_mac.hash()).await.unwrap();
+    mac.pull_from(&arsene).await.unwrap();
+    mac.delete(dog.hash()).await.unwrap();
 
     arsene.pull_from(&mac).await.unwrap();
-    assert!(!arsene.path_of(&dog).exists(), "the sync removed the picture");
+    assert!(arsene.path_of(&dog).exists(), "trash keeps the picture until it is purged");
+    assert!(arsene.list(&ImageFilter::all()).await.unwrap().is_empty());
 
     let kept = tmp.path().join("arsene/data/kura.db.before-first-sync.pictures");
     let file_name = arsene.path_of(&dog).file_name().unwrap().to_owned();
@@ -135,7 +136,7 @@ async fn a_delete_reaches_every_copy_and_stays() {
     arsene.delete(cat.hash()).await.unwrap();
     sync_both(&mac, &arsene).await;
     assert!(view(&mac).await.is_empty());
-    assert!(!file.exists(), "the file goes with the row");
+    assert!(file.exists(), "the file stays with the trashed image");
 
     let phone = open(&tmp.path().join("phone")).await;
     phone.pull_from(&mac).await.unwrap();
@@ -207,11 +208,83 @@ async fn a_delete_newer_than_an_edit_still_deletes() {
     let cat = add(&mac, 1, "cat", &[]).await;
     arsene.pull_from(&mac).await.unwrap();
 
-    arsene.delete(cat.hash()).await.unwrap();
     let _ = mac.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    arsene.pull_from(&mac).await.unwrap();
+    arsene.delete(cat.hash()).await.unwrap();
     sync_both(&mac, &arsene).await;
     assert!(view(&mac).await.is_empty());
     assert!(view(&arsene).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_concurrent_edit_survives_a_delete_from_a_device_that_did_not_see_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_at(&tmp.path().join("mac"), late).await;
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &["funny"]).await;
+    sync_both(&mac, &arsene).await;
+
+    let _ = arsene.tag(cat.hash(), &[tag("cats")]).await.unwrap();
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    mac.delete(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+
+    let rows = view(&mac).await;
+    assert_eq!(rows, view(&arsene).await);
+    assert_eq!(names(&rows), ["kitty"]);
+    assert_eq!(rows[0].2, ["cats", "funny"]);
+    assert!(mac.path_of(&mac.image(cat.hash()).await.unwrap()).exists());
+}
+
+#[tokio::test]
+async fn a_trashed_image_can_be_restored_with_its_name_and_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let cat = add(&lib, 1, "cat", &["funny"]).await;
+    let file = lib.path_of(&cat);
+    lib.delete(cat.hash()).await.unwrap();
+    assert!(lib.list(&ImageFilter::all()).await.unwrap().is_empty());
+    let trash = lib.trash().await.unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].name().as_str(), "cat");
+    assert_eq!(trash[0].tags(), &[tag("funny")]);
+    assert!(file.exists());
+
+    let restored = lib.restore(cat.hash()).await.unwrap();
+    assert_eq!(restored.name().as_str(), "cat");
+    assert_eq!(restored.tags(), &[tag("funny")]);
+    assert!(lib.trash().await.unwrap().is_empty());
+    assert_eq!(names(&view(&lib).await), ["cat"]);
+    assert!(file.exists());
+}
+
+#[tokio::test]
+async fn file_cleanup_keeps_files_that_trash_or_a_surviving_version_still_needs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_at(&tmp.path().join("mac"), late).await;
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    let dog = add(&mac, 2, "dog", &[]).await;
+    sync_both(&mac, &arsene).await;
+    let cat_file = mac.path_of(&cat);
+    let dog_file = mac.path_of(&dog);
+
+    mac.delete(cat.hash()).await.unwrap();
+    let _ = arsene.rename(dog.hash(), name("puppy")).await.unwrap();
+    mac.delete(dog.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+
+    assert!(cat_file.exists(), "trashed image file stays");
+    assert!(dog_file.exists(), "surviving concurrent edit keeps the file");
+    assert!(mac.check().await.unwrap().orphan_files.is_empty());
+    mac.sweep().await.unwrap();
+    assert!(cat_file.exists());
+    assert!(dog_file.exists());
+    assert_eq!(names(&view(&mac).await), ["puppy"]);
+
+    mac.purge(cat.hash()).await.unwrap();
+    assert!(!cat_file.exists(), "purge releases the file");
+    assert!(mac.trash().await.unwrap().is_empty());
 }
 
 #[tokio::test]

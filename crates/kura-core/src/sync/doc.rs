@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use scuttle_sync::{Lww, LwwSet, Merge, ReplicaId, Stamp};
 use serde::{Deserialize, Serialize};
@@ -98,18 +100,43 @@ pub(crate) struct ImageDoc {
     pub(crate) ocr: Option<Lww<Option<CaptionValue>>>,
     #[serde(default)]
     pub(crate) manual: Option<Lww<Option<CaptionValue>>>,
+    /// Every user-visible version stamp this image has ever had, including ones
+    /// that lost a last-writer-wins field merge. A delete can only hide stamps
+    /// that are in this set and were observed by the deleting device.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) versions: BTreeSet<Stamp>,
+    /// Version stamps removed by a delete or a purge.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) removed: BTreeSet<Stamp>,
+    /// Set when trash is emptied. A later live version still brings the image back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) purged: Option<Lww<bool>>,
 }
 
 impl Merge for ImageDoc {
     fn merge_from(&mut self, other: &Self) -> bool {
-        let fixed = self.fixed.merge_from(&other.fixed);
-        let present = self.present.merge_from(&other.present);
-        let name = self.name.merge_from(&other.name);
-        let tags = self.tags.merge_from(&other.tags);
-        let ocr = self.ocr.merge_from(&other.ocr);
-        let manual = self.manual.merge_from(&other.manual);
-        fixed | present | name | tags | ocr | manual
+        self.normalize();
+        let mut incoming = other.clone();
+        incoming.normalize();
+        let fixed = self.fixed.merge_from(&incoming.fixed);
+        let present = self.present.merge_from(&incoming.present);
+        let name = self.name.merge_from(&incoming.name);
+        let tags = self.tags.merge_from(&incoming.tags);
+        let ocr = self.ocr.merge_from(&incoming.ocr);
+        let manual = self.manual.merge_from(&incoming.manual);
+        let versions = union_set(&mut self.versions, &incoming.versions);
+        let removed = union_set(&mut self.removed, &incoming.removed);
+        let purged = self.purged.merge_from(&incoming.purged);
+        let changed = fixed | present | name | tags | ocr | manual | versions | removed | purged;
+        self.normalize();
+        changed
     }
+}
+
+fn union_set(into: &mut BTreeSet<Stamp>, other: &BTreeSet<Stamp>) -> bool {
+    let before = into.len();
+    into.extend(other.iter().copied());
+    into.len() != before
 }
 
 pub(crate) struct View<'a> {
@@ -135,7 +162,133 @@ impl ImageDoc {
     }
 
     fn is_kept(&self) -> bool {
+        self.live_versions().next().is_some()
+    }
+
+    pub(crate) fn is_trashed(&self) -> bool {
+        !self.is_kept() && !self.is_purged() && self.fixed.is_some() && self.name.is_some() && self.has_versions()
+    }
+
+    pub(crate) fn holds_file(&self) -> bool {
+        self.view().is_some() || self.trash_view().is_some()
+    }
+
+    pub(crate) fn is_purged(&self) -> bool {
+        !self.is_kept() && self.purged.as_ref().is_some_and(|p| *p.value())
+    }
+
+    pub(crate) fn trash_view(&self) -> Option<View<'_>> {
+        if !self.is_trashed() {
+            return None;
+        }
+        Some(View {
+            fixed: self.fixed.as_ref()?,
+            name: self.name.as_ref()?,
+            tags: self.tags.iter().cloned().collect(),
+            ocr: self.caption(CaptionSource::Ocr),
+            manual: self.caption(CaptionSource::Manual),
+        })
+    }
+
+    pub(crate) fn trash_stamp(&self) -> Option<Stamp> {
+        self.is_trashed().then(|| self.present.as_ref().map(Lww::stamp)).flatten()
+    }
+
+    pub(crate) fn observed_versions(&self) -> Vec<Stamp> {
+        let mut doc = self.clone();
+        doc.normalize();
+        doc.versions.iter().copied().collect()
+    }
+
+    fn removed_versions(&self) -> Vec<Stamp> {
+        let mut doc = self.clone();
+        doc.normalize();
+        if doc.removed.is_empty() {
+            doc.versions.iter().copied().collect()
+        } else {
+            doc.removed.iter().copied().collect()
+        }
+    }
+
+    /// Fill in version sets for docs written before deletes recorded what they saw.
+    /// Docs that already track versions keep that set: a repair re-send writes a new
+    /// field stamp for the same version, and that stamp must not look like a new edit.
+    pub(crate) fn normalize(&mut self) {
+        if !self.versions.is_empty() || !self.removed.is_empty() {
+            return;
+        }
+        self.absorb_field_versions();
+        if !self.legacy_kept() {
+            self.removed.extend(self.versions.iter().copied());
+        }
+    }
+
+    fn absorb_field_versions(&mut self) {
+        if let Some(present) = self.present.as_ref().filter(|p| *p.value()) {
+            self.versions.insert(present.stamp());
+        }
+        if let Some(name) = &self.name {
+            self.versions.insert(name.stamp());
+        }
+        for (_, entry) in self.tags.entries() {
+            self.versions.insert(entry.stamp());
+        }
+        if let Some(manual) = &self.manual {
+            self.versions.insert(manual.stamp());
+        }
+    }
+
+    fn has_versions(&self) -> bool {
+        let mut doc = self.clone();
+        doc.normalize();
+        !doc.versions.is_empty()
+    }
+
+    fn live_versions(&self) -> impl Iterator<Item = Stamp> + '_ {
+        self.versions.iter().copied().filter(|stamp| !self.removed.contains(stamp)).chain(self.unabsorbed_live())
+    }
+
+    fn unabsorbed_live(&self) -> impl Iterator<Item = Stamp> + '_ {
+        let absorbed = !self.versions.is_empty() || !self.removed.is_empty();
+        let legacy_live = (!absorbed && self.legacy_kept())
+            .then(|| self.present.iter().filter(|p| *p.value()).map(Lww::stamp).chain(self.last_user_edit()));
+        legacy_live.into_iter().flatten()
+    }
+
+    fn legacy_kept(&self) -> bool {
         self.present.as_ref().is_some_and(|p| *p.value() || self.last_user_edit().is_some_and(|edit| edit > p.stamp()))
+    }
+
+    pub(crate) fn apply_edit(&mut self, edit: &Edit, stamp: Stamp) {
+        self.normalize();
+        match edit {
+            Edit::Add { .. } | Edit::Rename { .. } | Edit::Tag { .. } => {
+                self.versions.insert(stamp);
+            }
+            Edit::Caption { source: CaptionSource::Manual, .. } => {
+                self.versions.insert(stamp);
+            }
+            Edit::Caption { source: CaptionSource::Ocr, .. } => {}
+            Edit::Delete { observed, .. } => self.apply_delete(stamp, observed),
+            Edit::Purge { observed, .. } => self.apply_purge(stamp, observed),
+        }
+        self.normalize();
+    }
+
+    fn apply_delete(&mut self, stamp: Stamp, observed: &[Stamp]) {
+        if observed.is_empty() {
+            for version in self.versions.iter().copied().filter(|version| *version <= stamp) {
+                self.removed.insert(version);
+            }
+        } else {
+            self.removed.extend(observed.iter().copied());
+        }
+    }
+
+    fn apply_purge(&mut self, stamp: Stamp, observed: &[Stamp]) {
+        self.apply_delete(stamp, observed);
+        let purged = Lww::new(true, stamp);
+        self.purged.merge_from(&Some(purged));
     }
 
     // Leaves out `ocr`: devices write it by themselves, so a scan would bring back a deleted image.
@@ -185,7 +338,11 @@ impl ImageDoc {
             tags: Vec::new(),
         });
         if let Some(present) = self.present.as_ref().filter(|p| only_the_fork_wrote(stamps, p, held.present.as_ref())) {
-            let edit = if *present.value() { add.clone() } else { Some(Edit::Delete { image: image.clone() }) };
+            let edit = if *present.value() {
+                add.clone()
+            } else {
+                Some(Edit::Delete { image: image.clone(), observed: self.removed_versions() })
+            };
             edits.extend(edit.map(|edit| (edit, in_place_of(present.stamp()))));
         }
         let added_at = edits.iter().find(|(edit, _)| matches!(edit, Edit::Add { .. })).map(|(_, stamp)| *stamp);
@@ -222,7 +379,9 @@ impl ImageDoc {
                 let after = Stamp::new(delete.wall_ms(), delete.counter().saturating_add(1), me);
                 edits.extend(self.winning_edit(image).map(|edit| (edit, after)));
             }
-            (false, true, _, Some(last)) => edits.push((Edit::Delete { image: image.clone() }, last)),
+            (false, true, _, Some(last)) => {
+                edits.push((Edit::Delete { image: image.clone(), observed: self.removed_versions() }, last));
+            }
             _ => {}
         }
         edits
@@ -242,7 +401,8 @@ impl ImageDoc {
         let tags = self.tags.entries().map(|(_, entry)| entry.stamp());
         let ocr = self.ocr.iter().map(Lww::stamp);
         let manual = self.manual.iter().map(Lww::stamp);
-        present.chain(name).chain(tags).chain(ocr).chain(manual)
+        let purged = self.purged.iter().map(Lww::stamp);
+        present.chain(name).chain(tags).chain(ocr).chain(manual).chain(purged)
     }
 
     pub(crate) fn added_before(&self, other: &Self) -> bool {
@@ -260,7 +420,8 @@ impl ImageDoc {
         let tags = self.tags.entries().filter_map(|(tag, entry)| newer(Some(entry), their_tag(tag)));
         let ocr = newer(self.ocr.as_ref(), other.ocr.as_ref());
         let manual = newer(self.manual.as_ref(), other.manual.as_ref());
-        present.into_iter().chain(name).chain(tags).chain(ocr).chain(manual).collect()
+        let purged = newer(self.purged.as_ref(), other.purged.as_ref());
+        present.into_iter().chain(name).chain(tags).chain(ocr).chain(manual).chain(purged).collect()
     }
 
     pub(crate) fn is_valid(&self) -> bool {
@@ -274,18 +435,47 @@ impl ImageDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Edit {
-    Add { image: ImageHash, name: ImageName, extension: SafeExtension, created_at: Timestamp, tags: Vec<Tag> },
-    Delete { image: ImageHash },
-    Rename { image: ImageHash, name: ImageName },
-    Tag { image: ImageHash, tag: Tag, present: bool },
-    Caption { image: ImageHash, source: CaptionSource, value: Option<CaptionValue> },
+    Add {
+        image: ImageHash,
+        name: ImageName,
+        extension: SafeExtension,
+        created_at: Timestamp,
+        tags: Vec<Tag>,
+    },
+    Delete {
+        image: ImageHash,
+        /// Version stamps the deleting device had seen. Empty on deletes written
+        /// before this field existed; those still use the old timestamp rule.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        observed: Vec<Stamp>,
+    },
+    Purge {
+        image: ImageHash,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        observed: Vec<Stamp>,
+    },
+    Rename {
+        image: ImageHash,
+        name: ImageName,
+    },
+    Tag {
+        image: ImageHash,
+        tag: Tag,
+        present: bool,
+    },
+    Caption {
+        image: ImageHash,
+        source: CaptionSource,
+        value: Option<CaptionValue>,
+    },
 }
 
 impl Edit {
     pub(crate) fn image(&self) -> &ImageHash {
         match self {
             Self::Add { image, .. }
-            | Self::Delete { image }
+            | Self::Delete { image, .. }
+            | Self::Purge { image, .. }
             | Self::Rename { image, .. }
             | Self::Tag { image, .. }
             | Self::Caption { image, .. } => image,
@@ -306,20 +496,35 @@ impl Edit {
                 doc.fixed = Some(Fixed { created_at: *created_at, extension: extension.clone() });
                 doc.present = Some(Lww::new(true, stamp));
                 doc.name = Some(Lww::new(name.clone(), stamp));
+                doc.versions.insert(stamp);
                 for tag in tags {
                     doc.tags.insert(tag.clone(), stamp);
                 }
             }
-            Self::Delete { .. } => doc.present = Some(Lww::new(false, stamp)),
-            Self::Rename { name, .. } => doc.name = Some(Lww::new(name.clone(), stamp)),
+            Self::Delete { observed, .. } => {
+                doc.present = Some(Lww::new(false, stamp));
+                doc.removed.extend(observed.iter().copied());
+            }
+            Self::Purge { observed, .. } => {
+                doc.removed.extend(observed.iter().copied());
+                doc.purged = Some(Lww::new(true, stamp));
+            }
+            Self::Rename { name, .. } => {
+                doc.name = Some(Lww::new(name.clone(), stamp));
+                doc.versions.insert(stamp);
+            }
             Self::Tag { tag, present, .. } => {
                 doc.tags.write(tag.clone(), *present, stamp);
+                doc.versions.insert(stamp);
             }
             Self::Caption { source, value, .. } => {
                 let field = Some(Lww::new(value.clone(), stamp));
                 match source {
                     CaptionSource::Ocr => doc.ocr = field,
-                    CaptionSource::Manual => doc.manual = field,
+                    CaptionSource::Manual => {
+                        doc.manual = field;
+                        doc.versions.insert(stamp);
+                    }
                 }
             }
         }
@@ -388,12 +593,52 @@ mod tests {
     #[test]
     fn delete_hides_and_a_later_add_brings_back() {
         let mut doc = add("cat", 100, MAC);
-        doc.merge_from(&Edit::Delete { image: hash() }.delta(Stamp::new(150, 0, ARSENE)));
+        let seen = doc.observed_versions();
+        let delete = Edit::Delete { image: hash(), observed: seen };
+        doc.merge_from(&delete.delta(Stamp::new(150, 0, ARSENE)));
+        doc.apply_edit(&delete, Stamp::new(150, 0, ARSENE));
         assert!(doc.view().is_none());
+        assert!(doc.is_trashed());
         doc.merge_from(&add("cat", 120, MAC));
-        assert!(doc.view().is_none(), "an add older than the delete stays deleted");
+        assert!(doc.view().is_some(), "an add the delete never saw brings the image back");
+        let seen = doc.observed_versions();
+        let delete = Edit::Delete { image: hash(), observed: seen };
+        doc.merge_from(&delete.delta(Stamp::new(250, 0, ARSENE)));
+        doc.apply_edit(&delete, Stamp::new(250, 0, ARSENE));
+        assert!(doc.view().is_none());
         doc.merge_from(&add("cat", 300, MAC));
         assert!(doc.view().is_some());
+    }
+
+    #[test]
+    fn a_delete_leaves_a_version_it_never_saw() {
+        let mut mac = add("cat", 100, MAC);
+        mac.apply_edit(
+            &Edit::Add {
+                image: hash(),
+                name: ImageName::parse("cat").unwrap(),
+                extension: SafeExtension::parse("png").unwrap(),
+                created_at: Timestamp::from_second(100).unwrap(),
+                tags: vec![Tag::parse("funny").unwrap()],
+            },
+            Stamp::new(100, 0, MAC),
+        );
+        let mut arsene = mac.clone();
+        let seen = mac.observed_versions();
+        mac.merge_from(&Edit::Delete { image: hash(), observed: seen.clone() }.delta(Stamp::new(200, 0, MAC)));
+        mac.apply_edit(&Edit::Delete { image: hash(), observed: seen }, Stamp::new(200, 0, MAC));
+        arsene.merge_from(
+            &Edit::Rename { image: hash(), name: ImageName::parse("kitty").unwrap() }.delta(Stamp::new(150, 0, ARSENE)),
+        );
+        arsene.apply_edit(
+            &Edit::Rename { image: hash(), name: ImageName::parse("kitty").unwrap() },
+            Stamp::new(150, 0, ARSENE),
+        );
+        mac.merge_from(&arsene);
+        arsene.merge_from(&mac);
+        assert_eq!(mac, arsene);
+        assert_eq!(mac.view().unwrap().name.value().as_str(), "kitty");
+        assert!(!mac.is_trashed());
     }
 
     #[test]
@@ -402,7 +647,7 @@ mod tests {
         let tag = Edit::Tag { image: hash(), tag: Tag::parse("cats").unwrap(), present: true };
         let caption = CaptionValue { text: "typed".into(), engine: None };
         let caption = Edit::Caption { image: hash(), source: CaptionSource::Manual, value: Some(caption) };
-        let delete = Edit::Delete { image: hash() };
+        let delete = Edit::Delete { image: hash(), observed: Vec::new() };
         let unseen = Edit::Rename { image: hash(), name: ImageName::parse("offline").unwrap() };
         let unseen = unseen.delta(Stamp::new(150, 0, ARSENE));
         let (early, late) = (Stamp::new(200, 0, MAC), Stamp::new(200, 1, MAC));
@@ -410,20 +655,36 @@ mod tests {
             let shared = add("cat", 100, MAC);
             let mut mine = shared.clone();
             mine.merge_from(&lost.delta(early));
+            mine.apply_edit(lost, early);
             mine.merge_from(&won.delta(late));
+            mine.apply_edit(won, late);
             let before = mine.view().is_some();
-            for (forked, held) in [(early, won.delta(late)), (late, lost.delta(early))] {
+            for (forked, held_edit, held_stamp) in [(early, won, late), (late, lost, early)] {
+                let held = held_edit.delta(held_stamp);
                 let mut peer = shared.clone();
                 peer.merge_from(&held);
+                peer.apply_edit(held_edit, held_stamp);
                 peer.merge_from(&unseen);
+                peer.apply_edit(
+                    &Edit::Rename { image: hash(), name: ImageName::parse("offline").unwrap() },
+                    Stamp::new(150, 0, ARSENE),
+                );
                 let mut healed = mine.clone();
                 for (edit, stamp) in mine.reassert(&hash(), &[forked].into(), &held, fork) {
                     healed.merge_from(&edit.delta(stamp));
+                    healed.apply_edit(&edit, stamp);
                     peer.merge_from(&edit.delta(stamp));
+                    peer.apply_edit(&edit, stamp);
                 }
                 healed.merge_from(&unseen);
+                healed.apply_edit(
+                    &Edit::Rename { image: hash(), name: ImageName::parse("offline").unwrap() },
+                    Stamp::new(150, 0, ARSENE),
+                );
                 for doc in [healed, peer] {
-                    assert_eq!(doc.view().is_some(), before, "{won:?} won, {forked:?} was cut");
+                    // The offline rename is a version the delete never saw, so it keeps the image.
+                    let kept = before || matches!(won, Edit::Delete { .. });
+                    assert_eq!(doc.view().is_some(), kept, "{won:?} won, {forked:?} was cut");
                     assert_eq!(doc.name.unwrap().value().as_str(), "offline", "{won:?} won, {forked:?} was cut");
                 }
             }

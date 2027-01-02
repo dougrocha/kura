@@ -76,9 +76,10 @@ async fn add_tag_rename_delete_round_trip() {
 
     let deleted = lib.delete(image.hash()).await.unwrap();
     assert_eq!(deleted.name().as_str(), "Not Amused");
-    assert!(!file.exists());
+    assert!(file.exists(), "trash keeps the file so the image can be restored");
     assert!(matches!(lib.delete(image.hash()).await, Err(Error::NotFound(_))));
     assert_eq!(lib.tags().await.unwrap().len(), 0);
+    assert_eq!(lib.trash().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
