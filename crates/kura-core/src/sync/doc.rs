@@ -86,37 +86,102 @@ impl Merge for Fixed {
     }
 }
 
+/// Tombstone tags that carry version sets through devices that drop unknown doc fields.
+const COMPAT_PREFIX: &str = "zz-kura-sync-";
+const COMPAT_CHUNK: usize = 40;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct CompatState {
+    versions: Vec<String>,
+    removed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    purged: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ImageDoc {
-    #[serde(default)]
     pub(crate) fixed: Option<Fixed>,
-    #[serde(default)]
     pub(crate) present: Option<Lww<bool>>,
-    #[serde(default)]
     pub(crate) name: Option<Lww<ImageName>>,
-    #[serde(default)]
     pub(crate) tags: LwwSet<Tag>,
-    #[serde(default)]
     pub(crate) ocr: Option<Lww<Option<CaptionValue>>>,
-    #[serde(default)]
     pub(crate) manual: Option<Lww<Option<CaptionValue>>>,
     /// Every user-visible version stamp this image has ever had, including ones
     /// that lost a last-writer-wins field merge. A delete can only hide stamps
     /// that are in this set and were observed by the deleting device.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) versions: BTreeSet<Stamp>,
     /// Version stamps removed by a delete or a purge.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) removed: BTreeSet<Stamp>,
     /// Set when trash is emptied. A later live version still brings the image back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) purged: Option<Lww<bool>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ImageDocWire {
+    #[serde(default)]
+    fixed: Option<Fixed>,
+    #[serde(default)]
+    present: Option<Lww<bool>>,
+    #[serde(default)]
+    name: Option<Lww<ImageName>>,
+    #[serde(default)]
+    tags: LwwSet<Tag>,
+    #[serde(default)]
+    ocr: Option<Lww<Option<CaptionValue>>>,
+    #[serde(default)]
+    manual: Option<Lww<Option<CaptionValue>>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    versions: BTreeSet<Stamp>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed: BTreeSet<Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    purged: Option<Lww<bool>>,
+}
+
+impl Serialize for ImageDoc {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut wire = self.clone();
+        wire.pack_compat();
+        ImageDocWire {
+            fixed: wire.fixed,
+            present: wire.present,
+            name: wire.name,
+            tags: wire.tags,
+            ocr: wire.ocr,
+            manual: wire.manual,
+            versions: wire.versions,
+            removed: wire.removed,
+            purged: wire.purged,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageDoc {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ImageDocWire::deserialize(deserializer)?;
+        let mut doc = Self {
+            fixed: wire.fixed,
+            present: wire.present,
+            name: wire.name,
+            tags: wire.tags,
+            ocr: wire.ocr,
+            manual: wire.manual,
+            versions: wire.versions,
+            removed: wire.removed,
+            purged: wire.purged,
+        };
+        doc.unpack_compat();
+        Ok(doc)
+    }
 }
 
 impl Merge for ImageDoc {
     fn merge_from(&mut self, other: &Self) -> bool {
+        self.unpack_compat();
         self.normalize();
         let mut incoming = other.clone();
+        incoming.unpack_compat();
         incoming.normalize();
         let fixed = self.fixed.merge_from(&incoming.fixed);
         let present = self.present.merge_from(&incoming.present);
@@ -128,9 +193,14 @@ impl Merge for ImageDoc {
         let removed = union_set(&mut self.removed, &incoming.removed);
         let purged = self.purged.merge_from(&incoming.purged);
         let changed = fixed | present | name | tags | ocr | manual | versions | removed | purged;
+        self.unpack_compat();
         self.normalize();
         changed
     }
+}
+
+pub(crate) fn is_compat_tag(tag: &Tag) -> bool {
+    tag.as_str().starts_with(COMPAT_PREFIX)
 }
 
 fn union_set(into: &mut BTreeSet<Stamp>, other: &BTreeSet<Stamp>) -> bool {
@@ -230,8 +300,10 @@ impl ImageDoc {
         if let Some(name) = &self.name {
             self.versions.insert(name.stamp());
         }
-        for (_, entry) in self.tags.entries() {
-            self.versions.insert(entry.stamp());
+        for (tag, entry) in self.tags.entries() {
+            if !is_compat_tag(tag) {
+                self.versions.insert(entry.stamp());
+            }
         }
         if let Some(manual) = &self.manual {
             self.versions.insert(manual.stamp());
@@ -262,6 +334,9 @@ impl ImageDoc {
     pub(crate) fn apply_edit(&mut self, edit: &Edit, stamp: Stamp) {
         self.normalize();
         match edit {
+            Edit::Tag { tag, .. } if is_compat_tag(tag) => {
+                self.unpack_compat();
+            }
             Edit::Add { .. } | Edit::Rename { .. } | Edit::Tag { .. } => {
                 self.versions.insert(stamp);
             }
@@ -294,9 +369,80 @@ impl ImageDoc {
     // Leaves out `ocr`: devices write it by themselves, so a scan would bring back a deleted image.
     fn last_user_edit(&self) -> Option<Stamp> {
         let name = self.name.iter().map(Lww::stamp);
-        let tags = self.tags.entries().map(|(_, entry)| entry.stamp());
+        let tags = self.tags.entries().filter(|(tag, _)| !is_compat_tag(tag)).map(|(_, entry)| entry.stamp());
         let manual = self.manual.iter().map(Lww::stamp);
         name.chain(tags).chain(manual).max()
+    }
+
+    fn pack_compat(&mut self) {
+        self.unpack_compat();
+        if self.versions.is_empty() && self.removed.is_empty() && self.purged.is_none() {
+            return;
+        }
+        let Some(stamp) = self.compat_stamp() else { return };
+        let state = CompatState {
+            versions: self.versions.iter().map(ToString::to_string).collect(),
+            removed: self.removed.iter().map(ToString::to_string).collect(),
+            purged: self.purged.as_ref().filter(|p| *p.value()).map(|p| p.stamp().to_string()),
+        };
+        let Ok(bytes) = serde_json::to_vec(&state) else { return };
+        let hex = crate::hex::encode(bytes);
+        for (index, chunk) in hex.as_bytes().chunks(COMPAT_CHUNK).enumerate() {
+            let chunk = std::str::from_utf8(chunk).unwrap_or_default();
+            let Ok(tag) = Tag::parse(&format!("{COMPAT_PREFIX}{index:03x}-{chunk}")) else { continue };
+            self.tags.write(tag, false, stamp);
+        }
+    }
+
+    pub(crate) fn unpack_compat(&mut self) {
+        let mut chunks: Vec<(u16, Stamp, String)> = Vec::new();
+        let reserved: Vec<(Tag, Stamp)> = self
+            .tags
+            .entries()
+            .filter(|(tag, _)| is_compat_tag(tag))
+            .map(|(tag, entry)| (tag.clone(), entry.stamp()))
+            .collect();
+        for (tag, stamp) in &reserved {
+            let Some(rest) = tag.as_str().strip_prefix(COMPAT_PREFIX) else { continue };
+            let Some((index, chunk)) = rest.split_once('-') else { continue };
+            let Ok(index) = u16::from_str_radix(index, 16) else { continue };
+            chunks.push((index, *stamp, chunk.to_owned()));
+        }
+        let Some(newest) = chunks.iter().map(|(_, stamp, _)| *stamp).max() else { return };
+        chunks.retain(|(_, stamp, _)| *stamp == newest);
+        chunks.sort_by_key(|(index, _, _)| *index);
+        let hex: String = chunks.into_iter().map(|(_, _, chunk)| chunk).collect();
+        let Ok(bytes) = crate::hex::decode(&hex) else { return };
+        let Ok(state) = serde_json::from_slice::<CompatState>(&bytes) else { return };
+        let keep: Vec<(Tag, Lww<bool>)> = self
+            .tags
+            .entries()
+            .filter(|(tag, _)| !is_compat_tag(tag))
+            .map(|(tag, entry)| (tag.clone(), entry.clone()))
+            .collect();
+        self.tags = LwwSet::new();
+        for (tag, entry) in keep {
+            self.tags.write(tag, *entry.value(), entry.stamp());
+        }
+        for stamp in state.versions.iter().filter_map(|stamp| stamp.parse().ok()) {
+            self.versions.insert(stamp);
+        }
+        for stamp in state.removed.iter().filter_map(|stamp| stamp.parse().ok()) {
+            self.removed.insert(stamp);
+        }
+        if let Some(stamp) = state.purged.and_then(|stamp| stamp.parse().ok()) {
+            self.purged.merge_from(&Some(Lww::new(true, stamp)));
+        }
+    }
+
+    fn compat_stamp(&self) -> Option<Stamp> {
+        self.versions
+            .iter()
+            .copied()
+            .chain(self.removed.iter().copied())
+            .chain(self.present.iter().map(Lww::stamp))
+            .chain(self.purged.iter().map(Lww::stamp))
+            .max()
     }
 
     fn winning_edit(&self, image: &ImageHash) -> Option<Edit> {
@@ -515,7 +661,9 @@ impl Edit {
             }
             Self::Tag { tag, present, .. } => {
                 doc.tags.write(tag.clone(), *present, stamp);
-                doc.versions.insert(stamp);
+                if !is_compat_tag(tag) {
+                    doc.versions.insert(stamp);
+                }
             }
             Self::Caption { source, value, .. } => {
                 let field = Some(Lww::new(value.clone(), stamp));

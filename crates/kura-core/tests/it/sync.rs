@@ -2,8 +2,10 @@ use std::path::Path;
 
 use crate::common::{assert_every_row_has_its_file, copy_dir};
 use kura_core::{
-    CaptionEdit, CaptionText, Engine, ImageFilter, ImageName, Library, LibraryPaths, NewName, PullReport, Source, Tag,
+    CaptionEdit, CaptionText, Engine, Hello, ImageFilter, ImageName, Library, LibraryPaths, NewName, Peer, PullReply,
+    PullReport, SnapshotCursor, Source, Tag, VersionVector,
 };
+use serde_json::Value;
 
 fn png(seed: u8) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
@@ -256,6 +258,10 @@ async fn a_trashed_image_can_be_restored_with_its_name_and_tags() {
     assert!(lib.trash().await.unwrap().is_empty());
     assert_eq!(names(&view(&lib).await), ["cat"]);
     assert!(file.exists());
+
+    lib.delete(cat.hash()).await.unwrap();
+    let restored = lib.restore(name("cat")).await.unwrap();
+    assert_eq!(restored.hash(), cat.hash());
 }
 
 #[tokio::test]
@@ -285,6 +291,128 @@ async fn file_cleanup_keeps_files_that_trash_or_a_surviving_version_still_needs(
     mac.purge(cat.hash()).await.unwrap();
     assert!(!cat_file.exists(), "purge releases the file");
     assert!(mac.trash().await.unwrap().is_empty());
+}
+
+struct OldRewrite<'a> {
+    inner: &'a Library,
+}
+
+impl Peer for OldRewrite<'_> {
+    async fn hello(&self) -> kura_core::Result<Hello> {
+        self.inner.hello().await
+    }
+
+    async fn pull(
+        &self,
+        have: &VersionVector,
+        limit: usize,
+        cursor: Option<&SnapshotCursor>,
+    ) -> kura_core::Result<PullReply> {
+        let mut value = serde_json::to_value(self.inner.pull(have, limit, cursor).await?).unwrap();
+        strip_new_doc_fields(&mut value);
+        Ok(serde_json::from_value(value).unwrap())
+    }
+
+    async fn file(&self, hash: &kura_core::ImageHash) -> kura_core::Result<Option<Source>> {
+        self.inner.file(hash).await
+    }
+}
+
+fn strip_new_doc_fields(reply: &mut Value) {
+    let Some(docs) = reply.pointer_mut("/snapshot/docs").and_then(Value::as_array_mut) else { return };
+    for doc in docs {
+        if let Some(fields) = doc.get_mut(1).and_then(Value::as_object_mut) {
+            fields.remove("versions");
+            fields.remove("removed");
+            fields.remove("purged");
+        }
+    }
+}
+
+async fn trim_until_snapshot(lib: &Library, peer: &Library) {
+    for _ in 0..3 {
+        lib.pull_from(peer).await.unwrap();
+        peer.pull_from(lib).await.unwrap();
+    }
+    assert_eq!(lib.sync_status().await.unwrap().ops_held, 0);
+}
+
+#[tokio::test]
+async fn a_snapshot_from_an_old_device_keeps_a_concurrent_edit_the_delete_never_saw() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = {
+        let limits = kura_core::Limits { keep_ops: 0, now: late, ..crate::common::quick() };
+        Library::open_with(LibraryPaths::under(tmp.path().join("mac")), limits).await.unwrap()
+    };
+    let arsene = open_at(&tmp.path().join("arsene"), early).await;
+    let cat = add(&mac, 1, "cat", &["funny"]).await;
+    sync_both(&mac, &arsene).await;
+    let _ = arsene.rename(cat.hash(), name("kitty")).await.unwrap();
+    mac.delete(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    assert_eq!(names(&view(&mac).await), ["kitty"]);
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    let report = phone.pull_from(&OldRewrite { inner: &mac }).await.unwrap();
+    assert!(report.snapshot);
+    assert_eq!(names(&view(&phone).await), ["kitty"]);
+}
+
+#[tokio::test]
+async fn a_snapshot_from_an_old_device_does_not_put_a_purged_image_back_in_trash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mac = open_trimming(&tmp.path().join("mac")).await;
+    let arsene = open(&tmp.path().join("arsene")).await;
+    let cat = add(&mac, 1, "cat", &[]).await;
+    sync_both(&mac, &arsene).await;
+    mac.delete(cat.hash()).await.unwrap();
+    mac.purge(cat.hash()).await.unwrap();
+    sync_both(&mac, &arsene).await;
+    trim_until_snapshot(&mac, &arsene).await;
+
+    let phone = open(&tmp.path().join("phone")).await;
+    assert!(phone.pull_from(&OldRewrite { inner: &mac }).await.unwrap().snapshot);
+    assert!(phone.list(&ImageFilter::all()).await.unwrap().is_empty());
+    assert!(phone.trash().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn trash_leaves_out_a_legacy_delete_whose_file_is_already_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = open(&tmp.path().join("lib")).await;
+    let cat = add(&lib, 1, "cat", &[]).await;
+    lib.delete(cat.hash()).await.unwrap();
+    std::fs::remove_file(lib.path_of(&cat)).unwrap();
+    assert!(lib.trash().await.unwrap().is_empty());
+    let err = lib.restore(cat.hash()).await.unwrap_err();
+    assert!(matches!(err, kura_core::Error::NotFound(_)), "{err:?}");
+    assert!(lib.list(&ImageFilter::all()).await.unwrap().is_empty());
+}
+
+static TRASH_NOW: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1_800_000_000);
+
+fn trash_clock() -> kura_core::Timestamp {
+    kura_core::Timestamp::from_second(TRASH_NOW.load(std::sync::atomic::Ordering::SeqCst)).unwrap()
+}
+
+#[tokio::test]
+async fn trash_hides_and_sweep_purges_an_image_after_thirty_days() {
+    let tmp = tempfile::tempdir().unwrap();
+    TRASH_NOW.store(1_800_000_000, std::sync::atomic::Ordering::SeqCst);
+    let limits = kura_core::Limits { now: trash_clock, ..crate::common::quick() };
+    let lib = Library::open_with(LibraryPaths::under(tmp.path().join("lib")), limits).await.unwrap();
+    let cat = add(&lib, 1, "cat", &[]).await;
+    let file = lib.path_of(&cat);
+    lib.delete(cat.hash()).await.unwrap();
+    assert_eq!(lib.trash().await.unwrap().len(), 1);
+
+    TRASH_NOW.store(1_800_000_000 + 31 * 24 * 60 * 60, std::sync::atomic::Ordering::SeqCst);
+    assert!(lib.trash().await.unwrap().is_empty(), "the retention window has passed");
+    lib.sweep().await.unwrap();
+    assert!(!file.exists());
+    assert!(lib.trash().await.unwrap().is_empty());
+    TRASH_NOW.store(1_800_000_000, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[tokio::test]

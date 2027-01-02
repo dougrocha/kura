@@ -397,10 +397,16 @@ impl Library {
 
     /// Images that were deleted and are still inside the trash retention window.
     pub async fn trash(&self) -> Result<Vec<Image>> {
+        let now = u64::try_from((self.inner.limits.now)().as_millisecond()).unwrap_or(0);
         let mut tx = self.inner.store.begin_read().await?;
         let mut images = Vec::new();
         for (hash, doc) in tx.all_docs().await? {
-            if let Some(image) = image_from_doc(hash, &doc, true) {
+            let Some(image) = image_from_doc(hash, &doc, true) else { continue };
+            let Some(stamp) = doc.trash_stamp() else { continue };
+            if now.saturating_sub(stamp.wall_ms()) >= health::KEEP_TRASH_MS {
+                continue;
+            }
+            if tokio::fs::try_exists(self.path_of(&image)).await.unwrap_or(false) {
                 images.push(image);
             }
         }
@@ -412,8 +418,10 @@ impl Library {
         let id = id.into();
         let hash = match &id {
             ImageRef::Hash(hash) => hash.clone(),
-            ImageRef::Name(_) => {
-                return Err(Error::NotFound(id));
+            ImageRef::Name(name) => {
+                let found = self.trash().await?.into_iter().find(|image| image.name() == name);
+                let Some(image) = found else { return Err(Error::NotFound(id)) };
+                image.hash().clone()
             }
         };
         let mut tx = self.inner.store.begin_write().await?;
@@ -423,6 +431,10 @@ impl Library {
         }
         let Some(doc) = tx.doc(&hash).await? else { return Err(Error::NotFound(id)) };
         let Some(view) = doc.trash_view() else { return Err(Error::NotFound(id)) };
+        let extension = view.fixed.extension.as_str().to_owned();
+        if !tokio::fs::try_exists(self.inner.layout.image_path(&hash, &extension)).await.unwrap_or(false) {
+            return Err(Error::NotFound(id));
+        }
         let add = Edit::Add {
             image: hash.clone(),
             name: view.name.value().clone(),

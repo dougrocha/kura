@@ -311,9 +311,10 @@ impl Store {
     /// Files that a live row or a still-restorable trash entry still needs.
     pub(crate) async fn held_files(&self) -> Result<Vec<(ImageHash, String)>> {
         let mut rows = self.stored_files().await?;
+        let held: std::collections::HashSet<ImageHash> = rows.iter().map(|(hash, _)| hash.clone()).collect();
         let mut tx = self.begin_read().await?;
         for (hash, doc) in tx.all_docs().await? {
-            if rows.iter().any(|(held, _)| held == &hash) {
+            if held.contains(&hash) {
                 continue;
             }
             if doc.holds_file()

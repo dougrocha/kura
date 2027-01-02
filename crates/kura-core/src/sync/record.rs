@@ -97,6 +97,7 @@ async fn merge_version(tx: &mut Tx, edit: &Edit, stamp: Stamp, version: Stamp) -
         doc.versions.remove(&stamp);
     }
     doc.apply_edit(edit, version);
+    doc.unpack_compat();
     tx.put_doc(hash, &doc).await?;
     Ok(doc)
 }
